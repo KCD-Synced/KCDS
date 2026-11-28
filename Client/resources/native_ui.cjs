@@ -458,6 +458,22 @@ class ResourceNativeUI {
     if (!bytes) {
       throw new Error(`${what}: this resource does not ship ${file}`);
     }
+    return this.mountTexture(resource, file, bytes, { kind, what, itemIcon, mapIcon, buffIcon });
+  }
+
+  // A picture a script made while it runs (a .dds in memory), mounted for the book screen under
+  // `file` (a path of its own, made from its bytes); its picture name.
+  shipTextureBytes(resource, file, bytes) {
+    return this.mountTexture(resource, file, bytes, {
+      kind: 'book',
+      what: 'Book',
+      itemIcon: false,
+      mapIcon: false,
+      buffIcon: false,
+    });
+  }
+
+  mountTexture(resource, file, bytes, { kind, what, itemIcon, mapIcon, buffIcon }) {
     if (bytes.length > MAX_TEXTURE) {
       throw new RangeError(`${what}: a picture is at most 16 MiB`);
     }

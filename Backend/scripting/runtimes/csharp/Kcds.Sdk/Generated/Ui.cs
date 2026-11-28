@@ -824,10 +824,14 @@ public static class Book
     public static string LastFailure() => Sdk.Call<string>("ui", "Book", "lastFailure");
 
     /// <summary>
-    /// Makes a .dds your resource ships usable as a page picture, and returns its name for `images`.
-    /// (Client only.)
+    /// Makes a .dds your resource ships usable as a page picture, and returns its name for `images`. Or
+    /// makes a picture now from pixels, { rgba, width, height }: rgba holds width * height * 4 bytes
+    /// (R, G, B, A, rows from the top), each side 1 to 2048; the same pixels give the same name and are
+    /// sent once. A picture made per reader (a seal of its own) is drawn into a transparent picture of
+    /// the page's size at the place it should sit. Throws a TypeError for a path that is not a .dds or
+    /// malformed pixels, a RangeError for a side out of range. (Client only.)
     /// </summary>
-    /// <param name="path">The file's path in your resource.</param>
+    /// <param name="path">The file's path in your resource, or { rgba, width, height }.</param>
     /// <returns>string</returns>
     public static string Image(object? path) => Sdk.Call<string>("ui", "Book", "image", path);
 }

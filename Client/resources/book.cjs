@@ -9,6 +9,8 @@
 // can read where they stand, and whether the game's reading started in this game at all, comes
 // as { op: 'bookHost', inWorld, canRead, available }.
 
+const { pictureOf, ddsOf, nameOf } = require('./book_picture.cjs');
+
 const STYLES = Object.freeze({ book: 0, plainBook: 1, letter: 2 });
 const LETTER_TYPE = 5;
 const CLOSE_REASONS = new Set(['player', 'script', 'failed', 'sessionOver']);
@@ -80,10 +82,12 @@ function bookRequest(options) {
 class ResourceBook {
   // shipImage(path): mounts a .dds the resource ships for the game's texture loader and
   // answers its img:// address; throws for a missing or unusable file.
-  constructor({ send, emit, shipImage = null }) {
+  constructor({ send, emit, shipImage = null, shipImageBytes = null }) {
     this.send = send;
     this.emit = emit;
     this.shipImage = shipImage;
+    // shipImageBytes(owner, file, bytes): mounts a picture a script made (book_picture.cjs).
+    this.shipImageBytes = shipImageBytes;
     this.inWorld = false;
     this.canRead = false;
     // Until the game client says otherwise (a game client that does not report it has it).
@@ -229,8 +233,17 @@ class ResourceBook {
         return book.lastError;
       },
       // The <img src> value of a .dds the resource ships: the game client packs it into an
-      // archive and mounts it where the book screen looks for a picture of that name.
+      // archive and mounts it where the book screen looks for a picture of that name. Or of a
+      // picture the script makes now, { rgba, width, height }: its pixels, R, G, B, A each.
       image(path) {
+        if (path !== null && typeof path === 'object') {
+          const picture = pictureOf(path);
+          if (!book.shipImageBytes) {
+            throw new Error('Book: pictures are not available in this game client');
+          }
+          const bytes = ddsOf(picture);
+          return book.shipImageBytes(owner, nameOf(bytes), bytes);
+        }
         if (typeof path !== 'string' || !/\.dds$/i.test(path)) {
           throw new TypeError('Book: image takes the path of a .dds the resource ships');
         }
