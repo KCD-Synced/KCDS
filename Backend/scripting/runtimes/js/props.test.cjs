@@ -302,6 +302,34 @@ test('Prop.spawn builds a game prefab by its path or name, static and at its own
   assert.equal(output.filter((e) => e.op === 'propDestroy').at(-1).id, house.id);
 });
 
+test('Prop.spawn builds a game prefab without its doors when asked', async () => {
+  const { host, output } = hostWith('');
+  await host.startAll();
+  const { Prop } = host.makeAPI();
+  const house = Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', {}, {}, 1, {
+    doors: false,
+  });
+  assert.equal(house.physics, 'static');
+  const spawn = output.filter((e) => e.op === 'propSpawn').at(-1);
+  assert.equal(spawn.model, 'prefab:551ac3b8-8105-42b8-93c0-6541cf948ddf;nodoors');
+  // { doors: true } and no options build the doors.
+  Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', {}, {}, 1, { doors: true });
+  assert.equal(
+    output.filter((e) => e.op === 'propSpawn').at(-1).model,
+    'prefab:551ac3b8-8105-42b8-93c0-6541cf948ddf',
+  );
+  // Options are for prefabs; a mesh takes its physics.
+  assert.throws(() => Prop.spawn(BARREL, {}, {}, 1, { doors: false }), RangeError);
+  assert.throws(
+    () => Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', {}, {}, 1, { doors: 'no' }),
+    TypeError,
+  );
+  assert.throws(
+    () => Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', {}, {}, 1, { windows: false }),
+    TypeError,
+  );
+});
+
 test('Prop.collisionOf tells how a catalog mesh collides', async () => {
   const { host } = hostWith('');
   await host.startAll();
