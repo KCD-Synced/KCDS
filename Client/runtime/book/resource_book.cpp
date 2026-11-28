@@ -221,6 +221,10 @@ struct Active {
   bool writing = false;
   std::size_t writing_page = 0;
   std::string writing_base;
+  // The text typed so far, and the caret blinking at its end: shown or not, since when.
+  std::string written;
+  bool caret_shown = false;
+  ULONGLONG caret_since = 0;
   int listener_type = 1;
   int listener_visual = 1;
 };
@@ -617,9 +621,26 @@ void relayout_pages() {
   }
 }
 
+// How long the writing caret is shown, then hidden (ms), as a text field's caret blinks.
+constexpr ULONGLONG kCaretBlinkMs = 530;
+constexpr const char* kCaret = "|";
+
+// The page written on with the text typed so far, and the caret after it when `caret`: the game's
+// reading draws no caret of its own, so the player sees where the next letter goes.
+void show_written(bool caret) {
+  active.caret_shown = caret;
+  active.caret_since = GetTickCount64();
+  const std::string text = caret ? active.written + kCaret : active.written;
+  active.request.pages[active.writing_page] = active.writing_base + written_markup(text);
+  relayout_pages();
+}
+
 void stop_writing() {
   if (active.writing) {
     kcd2s::native_chat::end_capture();
+    if (active.caret_shown) {
+      show_written(false);
+    }
     active.writing = false;
   }
 }
@@ -801,6 +822,8 @@ void frame(bool in_world) {
         active.writing = true;
         active.writing_page = page;
         active.writing_base = active.request.pages[page];
+        active.written.clear();
+        show_written(true);
       } else {
         push_event(active.request.id, "writingEnded", "");
       }
@@ -809,11 +832,15 @@ void frame(bool in_world) {
   if (active.writing) {
     const kcd2s::native_chat::CaptureUpdate update = kcd2s::native_chat::take_capture();
     if (update.changed) {
-      active.request.pages[active.writing_page] = active.writing_base + written_markup(update.text);
-      relayout_pages();
+      active.written = update.text;
+      // A key typed shows the caret at once, after the new text.
+      show_written(true);
       push_event(active.request.id, "edited", update.text.c_str());
+    } else if (!update.ended && GetTickCount64() - active.caret_since >= kCaretBlinkMs) {
+      show_written(!active.caret_shown);
     }
     if (update.ended) {
+      show_written(false);
       active.writing = false;
       push_event(active.request.id, "writingEnded", "");
     }
