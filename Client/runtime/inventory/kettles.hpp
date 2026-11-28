@@ -37,7 +37,8 @@ std::string placed_pot_guid(std::uint64_t entity_guid);
 
 // An entity of the KettleActionTrigger class was spawned with this level name and EntityGuid: a
 // level's trigger names its fireplace, one a script placed has none and goes by its EntityGuid.
-void kettle_spawned(std::uint32_t entity, const char* name, std::uint64_t entity_guid);
+// The pot GUID of a placed one, "" for a level's.
+std::string kettle_spawned(std::uint32_t entity, const char* name, std::uint64_t entity_guid);
 
 // The fireplace GUID of the pot the local player stands at (its trigger within reach), or
 // nothing.

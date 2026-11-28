@@ -64,18 +64,21 @@ std::string placed_pot_guid(std::uint64_t entity_guid) {
          std::string(digits + 4, 12);
 }
 
-void kettle_spawned(std::uint32_t entity, const char* name, std::uint64_t entity_guid) {
+std::string kettle_spawned(std::uint32_t entity, const char* name, std::uint64_t entity_guid) {
   std::string fireplace = fireplace_of_name(name);
+  std::string placed;
   if (fireplace.empty() && entity_guid != 0) {
-    fireplace = placed_pot_guid(entity_guid);
+    placed = placed_pot_guid(entity_guid);
+    fireplace = placed;
   }
   if (fireplace.empty()) {
-    return;
+    return placed;
   }
   std::lock_guard<std::mutex> lock(kettles_mutex);
   if (kettles.size() < kMaxKettles) {
     kettles[entity] = std::move(fireplace);
   }
+  return placed;
 }
 
 std::optional<std::string> pot_at_player() {
