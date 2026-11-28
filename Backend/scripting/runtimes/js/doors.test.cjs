@@ -375,6 +375,20 @@ test("Door.spawn hangs a door for its world, and it is worked like the level's o
   assert.equal(Door.find(GUID).spawned, false);
 });
 
+test('Door.spawn hangs leaves the game ships that no level hangs', async (t) => {
+  const { Door } = await setup(t);
+  // The levels hang only the right wing of this double door.
+  const left = Door.models().find((model) => model.name === 'lvl4_doors_double_a_left');
+  assert.deepEqual(left, {
+    path: 'objects/characters/assets/doors/lvl4_doors_double_a_left.cdf',
+    name: 'lvl4_doors_double_a_left',
+    hinge: 'left',
+    placements: 0,
+  });
+  const door = Door.spawn({ model: 'lvl4_doors_double_a_left', position: [1, 2, 3] });
+  assert.equal(door.model, left.path);
+});
+
 test('Door.spawn refuses what it cannot hang', async (t) => {
   const { Door } = await setup(t);
   const hang = (change) => () =>
