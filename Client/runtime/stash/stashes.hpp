@@ -134,6 +134,11 @@ void aim_chests(const float* camera);
 // What the server sent for a container the local player holds.
 void show(const kcd2s::integration::StashShow& show);
 
+// The game opened the lock of an entity (the lock-picking minigame's SetLocked when `picked`, a
+// key's ReportUnlocked otherwise): when it is a container the server holds locked, the server is
+// told. A lock this module set itself is not reported. Engine thread.
+void lock_opened(void* entity, bool picked);
+
 // What the local player did with containers since the last call, oldest first: open, close,
 // take, put, or (with `unlock`) opened a container's lock, which goes as STASH_UNLOCK.
 struct Report {
