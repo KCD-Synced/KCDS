@@ -1,6 +1,7 @@
 #include "startup_tables.hpp"
 
 #include "table_patch.hpp"
+#include "tree_merge.hpp"
 
 #include <Windows.h>
 
@@ -11,10 +12,13 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "../files/stored_zip.hpp"
+#include "../files/zip_read.hpp"
+#include "../game_folder/game_folder.hpp"
 #include "MinHook.h"
 
 namespace kcds::runtime::startup_tables {
@@ -110,6 +114,74 @@ std::string narrow(const std::filesystem::path& path) {
   return out;
 }
 
+// The game's own text of a table (its game path) from the game's Data/Tables.pak; nullopt when the
+// pack or the table cannot be read.
+std::optional<std::string> game_table(const std::string& game_path) {
+  const std::filesystem::path pack = game_folder::root() / L"Data" / L"Tables.pak";
+  std::ifstream in(pack, std::ios::binary);
+  std::error_code error;
+  const std::uint64_t size = std::filesystem::file_size(pack, error);
+  if (!in || error) {
+    return std::nullopt;
+  }
+  const files::ZipReadAt read = [&in](std::uint64_t offset, std::size_t length,
+                                      std::vector<std::uint8_t>& out) {
+    out.resize(length);
+    in.clear();
+    in.seekg(std::streamoff(offset));
+    in.read(reinterpret_cast<char*>(out.data()), std::streamsize(length));
+    return in.gcount() == std::streamsize(length);
+  };
+  const auto entries = files::zip_entries(read, size);
+  if (!entries) {
+    return std::nullopt;
+  }
+  const std::string wanted = normal_path(game_path);
+  for (const files::ZipEntry& entry : *entries) {
+    if (normal_path(entry.name) != wanted) {
+      continue;
+    }
+    const auto bytes = files::zip_entry_bytes(read, entry);
+    if (!bytes) {
+      return std::nullopt;
+    }
+    return std::string(bytes->begin(), bytes->end());
+  }
+  return std::nullopt;
+}
+
+// A mod's patches of the clothing table (CharacterComponent__*.xml) merged into the game's own
+// table, which the pack then holds in their place: the game would read each patch as trees of
+// its own beside the table's (tree_merge.hpp). Patches it cannot merge stay as they are.
+void merge_tree_tables(std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& entries,
+                       const char* folder) {
+  std::vector<std::string> patches;
+  for (const auto& [path, bytes] : entries) {
+    if (is_tree_patch(path)) {
+      patches.emplace_back(bytes.begin(), bytes.end());
+    }
+  }
+  if (patches.empty()) {
+    return;
+  }
+  const std::optional<std::string> table = game_table(kTreeTable);
+  const std::optional<std::string> merged =
+      table ? merge_tree_patches(*table, patches) : std::nullopt;
+  if (log_line) {
+    log_line("STARTUP TABLES %s: %zu clothing patch(es) %s", folder, patches.size(),
+             !table    ? "left as they are: the game's CharacterComponent.xml was not read"
+             : !merged ? "left as they are: they are not XML of the table's form"
+                       : "merged into the game's CharacterComponent.xml");
+  }
+  if (!merged) {
+    return;
+  }
+  entries.erase(std::remove_if(entries.begin(), entries.end(),
+                               [](const auto& entry) { return is_tree_patch(entry.first); }),
+                entries.end());
+  entries.emplace_back(kTreeTable, std::vector<std::uint8_t>(merged->begin(), merged->end()));
+}
+
 // The game's table patch listing (a table's path, the list to fill, its mods): every
 // table type has its own copy of the load (is one of about 80), and every copy lists the
 // table's <Table>__*.xml patches here, through the game's CryPak. The game reads nearly all its
@@ -128,9 +200,12 @@ std::intptr_t __fastcall first_patch_list(void* table, void* list, void* mods) {
   const char* path = table ? *static_cast<const char* const*>(table) : nullptr;
   const std::string name = path ? lower(path) : std::string();
   const std::intptr_t result = original_patch_list(table, list, mods);
-  // The perk table's patches as the game lists them (a std::set of CryStrings: head node, size;
-  // a node's left +0, right +16, is-nil +25, value +32), in the log.
-  if (log_line && name.find("rpg\\perk.xml") != std::string::npos && list) {
+  // The patches of the perk, item and clothing tables as the game lists them (a std::set of
+  // CryStrings: head node, size; a node's left +0, right +16, is-nil +25, value +32), in the log.
+  const bool logged = name.find("rpg\\perk.xml") != std::string::npos ||
+                      name.find("item\\item.xml") != std::string::npos ||
+                      name.find("charactercomponent.xml") != std::string::npos;
+  if (log_line && logged && list) {
     auto* head = *static_cast<std::uint8_t* const*>(list);
     const std::size_t size =
         *reinterpret_cast<const std::size_t*>(static_cast<std::uint8_t*>(list) + 8);
@@ -235,6 +310,7 @@ void mount(void* pak, const char* binding_root, Logger logger) {
   if (entries.empty()) {
     return;
   }
+  merge_tree_tables(entries, folder.c_str());
   const std::filesystem::path pack = base / (folder + ".pak");
   {
     const std::vector<std::uint8_t> bytes = files::stored_zip_entries(entries);

@@ -16,7 +16,10 @@
 //     finds the patches: the server the launcher starts the game for (KCDS_JOIN_ADDRESS), else
 //     the last server joined;
 //   - a server whose perk patches this start did not load (another server's start, or new or
-//     changed files) has the player told to restart the game once.
+//     changed files) has the player told to restart the game once;
+//   - patches of the clothing table (CharacterComponent__<name>.xml), an object tree the game
+//     would read each patch of as trees of their own, are merged into the game's own table
+//     (tree_merge.hpp), which the pack holds in their place.
 //
 // mount: engine thread at startup; joining and keep: any thread.
 #pragma once
