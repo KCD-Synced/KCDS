@@ -422,6 +422,28 @@ test('a lock picked in a player game unlocks the chest for everyone and lets the
   assert.deepEqual(chat(), ['unlocked 7 pick']);
 });
 
+test('stashInteract with lockpick can refuse a pick; the chest stays locked', async () => {
+  const { host, chat } = hostWith(`
+    kcds.core.Events.on('stashInteract', (p, s, action) => {
+      kcds.core.Chat.sendToAll(action + ' ' + p.id);
+      return !(action === 'lockpick' && p.id === 8);
+    });
+    kcds.core.Events.on('stashUnlocked', (s, p, method) => kcds.core.Chat.sendToAll('unlocked ' + p.id + ' ' + method));
+    const chest = kcds.world.Stash.spawn({ x: 0, y: 0, z: 0 });
+    chest.locked = true;
+    chest.canBePicked = true;
+  `);
+  await host.startAll();
+  const [chest] = host.makeAPI().Stash.all();
+  const refused = join(host, 8, { x: 1, y: 0, z: 0 });
+  const allowed = join(host, 7, { x: 1, y: 0, z: 0 });
+  assert.equal(host.stashes.unlock(refused, chest.id, 'pick'), false);
+  assert.equal(chest.locked, true);
+  assert.equal(host.stashes.unlock(allowed, chest.id, 'pick'), true);
+  assert.equal(chest.locked, false);
+  assert.deepEqual(chat(), ['lockpick 8', 'lockpick 7', 'unlocked 7 pick']);
+});
+
 test('opening a chest with its key needs the key in the player inventory', async () => {
   const { host, chat } = hostWith(`
     kcds.core.Events.on('stashUnlocked', (s, p, method) => kcds.core.Chat.sendToAll('unlocked ' + p.id + ' ' + method));

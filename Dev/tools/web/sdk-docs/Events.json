@@ -2219,11 +2219,11 @@
       "exampleCs": "Events.On(\"stashDestroy\", (Stash stash) =>\n{\n    Log.Info($\"stash {stash.Id} removed\");\n});"
     },
     "stashInteract": {
-      "summary": "A player is about to open a stash. Return false to refuse.",
+      "summary": "A player is about to open a stash, or opened its lock in their game. Return false to refuse: an open does not happen, and a refused 'lockpick' or 'unlock' leaves the stash locked (no stashUnlocked; the player's game locks it again at their next open).",
       "args": [
         ["player", "The player."],
         ["stash", "The stash."],
-        ["action", "'open'."]
+        ["action", "'open', 'lockpick' (they picked its lock) or 'unlock' (with its key)."]
       ],
       "example": "// The guild chest opens only for members.\nkcds.core.Events.on('stashInteract', (player, stash) => {\n  if (stash === guildChest && player.state.get('guild') !== 'merchants') {\n    return false;\n  }\n});",
       "exampleLua": "-- The guild chest opens only for members.\nkcds.core.Events.on(\"stashInteract\", function(player, stash)\n  if stash == guildChest and player.state:get(\"guild\") ~= \"merchants\" then\n    return false\n  end\nend)",

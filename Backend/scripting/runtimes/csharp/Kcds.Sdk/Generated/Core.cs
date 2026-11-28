@@ -2151,8 +2151,10 @@ public static class EventNames
     public const string StashDestroy = "stashDestroy";
 
     /// <summary>
-    /// A player is about to open a stash. Return false to refuse. Arguments: (player, stash, action).
-    /// (Server only.)
+    /// A player is about to open a stash, or opened its lock in their game. Return false to refuse: an
+    /// open does not happen, and a refused 'lockpick' or 'unlock' leaves the stash locked (no
+    /// stashUnlocked; the player's game locks it again at their next open). Arguments: (player, stash,
+    /// action). (Server only.)
     /// </summary>
     public const string StashInteract = "stashInteract";
 
