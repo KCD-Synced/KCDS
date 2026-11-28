@@ -21,8 +21,9 @@ public static class Events
 
     /// <summary>
     /// Sends an event to all connected players' games. Client handlers from Events.on get the payload
-    /// parsed from JSON, up to 32 KB. A string that is JSON text is sent as is, and any other string
-    /// arrives as that string. (Server only.)
+    /// parsed from JSON, up to 32 KB. A string that is already JSON text is sent as is, so it arrives
+    /// parsed: '{"a":1}' reaches the handlers as the object { a: 1 } and '42' as the number 42, with no
+    /// JSON.parse needed. Any other string arrives as that string. (Server only.)
     /// </summary>
     /// <param name="args">The event name, then one payload value.</param>
     /// <returns>void</returns>
@@ -120,8 +121,10 @@ public static class Events
 
     /// <summary>
     /// Sends an event from this player's game to the server, where Events.fromClient handlers get it
-    /// with the sender. The payload goes as JSON, up to 32 KB. A string that is JSON text is sent as
-    /// is, and any other string arrives as that string. (Client only.)
+    /// with the sender. The payload goes as JSON, up to 32 KB. A string that is already JSON text is
+    /// sent as is, so it arrives parsed: '{"a":1}' reaches the handlers as the object { a: 1 } and '42'
+    /// as the number 42, with no JSON.parse needed. Any other string arrives as that string. (Client
+    /// only.)
     /// </summary>
     /// <param name="args">The event name, then one payload value.</param>
     /// <returns>void</returns>
