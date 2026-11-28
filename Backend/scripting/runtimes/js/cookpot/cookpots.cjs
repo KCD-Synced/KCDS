@@ -20,6 +20,8 @@
 
 const catalog = require('./pots.json');
 const { lookupItemClass } = require('../inventory/catalog.cjs');
+const { runningResource } = require('../lifecycle/owned_objects.cjs');
+const { KINDS, spawnedPot } = require('./spawned_pots.cjs');
 
 const FOODS = Object.freeze(Object.keys(catalog.foods).sort());
 const FOOD_OF_ITEM = new Map(
@@ -54,10 +56,9 @@ function checkFood(food, name) {
 }
 
 // A pot nobody used yet in a world: the level's meal, four meals of it or none.
-function untouched(guid, world) {
-  const pot = POTS.get(guid);
+function untouched(pot, world) {
   return {
-    guid,
+    guid: pot.guid,
     world,
     food: pot.meal ?? null,
     portions: pot.full === false ? 0 : DEFAULT_PORTIONS,
@@ -105,6 +106,10 @@ function lookEntry(pot, stock) {
 class CookPots {
   constructor(host) {
     this.host = host;
+    // fireplace GUID -> pot: the levels' (pots.json) and those scripts placed (CookPot.spawn)
+    this.pots = new Map(POTS);
+    // A placed pot's GUID -> { prop, world }
+    this.placed = new Map();
     // `${world}/${guid}` -> { guid, world, food, portions, capacity, enabled, poison }
     this.stocks = new Map();
     // `${world}/${guid}` -> the phase the world's players were last shown
@@ -133,7 +138,7 @@ class CookPots {
   // the look stayed: after a meal, so each game's kettle hears the server's fill again (its own
   // count of player meals would otherwise empty it, so_fireplace.xml onPlayerEating).
   showLook(stock, again = false) {
-    const pot = POTS.get(stock.guid);
+    const pot = this.pots.get(stock.guid);
     if (!pot || !pot.cauldron) {
       return;
     }
@@ -153,9 +158,9 @@ class CookPots {
     const world = this.worldOf(player);
     this.shownWorld.set(player.id, world);
     const looks = [];
-    for (const pot of POTS.values()) {
-      if (pot.cauldron) {
-        const stock = this.stocks.get(`${world}/${pot.guid}`) ?? untouched(pot.guid, world);
+    for (const pot of this.pots.values()) {
+      if (pot.cauldron && this.inWorld(pot, world)) {
+        const stock = this.stocks.get(`${world}/${pot.guid}`) ?? untouched(pot, world);
         looks.push(lookEntry(pot, stock));
       }
     }
@@ -173,19 +178,80 @@ class CookPots {
     this.shownWorld.delete(player.id);
   }
 
+  // Whether a pot stands in a world: a level's pot in every world, a placed one in its own.
+  inWorld(pot, world) {
+    const placed = this.placed.get(pot.guid);
+    return !placed || placed.world === world;
+  }
+
   // The stock of a catalogued pot in a world, made when asked to.
   stock(guid, world) {
     const key = `${world}/${guid}`;
     let stock = this.stocks.get(key);
     if (!stock) {
-      stock = untouched(guid, world);
+      stock = untouched(this.pots.get(guid), world);
       this.stocks.set(key, stock);
     }
     return stock;
   }
 
+  // CookPot.spawn: one of the game's fireplaces with its cauldron, built as a prefab prop, a pot
+  // of the server's like a level's (spawned_pots.cjs). Empty until a script fills it.
+  spawn(definition) {
+    if (definition === null || typeof definition !== 'object') {
+      throw new TypeError('CookPot.spawn takes { position, rotation?, kind?, dimension? }');
+    }
+    const kind = definition.kind ?? 'home';
+    if (!Object.hasOwn(KINDS, kind)) {
+      throw new TypeError("CookPot.spawn kind must be 'home' or 'camp'");
+    }
+    const world = definition.dimension ?? GLOBAL_WORLD;
+    checkWorld(world, 'spawn');
+    if (!this.host.props.Prop) {
+      this.host.makeAPI();
+    }
+    const prop = this.host.props.spawn(this.host.props.Prop, {
+      model: `prefab:${KINDS[kind].template}`,
+      position: definition.position,
+      orientation: definition.rotation ?? {},
+      physics: 'static',
+      dimension: world,
+    });
+    const pot = spawnedPot(prop.id, kind, prop.position);
+    this.pots.set(pot.guid, pot);
+    this.placed.set(pot.guid, { prop, world, owner: runningResource(this.host) });
+    // Every player of its world sees it empty, with the fire their game keeps.
+    this.showLook(this.stock(pot.guid, world), true);
+    return pot.guid;
+  }
+
+  // CookPot.remove: a placed pot and its fireplace go; false for a level's pot or an unknown one.
+  remove(guid) {
+    const placed = this.placed.get(guid);
+    if (!placed) {
+      return false;
+    }
+    this.placed.delete(guid);
+    this.pots.delete(guid);
+    for (const key of [...this.stocks.keys()].filter((key) => key.endsWith(`/${guid}`))) {
+      this.stocks.delete(key);
+      this.shown.delete(key);
+    }
+    placed.prop.destroy();
+    return true;
+  }
+
+  // The pots a stopping resource placed go with it.
+  resourceStopped(name) {
+    for (const [guid, placed] of [...this.placed]) {
+      if (placed.owner === name) {
+        this.remove(guid);
+      }
+    }
+  }
+
   snapshot(stock) {
-    const pot = POTS.get(stock.guid);
+    const pot = this.pots.get(stock.guid);
     return Object.freeze({
       food: stock.food,
       nutrition: stock.food === null ? null : catalog.foods[stock.food].nutrition,
@@ -206,7 +272,7 @@ class CookPots {
   // { ok: false } when it is disabled or empty, or { ok: true, stock, food, poison, native }
   // with a meal reserved. `native` says the game's meal is the pot's.
   reserve(guid, world, served) {
-    if (!POTS.has(guid)) {
+    if (!this.pots.has(guid) || !this.inWorld(this.pots.get(guid), world)) {
       return null;
     }
     const stock = this.stock(guid, world);
@@ -272,19 +338,32 @@ class CookPots {
       if (typeof guid !== 'string' || !GUID.test(guid)) {
         throw new TypeError(`CookPot.${name} takes a fireplace GUID`);
       }
-      return POTS.get(guid.toLowerCase()) ?? null;
+      return this.pots.get(guid.toLowerCase()) ?? null;
     };
     const result = (code) => Object.freeze({ ok: code === '', code });
     return Object.freeze({
+      // One of the game's fireplaces with its cauldron, placed as a pot of the server's; its GUID.
+      spawn: (definition) => this.spawn(definition),
+      // A pot CookPot.spawn placed, taken away; false for any other GUID.
+      remove: (guid) => {
+        if (typeof guid !== 'string') {
+          throw new TypeError('CookPot.remove takes a pot GUID');
+        }
+        return this.remove(guid.toLowerCase());
+      },
       // The global world: every catalogued pot; another world: every pot used or written in it
       // (empty for a world nobody used yet).
       all: (dimension = GLOBAL_WORLD) => {
         checkWorld(dimension, 'all');
         if (dimension === GLOBAL_WORLD) {
           return Object.freeze(
-            [...POTS.keys()].map((guid) =>
-              this.snapshot(this.stocks.get(`${dimension}/${guid}`) ?? untouched(guid, dimension)),
-            ),
+            [...this.pots.values()]
+              .filter((pot) => this.inWorld(pot, dimension))
+              .map((pot) =>
+                this.snapshot(
+                  this.stocks.get(`${dimension}/${pot.guid}`) ?? untouched(pot, dimension),
+                ),
+              ),
           );
         }
         return Object.freeze(

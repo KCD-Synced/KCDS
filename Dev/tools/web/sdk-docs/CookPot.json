@@ -3,6 +3,29 @@
   "group": "Gameplay",
   "summary": "The stew pots on the game's fireplaces, with stock held by the server per dimension: the meal, 'goulash', 'lentil' or 'soup', the meals left, whether eating is allowed, and any poison. A pot is named by its fireplace's GUID. An untouched pot serves the level's meal, four of it, or none if the level starts it empty. A pot is { guid, position, food, nutrition, poison, portions, capacity, enabled, state, fireLit, dimension }. `state` is 'empty', 'half' or 'full'. `fireLit` is the state set by setFire, or null while each player's game controls its own fire. Stock lasts until the server stops. Calls made for a player return { ok, code }, with codes such as unknownPot, tooFar (over 4 m), cannotAct, disabled, notEmpty and insufficientItems.",
   "members": {
+    "spawn": {
+      "summary": "Places one of the game's fireplaces with its cauldron, the village hearth ('home') or the campfire ('camp'), as a pot the server keeps, like a level's. It starts empty and cooks nothing until a script fills it (setFood, refill or topUpFrom). Players eat from it as from any pot, and pot meals, looks and setFire work the same. Returns its GUID. It goes when removed or when the resource that placed it stops. Throws a TypeError for a kind other than 'home' or 'camp'.",
+      "params": {
+        "definition": "{ position, rotation?, kind? ('home' by default), dimension? }."
+      },
+      "returns": "string",
+      "example": "const { CookPot } = kcds.world;\n\nconst guid = CookPot.spawn({ position: { x: 2310, y: 1520, z: 31 }, kind: 'camp' });\nCookPot.setFood(guid, 'goulash');\nCookPot.refill(guid, 8);\nCookPot.setFire(guid, true);",
+      "exampleLua": "local CookPot = kcds.world.CookPot\n\nlocal guid = CookPot.spawn({ position = { x = 2310, y = 1520, z = 31 }, kind = \"camp\" })\nCookPot.setFood(guid, \"goulash\")\nCookPot.refill(guid, 8)\nCookPot.setFire(guid, true)",
+      "exampleCs": "var guid = CookPot.Spawn(new { position = new { x = 2310, y = 1520, z = 31 }, kind = \"camp\" });\nCookPot.SetFood(guid, \"goulash\");\nCookPot.Refill(guid, 8);\nCookPot.SetFire(guid, true);"
+    },
+    "remove": {
+      "summary": "Takes away a pot that spawn placed, with its fireplace. Returns false for a level's pot or an unknown GUID.",
+      "params": {
+        "guid": "The GUID spawn returned."
+      },
+      "returns": "boolean",
+      "example": "kcds.world.CookPot.remove(guid);",
+      "exampleLua": "kcds.world.CookPot.remove(guid)",
+      "exampleCs": "CookPot.Remove(guid);",
+      "exampleCsGiven": {
+        "guid": "JsValue"
+      }
+    },
     "all": {
       "summary": "The pots in a dimension: all catalogued pots in the shared one, or those used in another.",
       "params": {

@@ -47,6 +47,10 @@ bool with_doors(const std::string& model);
 bool spawn(const std::string& name, const std::string& guid, const float position[3],
            const float rotation[4], bool doors = true);
 
+// How many prefabs spawn has built so far: what was looked for among a prefab's entities before
+// it stood can be looked for again when this grows.
+std::uint64_t builds();
+
 // Takes away the prefab built as `name` and its entity; nothing when there is none.
 void remove(const std::string& name);
 
