@@ -2491,10 +2491,11 @@ public partial class Door : Kcds.Players.Entity
     public static Kcds.World.Door Spawn(object? definition = null, object? dimension = null, object? map = null) => Sdk.Call<Kcds.World.Door>("world", "Door", "spawn", Sdk.Optional(definition), Sdk.Optional(dimension), Sdk.Optional(map));
 
     /// <summary>
-    /// Door meshes used in the game's levels, which Door.spawn accepts, sorted by path. Each is { path,
-    /// name, hinge, placements }: the file path, objects/characters/assets/doors/...cdf, the file name
-    /// with no extension, the hinge side, 'left' or 'right', and how many level doors use it. (Server
-    /// only.)
+    /// Every door leaf the game ships in objects/characters/assets/doors/, which Door.spawn accepts,
+    /// sorted by path. Each is { path, name, hinge, placements }: the file path,
+    /// objects/characters/assets/doors/...cdf, the file name with no extension, the hinge side, 'left'
+    /// or 'right', and how many level doors use it (0 for a leaf no level hangs, such as the left wing
+    /// of lvl4_doors_double_a). (Server only.)
     /// </summary>
     /// <returns>{ path, name, hinge, placements }[]</returns>
     public static JsValue Models() => Sdk.Call<JsValue>("world", "Door", "models");
