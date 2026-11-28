@@ -98,9 +98,11 @@ constexpr std::size_t kTerrainSurfaceTypes = 200;
 constexpr std::size_t kSurfaceTypeBytes = 440;
 constexpr int kLocalSurfaces = 15;
 constexpr std::uint8_t kNoSurface = 127;
-// A sample whose first local surface is this one is a hole in the terrain (Shape::Hole): past the
-// sector's 15 local surfaces.
+// A sample whose first local surface is this one, mapped by its sector's table to the hole type
+// (one past the unused 127), is a hole in the terrain (Shape::Hole): past the sector's 15 local
+// surfaces.
 constexpr std::uint32_t kHoleSurface = 15;
+constexpr std::uint8_t kHoleType = kNoSurface + 1;
 constexpr int kFullWeight = 15;
 constexpr std::size_t kSurfaceListEntry = 32;
 // A surface type's material (its name is the first 128 bytes), and the most entries a sector's
@@ -464,6 +466,34 @@ int local_surface(NodeHeights* owner, int surface, Kept& saved) {
   return -1;
 }
 
+// Gives the sample's sector the hole: its local surface kHoleSurface maps to the terrain's hole
+// type (the load sets that only in sectors whose samples have a hole). False without a table.
+bool give_hole(NodeHeights* owner, Kept& saved) {
+  auto* node = reinterpret_cast<std::uint8_t*>(owner) - kNodeHeights;
+  auto* table = *reinterpret_cast<std::uint8_t**>(node + kNodeLocalSurfaces);
+  if (!table) {
+    return false;
+  }
+  if (table[kHoleSurface] == kHoleType) {
+    return true;
+  }
+  const bool kept_before =
+      std::any_of(saved.tables.begin(), saved.tables.end(),
+                  [&](const SavedTable& kept_table) { return kept_table.table == table; });
+  if (!kept_before) {
+    SavedTable kept_table;
+    kept_table.table = table;
+    std::memcpy(kept_table.bytes, table, sizeof(kept_table.bytes));
+    saved.tables.push_back(kept_table);
+  }
+  if (log_line) {
+    log_line("TERRAIN sector's local surface %u was %u, now the hole", kHoleSurface,
+             unsigned(table[kHoleSurface]));
+  }
+  table[kHoleSurface] = kHoleType;
+  return true;
+}
+
 // The roads in the box laid on the ground as it is now, as the game's crater does.
 void relay_roads(const float box[6]) {
   if (!roads_in_box || !relay_road || !free_block) {
@@ -622,6 +652,9 @@ Result apply(std::uint32_t id, const Edit& edit) {
           continue;
         }
         for (int k = 0; k < count; ++k) {
+          if (!give_hole(owners[k], saved)) {
+            continue;
+          }
           saved.samples.push_back({samples[k], *samples[k]});
           *samples[k] = (*samples[k] & ~kLowMask) | kHoleSurface;
         }
