@@ -28,5 +28,9 @@ extern DiscoverNativeMap native_discover_map;
 extern std::uint32_t revealed_map_revision;
 // The level system's load counter (+ 96) when the server's world was requested.
 extern std::uint32_t load_counter_before;
+// The HUD's text localization, found once at startup (action hints) and shared: the action hints
+// hook it, and a hooked function's first bytes no longer match its signature, so a later search
+// for it fails once that hook is live.
+extern void* hud_text_localize;
 
 }  // namespace kcds::game_client

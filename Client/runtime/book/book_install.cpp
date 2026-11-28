@@ -87,11 +87,10 @@ kcds::runtime::book::Natives install_book(bool& installed) {
       resolve_unique("ReadingPageActions",
                      "48 89 5C 24 10 48 89 74 24 18 55 57 41 54 41 56 41 57 48 8B EC 48 83 EC 40 "
                      "48 8B 01 41 8A F8 44 8A F2 48 8B F1 FF 50 40");
-  // tests the UI's text flags (test cs:dword, 400h) at +0x25.
-  if (auto localize = static_cast<std::uint8_t*>(resolve_unique(
-          "LocalizeWords",
-          "48 89 5C 24 18 48 89 7C 24 20 55 48 8D 6C 24 F0 48 81 EC 10 01 00 00 48 8B 05 ?? ?? "
-          "?? ?? 48 33 C4 48 89 45 00 F7 05 ?? ?? ?? ?? 00 04 00 00"))) {
+  // The HUD's text localization (found by the action hints, which hook it before the book is
+  // installed) tests the UI's text flags (test cs:dword, 400h) at +0x25; the hook only patches its
+  // first bytes.
+  if (auto localize = static_cast<std::uint8_t*>(hud_text_localize)) {
     std::int32_t displacement;
     std::memcpy(&displacement, localize + 0x27, 4);
     natives.ui_text_flags = reinterpret_cast<std::uint32_t*>(localize + 0x2F + displacement);
