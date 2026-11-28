@@ -888,7 +888,8 @@ class Stashes {
       stash.horseOf === null &&
       this.within(player, stash) &&
       !player.knockedOut &&
-      fits;
+      fits &&
+      this.host.emit('stashInteract', player, stash, method === 'pick' ? 'lockpick' : 'unlock');
     if (!allowed) {
       this.host.log?.(`Stash ${stash.stashId}: unlock by ${method} of player ${player.id} refused`);
       return false;
