@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "../core/natives.hpp"
@@ -57,6 +59,17 @@ constexpr char kFreeSpines[] =
     "40 53 48 83 EC 20 48 8B D9 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C9 "
     "74 "
     "2F 48 8B 01 48 8B D3 FF 50 50 48 85 C0 74 21";
+// AddInstance's group of the instance's vegetation kind: kind * 416 added to the object
+// manager's (the global at + 10) group list at + 16.
+constexpr char kAddInstanceGroups[] =
+    "4C 69 F8 A0 01 00 00 48 8B 05 ?? ?? ?? ?? 48 8B F2 48 8B F9 4C 03 78 10";
+constexpr int kObjectManagerAt = 10;
+constexpr int kObjectManagerEnd = 14;
+constexpr std::size_t kGroupList = 16;
+constexpr std::size_t kGroupBytes = 416;
+// IStatObj::GetFilePath.
+constexpr std::size_t kMeshFile = 41;
+using MeshFile = const char*(__fastcall*)(void* mesh);
 // AddInstance's 3D engine load before it registers the cell again (slot 38 at + 0x130).
 constexpr char kAddInstanceEngine[] = "48 8B 0D ?? ?? ?? ?? F3 0F 11 8F A4 00 00 00 0F 28 CC";
 constexpr int kEngineAt = 3;
@@ -127,6 +140,8 @@ struct Hidden {
   float x = 0.0f;
   float y = 0.0f;
   float radius = 0.0f;
+  // Only the instances of this mesh (a level edit's plant); empty: every instance.
+  std::string mesh;
   std::vector<Shrunk> shrunk;
 };
 
@@ -139,6 +154,8 @@ void** job_manager = nullptr;
 void** engine_global = nullptr;
 FreeSpines free_spines = nullptr;
 void** terrain_global = nullptr;
+// The object manager, for the meshes of the groups (a level edit's plant); null without it.
+void** object_manager = nullptr;
 HeightAt height_at = nullptr;
 NodesInBox nodes_in_box = nullptr;
 FreeBlock free_block = nullptr;
@@ -303,6 +320,40 @@ void changed(std::uint8_t* node) {
   field<std::uint32_t>(node, kChanged) = kPrepareAgain;
 }
 
+// Mesh paths compare without case and with either slash.
+bool same_mesh(const char* a, const std::string& b) {
+  std::size_t i = 0;
+  for (; a[i] != '\0' && i < b.size(); ++i) {
+    char x = char(std::tolower(static_cast<unsigned char>(a[i])));
+    char y = char(std::tolower(static_cast<unsigned char>(b[i])));
+    x = x == '\\' ? '/' : x;
+    y = y == '\\' ? '/' : y;
+    if (x != y) {
+      return false;
+    }
+  }
+  return a[i] == '\0' && i == b.size();
+}
+
+// The mesh a group header's instances draw: its vegetation kind's group (416 bytes each in the
+// object manager's list at + 16, as AddInstance takes it), whose first field is the mesh
+// (IStatObj, its GetFilePath). Null when it cannot be read.
+const char* mesh_of(std::uint8_t* header) {
+  std::uint8_t* manager = object_manager ? static_cast<std::uint8_t*>(*object_manager) : nullptr;
+  if (!manager) {
+    return nullptr;
+  }
+  auto* begin = field<std::uint8_t*>(manager, kGroupList);
+  auto* end = field<std::uint8_t*>(manager, kGroupList + 8);
+  const int kind = field<int>(header, kHeaderKind);
+  if (!begin || end < begin || kind < 0 ||
+      std::size_t(kind) >= std::size_t(end - begin) / kGroupBytes) {
+    return nullptr;
+  }
+  auto* mesh = field<std::uint8_t*>(begin + std::size_t(kind) * kGroupBytes, 0);
+  return mesh ? kcds::game_client::slot<MeshFile>(mesh, kMeshFile)(mesh) : nullptr;
+}
+
 std::uint8_t* instance_at(std::uint8_t* node, std::uint32_t header, std::uint32_t index) {
   if (header >= header_count(node)) {
     return nullptr;
@@ -312,13 +363,20 @@ std::uint8_t* instance_at(std::uint8_t* node, std::uint32_t header, std::uint32_
   return instances && index < count ? instances + std::size_t(index) * kInstanceSize : nullptr;
 }
 
-// Shrinks every instance within the circle to nothing in the nodes given; the ones shrunk now.
+// Shrinks every instance within the circle to nothing in the nodes given (only those of `mesh`
+// when it is given); the ones shrunk now.
 std::vector<Shrunk> shrink(const std::vector<std::uint8_t*>& found, float x, float y, float radius,
-                           bool mark = true) {
+                           bool mark = true, const std::string& mesh = std::string()) {
   std::vector<Shrunk> shrunk;
   for (std::uint8_t* node : found) {
     bool any = false;
     for (std::uint32_t header = 0; header < header_count(node); ++header) {
+      if (!mesh.empty()) {
+        const char* drawn = mesh_of(header_of(node, header));
+        if (!drawn || !same_mesh(drawn, mesh)) {
+          continue;
+        }
+      }
       std::uint32_t count = 0;
       std::uint8_t* instances = instances_of(header_of(node, header), count);
       for (std::uint32_t index = 0; instances && index < count; ++index) {
@@ -457,7 +515,7 @@ void __fastcall hooked_decode(void* node, void* stream, void* data) {
     if (apart) {
       continue;
     }
-    count += shrink({cell}, entry.x, entry.y, entry.radius, false).size();
+    count += shrink({cell}, entry.x, entry.y, entry.radius, false, entry.mesh).size();
   }
   if ((count > 0 || moved > 0) && log_line) {
     log_line("GRASS cell %p loaded: %zu instance(s) hidden, %zu on the shaped ground", node, count,
@@ -480,6 +538,9 @@ void find_natives() {
   free_spines = reinterpret_cast<FreeSpines>(resolve_unique("GrassFreeSpines", kFreeSpines));
   engine_global =
       static_cast<void**>(resolve_unique("GrassEngine", kAddInstanceEngine, kEngineAt, kEngineEnd));
+  // Optional: without it a level edit's plant is not looked for among the merged ones.
+  object_manager = static_cast<void**>(
+      resolve_unique("GrassGroups", kAddInstanceGroups, kObjectManagerAt, kObjectManagerEnd));
   void* decode = resolve_unique("GrassDecode", kDecode);
   const bool hooked = decode &&
                       MH_CreateHook(decode, reinterpret_cast<void*>(&hooked_decode),
@@ -587,6 +648,31 @@ int hide(std::uint32_t id, float x, float y, float radius) {
              double(x), double(y));
   }
   return int(count);
+}
+
+int hide_mesh(std::uint32_t id, const std::string& mesh, float x, float y, float radius) {
+  if (!ready() || !object_manager || mesh.empty() || !(radius > 0.0f)) {
+    return 0;
+  }
+  float box[6];
+  circle_box(x, y, radius, box);
+  std::lock_guard<std::recursive_mutex> lock(hidden_mutex);
+  if (hidden.count(id) != 0) {
+    return 0;
+  }
+  Hidden& entry = hidden[id];
+  entry.x = x;
+  entry.y = y;
+  entry.radius = radius;
+  entry.mesh = mesh;
+  // The loaded cells' instances of the mesh shrink now; cells loaded later in the decode hook.
+  entry.shrunk = shrink(nodes(box), x, y, radius, true, mesh);
+  const int count = int(entry.shrunk.size());
+  if (count > 0 && log_line) {
+    log_line("GRASS hide %u: %d merged %s within %.1f m of %.1f %.1f", id, count, mesh.c_str(),
+             double(radius), double(x), double(y));
+  }
+  return count;
 }
 
 int show(std::uint32_t id) {
