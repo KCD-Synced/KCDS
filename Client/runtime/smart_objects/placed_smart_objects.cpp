@@ -1,5 +1,7 @@
 #include "placed_smart_objects.hpp"
 
+#include <windows.h>
+
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -184,6 +186,43 @@ bool mend_brush_flags(void* instance) {
   return mended;
 }
 
+// The RTTI name of an object's class ("" when it has none).
+const char* rtti_name(void* object) {
+  void** vtable = *static_cast<void***>(object);
+  const auto* locator = static_cast<const std::uint8_t*>(vtable[-1]);
+  if (!locator) {
+    return "";
+  }
+  std::uint32_t descriptor = 0;
+  std::memcpy(&descriptor, locator + 12, sizeof(descriptor));
+  const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"WHGame.dll"));
+  return reinterpret_cast<const char*>(base + descriptor + 16);
+}
+
+// Hides the instance's brushes and takes their physics (CBrush: Hide in slot 68, Dephysicalize in
+// slot 48, as the level's own brushes are hidden by level edits); the number hidden. They stay
+// the instance's, which takes them down with it.
+std::size_t hide_brushes(void* instance) {
+  using BrushHide = void(__fastcall*)(void* brush, bool hide);
+  using BrushDephysicalize = void(__fastcall*)(void* brush, bool keep);
+  constexpr std::size_t kBrushHide = 68;
+  constexpr std::size_t kBrushDephysicalize = 48;
+  auto** brush = read<void**>(instance, kInstanceBrushes);
+  const std::size_t count = count_of(instance, kInstanceBrushes, sizeof(void*));
+  std::size_t hidden = 0;
+  for (std::size_t index = 0; brush && index < count; ++index) {
+    void* node = brush[index];
+    const char* type = node ? rtti_name(node) : "";
+    if (std::strcmp(type, ".?AVCBrush@@") != 0 && std::strcmp(type, ".?AVCOwnedBrush@@") != 0) {
+      continue;
+    }
+    (*static_cast<BrushDephysicalize**>(node))[kBrushDephysicalize](node, false);
+    (*static_cast<BrushHide**>(node))[kBrushHide](node, true);
+    ++hidden;
+  }
+  return hidden;
+}
+
 void take_down(std::uint32_t id) {
   const auto found = placed.find(id);
   if (found == placed.end()) {
@@ -231,6 +270,12 @@ void place(const SmartObjectOrder& order) {
   if (entity) {
     placed[order.id] = Placed{anchor, anchor_id};
   }
+  // Without its furniture: its brushes (the bed, the bench) hidden and without physics, so the
+  // interaction serves a model of the script's own.
+  std::size_t hidden = 0;
+  if (instance && !order.furniture) {
+    hidden = hide_brushes(instance);
+  }
   // The keys its entities have (entity slot 2), which every client should share.
   std::string keys;
   if (instance && natives.entity_system) {
@@ -250,10 +295,12 @@ void place(const SmartObjectOrder& order) {
   }
   if (log_line) {
     log_line("SMARTOBJECT %u keys %s", order.id, keys.c_str());
-    log_line("SMARTOBJECT %u placed at %.2f %.2f %.2f: anchor %u, %zu entities, %zu brushes",
-             order.id, order.position[0], order.position[1], order.position[2], anchor_id,
-             instance ? count_of(instance, kInstanceEntities, sizeof(std::uint32_t)) : 0,
-             instance ? count_of(instance, kInstanceBrushes, sizeof(void*)) : 0);
+    log_line(
+        "SMARTOBJECT %u placed at %.2f %.2f %.2f: anchor %u, %zu entities, %zu brushes (%zu "
+        "hidden)",
+        order.id, order.position[0], order.position[1], order.position[2], anchor_id,
+        instance ? count_of(instance, kInstanceEntities, sizeof(std::uint32_t)) : 0,
+        instance ? count_of(instance, kInstanceBrushes, sizeof(void*)) : 0, hidden);
   }
 }
 

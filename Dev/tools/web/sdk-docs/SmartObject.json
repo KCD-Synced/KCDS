@@ -68,7 +68,7 @@
     "spawn": {
       "summary": "Places one of the game's interactive prefabs for all players in a dimension. Each client builds the whole prefab there, including later arrivals. It is not saved, so place it again at startup using smartObject.toJSON(), and it is removed when the resource that created it stops. Dice tables and crafting stations placed this way appear in Dice.tables(), Crafting.stations() and SmartObject.stations() with placed: true, and behave like level stations. Players sit on a placed seat and lie on a placed bed with the game's own key and animations, and stand up with the \"Stand up\" hint (U); a seat holds one body at a time, a player's or an NPC's (Npc.useObject). Throws a TypeError for an unknown blueprint, a non-finite position or rotation, a position over 16384 from the origin, or a name over 64 bytes.",
       "params": {
-        "definition": "{ blueprint, position, rotation?, name? }. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.",
+        "definition": "{ blueprint, position, rotation?, name?, furniture? }. `furniture: false` builds only its use (sitting, lying, the stations' work) without the blueprint's own model, so it serves a model of your own placed there, such as a level bed copied with Prop.spawn. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.",
         "dimension": "Optional: by default, the global one."
       },
       "returns": "SmartObject",
@@ -157,9 +157,20 @@
       "example": "const stool = kcds.world.SmartObject.spawn({ blueprint: 'Bench/bench_1place_low', position: [10, 20, 30], name: 'stool' });\nconsole.info(stool.name);",
       "exampleLua": "local stool = kcds.world.SmartObject.spawn({ blueprint = \"Bench/bench_1place_low\", position = { 10, 20, 30 }, name = \"stool\" })\nprint(stool.name)",
       "exampleCs": "var stool = SmartObject.Spawn(new { blueprint = \"Bench/bench_1place_low\", position = new[] { 10, 20, 30 }, name = \"stool\" });\nLog.Info(stool.Name);"
+    },
+    "furniture": {
+      "summary": "Whether its own furniture (the blueprint's bed, bench or chair model) is built; false when SmartObject.spawn had furniture: false, so only its use is there, for a model of your own.",
+      "type": "boolean",
+      "example": "// A royal bed of the level's, lain on with the game's own bed use.\nconst { Prop, SmartObject } = kcds.world;\nProp.spawn('bed_double_royal_a', [10, 20, 30]);\nconst bed = SmartObject.spawn({ blueprint: 'Bed/bed_high_double', position: [10, 20, 30], furniture: false });\nconsole.info(bed.furniture);",
+      "exampleLua": "-- A royal bed of the level's, lain on with the game's own bed use.\nlocal Prop, SmartObject = kcds.world.Prop, kcds.world.SmartObject\nProp.spawn(\"bed_double_royal_a\", { 10, 20, 30 })\nlocal bed = SmartObject.spawn({ blueprint = \"Bed/bed_high_double\", position = { 10, 20, 30 }, furniture = false })\nprint(bed.furniture)",
+      "exampleCs": "// A royal bed of the level's, lain on with the game's own bed use.\nProp.Spawn(\"bed_double_royal_a\", new[] { 10, 20, 30 });\nvar bed = SmartObject.Spawn(new { blueprint = \"Bed/bed_high_double\", position = new[] { 10, 20, 30 }, furniture = false });\nLog.Info(bed.Furniture);"
     }
   },
   "fields": {
+    "furniture": {
+      "type": "boolean",
+      "summary": "Whether its own furniture is built."
+    },
     "blueprint": {
       "type": "string",
       "summary": "Its source blueprint, as from SmartObject.blueprints()."

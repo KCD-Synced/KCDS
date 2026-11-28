@@ -5,6 +5,7 @@
 
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
+#include "../pillory/pillory.hpp"
 #include "stashes.hpp"
 
 namespace kcds::game_client {
@@ -31,8 +32,14 @@ void install_stash(const kcds::runtime::book::Natives& natives) {
       resolve_unique("LockpickUnlock",
                      "48 89 5C 24 08 48 89 6C 24 18 56 57 41 56 48 81 EC 80 00 00 00 0F B6 EA 49 "
                      "8B D9 8B D5 45 8A F0 83 F2 01 48 8B F1");
-  log("STASH containers %s",
-      kcds::runtime::stash::install(stash, log) ? "installed" : "unavailable");
+  const bool installed = kcds::runtime::stash::install(stash, log);
+  log("STASH containers %s", installed ? "installed" : "unavailable");
+  // Every lock the game opens, seen by the pillory's SetLocked and ReportUnlocked hooks: a pick
+  // or a key of a container the server holds locked is told to the server however the game got
+  // there (the minigame's own unlock is not the only way a chest's lock opens).
+  if (installed) {
+    kcds::runtime::pillory::set_unlock_listener(&kcds::runtime::stash::lock_opened);
+  }
 }
 
 }  // namespace kcds::game_client

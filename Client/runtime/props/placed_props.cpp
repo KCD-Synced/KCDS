@@ -320,7 +320,8 @@ bool build(std::uint32_t id, Prop& prop) {
   const std::string prefab = prefabs::template_of(prop.model);
   if (!prefab.empty()) {
     prefabs::remove(name);
-    return prefabs::spawn(name, prefab, prop.position, prop.rotation);
+    return prefabs::spawn(name, prefab, prop.position, prop.rotation,
+                          prefabs::with_doors(prop.model));
   }
   entity::remove(name);
   lanterns::light::put_out(id);

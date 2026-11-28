@@ -1269,15 +1269,17 @@ public partial class Prop : Kcds.Players.Entity
     /// Spawns a prop, from the game's prop catalogue or one a resource streams, by its full path,
     /// objects/kcds/&lt;resource&gt;/&lt;name&gt;.cgf; see Assets. A model of prefab:&lt;name&gt;
     /// builds one of the game's own prefabs (a house, a wall, a well) as the game lays it out, static
-    /// and solid, at its own size. Throws a RangeError for a model that neither has, and for a prefab
-    /// the game cannot build (one that holds a prefab the game does not have); a TypeError for a prefab
-    /// with a scale other than 1, physics other than 'static'. (Server only.)
+    /// and solid, at its own size. A prefab takes { doors: false } in place of physics to be built
+    /// without the doors it hangs in its openings (they are prefabs of their own), for doors of your
+    /// own from Door.spawn. Throws a RangeError for a model that neither has, and for a prefab the game
+    /// cannot build (one that holds a prefab the game does not have); a TypeError for a prefab with a
+    /// scale other than 1, physics other than 'static', or an unknown option. (Server only.)
     /// </summary>
     /// <param name="model">The path, or a file name with no extension, in any case; or prefab: and a prefab's path under Prefabs/ or its file name.</param>
     /// <param name="position">Its location.</param>
     /// <param name="orientation">Optional: Euler degrees or a Quaternion. None by default.</param>
     /// <param name="scale">A number or Vector3, each part 0.01 to 100, default 1.</param>
-    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'.</param>
+    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a prefab, optionally { doors: false } instead.</param>
     /// <param name="dimension">By default, the shared one.</param>
     /// <param name="map">Optional: one of World.maps, the first by default. Only the players on that map see it; an unknown map throws a TypeError.</param>
     /// <returns>Prop</returns>
@@ -2491,10 +2493,11 @@ public partial class Door : Kcds.Players.Entity
     public static Kcds.World.Door Spawn(object? definition = null, object? dimension = null, object? map = null) => Sdk.Call<Kcds.World.Door>("world", "Door", "spawn", Sdk.Optional(definition), Sdk.Optional(dimension), Sdk.Optional(map));
 
     /// <summary>
-    /// Door meshes used in the game's levels, which Door.spawn accepts, sorted by path. Each is { path,
-    /// name, hinge, placements }: the file path, objects/characters/assets/doors/...cdf, the file name
-    /// with no extension, the hinge side, 'left' or 'right', and how many level doors use it. (Server
-    /// only.)
+    /// Every door leaf the game ships in objects/characters/assets/doors/, which Door.spawn accepts,
+    /// sorted by path. Each is { path, name, hinge, placements }: the file path,
+    /// objects/characters/assets/doors/...cdf, the file name with no extension, the hinge side, 'left'
+    /// or 'right', and how many level doors use it (0 for a leaf no level hangs, such as the left wing
+    /// of lvl4_doors_double_a). (Server only.)
     /// </summary>
     /// <returns>{ path, name, hinge, placements }[]</returns>
     public static JsValue Models() => Sdk.Call<JsValue>("world", "Door", "models");
@@ -4188,7 +4191,7 @@ public partial class SmartObject : Kcds.Players.Entity
     /// (Npc.useObject). Throws a TypeError for an unknown blueprint, a non-finite position or rotation,
     /// a position over 16384 from the origin, or a name over 64 bytes. (Server only.)
     /// </summary>
-    /// <param name="definition">{ blueprint, position, rotation?, name? }. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.</param>
+    /// <param name="definition">{ blueprint, position, rotation?, name?, furniture? }. `furniture: false` builds only its use (sitting, lying, the stations' work) without the blueprint's own model, so it serves a model of your own placed there, such as a level bed copied with Prop.spawn. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.</param>
     /// <param name="dimension">Optional: by default, the global one.</param>
     /// <returns>SmartObject</returns>
     public static Kcds.World.SmartObject Spawn(object? definition = null, object? dimension = null) => Sdk.Call<Kcds.World.SmartObject>("world", "SmartObject", "spawn", Sdk.Optional(definition), Sdk.Optional(dimension));
@@ -4300,6 +4303,16 @@ public partial class SmartObject : Kcds.Players.Entity
     /// </summary>
     /// <returns>void</returns>
     public void Destroy() => CallMember("destroy");
+
+    /// <summary>
+    /// Whether its own furniture (the blueprint's bed, bench or chair model) is built; false when
+    /// SmartObject.spawn had furniture: false, so only its use is there, for a model of your own.
+    /// (Server only.)
+    /// </summary>
+    public bool Furniture
+    {
+        get => GetMember<bool>("furniture");
+    }
 
     /// <summary>
     /// Its source blueprint, as SmartObject.blueprints() lists it. (Server only.)
@@ -4956,14 +4969,19 @@ public partial class SiegeLadder : Kcds.Players.Entity
 
     /// <summary>
     /// Places a ladder with its foot at `position`, leaning 12 degrees towards the way it faces.
-    /// (Server only.)
+    /// `shape` makes it any of the game's ladder meshes (objects/manmade/common_fixtures/ladders/),
+    /// climbed to its own rung height and lean: a copy of a level's ladder, placed as the level has it,
+    /// takes { model, height, lean: 0 }. Throws a RangeError for an unknown kind, a mesh that is not a
+    /// ladder, a height outside 0.5 to 15 m or a lean outside 0 to 45 degrees, and a TypeError for an
+    /// unknown shape key. (Server only.)
     /// </summary>
     /// <param name="kind">'siege', 'tall', 'short' or 'low'.</param>
     /// <param name="position">The foot of the ladder.</param>
     /// <param name="orientation">Its rotation, facing the wall.</param>
     /// <param name="dimension">By default, the shared one.</param>
+    /// <param name="shape">Optional: { model, height, lean }, each optional: a ladder mesh by path or file name, the rung height in metres, the lean in degrees. The kind gives what is left out.</param>
     /// <returns>SiegeLadder</returns>
-    public static Kcds.World.SiegeLadder Spawn(object? kind, object? position, object? orientation, object? dimension = null) => Sdk.Call<Kcds.World.SiegeLadder>("world", "SiegeLadder", "spawn", kind, position, orientation, Sdk.Optional(dimension));
+    public static Kcds.World.SiegeLadder Spawn(object? kind, object? position, object? orientation, object? dimension = null, object? shape = null) => Sdk.Call<Kcds.World.SiegeLadder>("world", "SiegeLadder", "spawn", kind, position, orientation, Sdk.Optional(dimension), Sdk.Optional(shape));
 
     /// <summary>
     /// The mesh, rung height and lean of a kind, or null. (Server only.)
@@ -5506,6 +5524,26 @@ public static class Recipe
 /// </summary>
 public static class CookPot
 {
+
+    /// <summary>
+    /// Places one of the game's fireplaces with its cauldron, the village hearth ('home') or the
+    /// campfire ('camp'), as a pot the server keeps, like a level's. It starts empty and cooks nothing
+    /// until a script fills it (setFood, refill or topUpFrom). Players eat from it as from any pot, and
+    /// pot meals, looks and setFire work the same. Returns its GUID. It goes when removed or when the
+    /// resource that placed it stops. Throws a TypeError for a kind other than 'home' or 'camp'.
+    /// (Server only.)
+    /// </summary>
+    /// <param name="definition">{ position, rotation?, kind? ('home' by default), dimension? }.</param>
+    /// <returns>string</returns>
+    public static string Spawn(object? definition = null) => Sdk.Call<string>("world", "CookPot", "spawn", Sdk.Optional(definition));
+
+    /// <summary>
+    /// Takes away a pot that spawn placed, with its fireplace. Returns false for a level's pot or an
+    /// unknown GUID. (Server only.)
+    /// </summary>
+    /// <param name="guid">The GUID spawn returned.</param>
+    /// <returns>boolean</returns>
+    public static bool Remove(object? guid) => Sdk.Call<bool>("world", "CookPot", "remove", guid);
 
     /// <summary>
     /// The pots in a dimension: all catalogued pots in the shared one, or those used in another.

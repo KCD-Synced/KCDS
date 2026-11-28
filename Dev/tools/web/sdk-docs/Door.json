@@ -290,7 +290,7 @@
       "exampleCs": "var guildDoor = Door.Spawn(new Dictionary<string, object?> { [\"model\"] = \"lvl1_door_a_left\", [\"position\"] = new[] { 1650.5, 2160, 35.4 }, [\"name\"] = \"guild hall\", [\"locked\"] = true, [\"lock\"] = \"key\" });\nLog.Info($\"hung {guildDoor.Guid}\");"
     },
     "models": {
-      "summary": "Door meshes used in the game's levels, which Door.spawn accepts, sorted by path. Each is { path, name, hinge, placements }: the file path, objects/characters/assets/doors/...cdf, the file name with no extension, the hinge side, 'left' or 'right', and how many level doors use it.",
+      "summary": "Every door leaf the game ships in objects/characters/assets/doors/, which Door.spawn accepts, sorted by path. Each is { path, name, hinge, placements }: the file path, objects/characters/assets/doors/...cdf, the file name with no extension, the hinge side, 'left' or 'right', and how many level doors use it (0 for a leaf no level hangs, such as the left wing of lvl4_doors_double_a).",
       "returns": "{ path, name, hinge, placements }[]",
       "since": "0.3.4",
       "example": "const rightHinged = kcds.world.Door.models().filter((model) => model.hinge === 'right');\nconsole.info(`${rightHinged.length} right-hinged leaves`);",

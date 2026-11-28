@@ -186,6 +186,26 @@ test('spawn places a prefab for its world, a player who comes later too, and des
   assert.throws(() => new api.SmartObject(bench.id), TypeError);
 });
 
+test('spawn with furniture false builds only the interaction, for a model of your own', async (t) => {
+  const { api, ops } = await started(t);
+  const bed = api.SmartObject.spawn({
+    blueprint: 'Bed/bed_high_double',
+    position: [10, 20, 30],
+    furniture: false,
+  });
+  assert.equal(bed.furniture, false);
+  assert.equal(ops('smartObjectSpawn').at(-1).furniture, false);
+  assert.equal(bed.toJSON().furniture, false);
+  const plain = api.SmartObject.spawn({ blueprint: 'Bed/bed_low', position: [1, 2, 3] });
+  assert.equal(plain.furniture, true);
+  assert.equal(ops('smartObjectSpawn').at(-1).furniture, true);
+  assert.equal(plain.toJSON().furniture, undefined);
+  assert.throws(
+    () => api.SmartObject.spawn({ blueprint: 'Bed/bed_low', position: [1, 2, 3], furniture: 0 }),
+    /furniture/,
+  );
+});
+
 test('spawn refuses an unknown blueprint and a transform that is not finite', async (t) => {
   const { api } = await started(t);
   const place = (change) => () =>

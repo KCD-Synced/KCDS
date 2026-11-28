@@ -75,6 +75,7 @@ DiscoverNativeMap native_discover_map = nullptr;
 std::uint32_t revealed_map_revision = 0;
 
 std::uint32_t load_counter_before;
+void* hud_text_localize = nullptr;
 bool failed = false;
 const char* engine_stage = "idle";
 std::atomic<bool> multiplayer_world{false};

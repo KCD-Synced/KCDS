@@ -304,10 +304,21 @@ void note_unlock(void* lock) {
   lock_opened.store(true);
 }
 
+std::atomic<UnlockListener> unlock_listener{nullptr};
+
+void tell_listener(void* lock, bool picked) {
+  const UnlockListener listener = unlock_listener.load();
+  void* entity = listener ? read<void*>(lock, kLockEntity) : nullptr;
+  if (entity) {
+    listener(entity, picked);
+  }
+}
+
 std::int64_t __fastcall hooked_set_locked(void* lock, char locked, void* context) {
   const std::int64_t result = original_set_locked(lock, locked, context);
   if (!locked && lock) {
     note_unlock(lock);
+    tell_listener(lock, true);
   }
   return result;
 }
@@ -325,6 +336,7 @@ std::int64_t __fastcall hooked_report_unlocked(void* bind, void* call) {
   const std::int64_t result = original_report_unlocked(bind, call);
   if (lock) {
     note_unlock(lock);
+    tell_listener(lock, false);
   }
   return result;
 }
@@ -434,6 +446,10 @@ void try_take_out(ULONGLONG now, Reports& reports) {
 }
 
 }  // namespace
+
+void set_unlock_listener(UnlockListener listener) {
+  unlock_listener.store(listener);
+}
 
 bool install(const Natives& given, Logger logger) {
   natives = given;

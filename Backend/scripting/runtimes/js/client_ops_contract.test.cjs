@@ -123,6 +123,7 @@ const CONTRACT = {
     position: vec,
     rotation: quat,
     dimension: int,
+    furniture: bool,
     corrections: (v) =>
       Array.isArray(v) && v.every((c) => int(c.place) && vec(c.at) && quat(c.turn)),
   },

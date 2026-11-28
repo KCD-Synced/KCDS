@@ -33,14 +33,23 @@ using Logger = void (*)(const char* format, ...);
 // Finds the game's prefab functions; false when one is missing (prefabs are then not built).
 bool install(Logger logger);
 
-// The template GUID of a prop model naming a game prefab ("prefab:<GUID>"), empty for any other
-// model.
+// The template GUID of a prop model naming a game prefab ("prefab:<GUID>", ";nodoors" after it
+// for one built without its doors), empty for any other model.
 std::string template_of(const std::string& model);
+
+// Whether a prefab model is built with the doors it holds (no ";nodoors").
+bool with_doors(const std::string& model);
 
 // Builds the prefab whose template has that GUID at the place and turn (x, y, z, w) as an entity
 // named `name`; false when the template is unknown, refused or the game's functions are missing.
+// Without `doors`, the prefabs it holds that are doors (hold an AnimDoor) are left out: a house
+// then has open doorways for doors of a script's own.
 bool spawn(const std::string& name, const std::string& guid, const float position[3],
-           const float rotation[4]);
+           const float rotation[4], bool doors = true);
+
+// How many prefabs spawn has built so far: what was looked for among a prefab's entities before
+// it stood can be looked for again when this grows.
+std::uint64_t builds();
 
 // Takes away the prefab built as `name` and its entity; nothing when there is none.
 void remove(const std::string& name);

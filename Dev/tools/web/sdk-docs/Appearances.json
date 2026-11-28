@@ -15,7 +15,7 @@
       "exampleCs": "var hairNames = Appearances.Options(\"hair\", \"female\").Select(option => option[\"name\"]).ToArray();"
     },
     "beards": {
-      "summary": "The beards a face can have. '' gives all beards, and an unknown face gives none.",
+      "summary": "The beards a face can have. '' gives all beards, and an unknown face gives none. Every male face can have m_beard_00, the barber's clean shave (no beard).",
       "params": {
         "head": "The face's name.",
         "gender": "Optional: the gender."

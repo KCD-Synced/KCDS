@@ -11,6 +11,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/horse_riders_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.ranged_landings TARGET test_runtime_ranged_landings
     SOURCES ranged/tests/landings_test.cpp ranged/landings.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
+    SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
     SOURCES npcs/combat_mode_test.cpp)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest
@@ -23,6 +25,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES game_folder/tests/game_folder_test.cpp game_folder/game_folder.cpp)
   kcd2s_add_test(NAME runtime.table_patch TARGET test_runtime_table_patch
     SOURCES startup_tables/tests/table_patch_test.cpp startup_tables/table_patch.cpp)
+  kcd2s_add_test(NAME runtime.tree_merge TARGET test_runtime_tree_merge
+    SOURCES startup_tables/tests/tree_merge_test.cpp startup_tables/tree_merge.cpp)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
             appearance/refit/body_fit.cpp)
@@ -48,6 +52,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES ../ui/web/tests/world_screen_test.cpp)
   kcd2s_add_test(NAME runtime.web_frame_slots TARGET test_runtime_web_frame_slots
     SOURCES ../ui/web/tests/frame_slots_test.cpp)
+  kcd2s_add_test(NAME runtime.web_key_tracker TARGET test_runtime_web_key_tracker
+    SOURCES ../ui/web/tests/key_tracker_test.cpp)
   kcd2s_add_test(NAME runtime.world_texture_match TARGET test_runtime_world_texture_match
     SOURCES render/tests/world_texture_match_test.cpp)
   kcd2s_add_test(NAME runtime.web_audio_level TARGET test_runtime_web_audio_level
@@ -250,6 +256,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
             "${PROJECT_SOURCE_DIR}/Client/resources/action_hints.cjs"
             "${PROJECT_SOURCE_DIR}/Client/resources/action_menu.cjs"
             "${PROJECT_SOURCE_DIR}/Client/resources/world_map.cjs"
+            "${PROJECT_SOURCE_DIR}/Client/resources/book_picture.cjs"
             "${PROJECT_SOURCE_DIR}/Client/resources/book.cjs"
             "${PROJECT_SOURCE_DIR}/Client/resources/vendor_screen.cjs"
             "${PROJECT_SOURCE_DIR}/Client/resources/sync_channel.cjs"
@@ -1019,7 +1026,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # A server's own table patches (perks, a mod's items and clothing), read with the game's
   # tables at its next start (startup_tables).
   target_sources(kcd2s-game-client PRIVATE startup_tables/startup_tables.cpp
-                                             startup_tables/table_patch.cpp)
+                                             startup_tables/table_patch.cpp
+                                             startup_tables/tree_merge.cpp)
   target_sources(kcd2s-game-client PRIVATE crafting/smithing.cpp crafting/alchemy.cpp
                                              crafting/station_clips.cpp
                                              crafting/emitters.cpp crafting/sounds.cpp

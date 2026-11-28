@@ -99,7 +99,7 @@
       "exampleCs": "if (Events.ListenerCount(\"playerChat\") == 0)\n{\n    Log.Info(\"no resource handles chat\");\n}"
     },
     "broadcast": {
-      "summary": "Sends an event to all connected players' games. Client handlers from Events.on get the payload parsed from JSON, up to 32 KB. A string that is JSON text is sent as is, and any other string arrives as that string.",
+      "summary": "Sends an event to all connected players' games. Client handlers from Events.on get the payload parsed from JSON, up to 32 KB. A string that is already JSON text is sent as is, so it arrives parsed: '{\"a\":1}' reaches the handlers as the object { a: 1 } and '42' as the number 42, with no JSON.parse needed. Any other string arrives as that string.",
       "params": {
         "...args": "The event name, then one payload value."
       },
@@ -141,7 +141,7 @@
       }
     },
     "toServer": {
-      "summary": "Sends an event from this player's game to the server, where Events.fromClient handlers get it with the sender. The payload goes as JSON, up to 32 KB. A string that is JSON text is sent as is, and any other string arrives as that string.",
+      "summary": "Sends an event from this player's game to the server, where Events.fromClient handlers get it with the sender. The payload goes as JSON, up to 32 KB. A string that is already JSON text is sent as is, so it arrives parsed: '{\"a\":1}' reaches the handlers as the object { a: 1 } and '42' as the number 42, with no JSON.parse needed. Any other string arrives as that string.",
       "params": {
         "...args": "The event name, then one payload value."
       },
@@ -1212,25 +1212,26 @@
       "exampleCs": "// client\nEvents.On(\"bookClosed\", (JsValue id, JsValue reason) =>\n{\n    if (reason.AsString() == \"player\")\n    {\n        Events.ToServer(\"letters:read\", new { id = id });\n    }\n});"
     },
     "bookTextChanged": {
-      "summary": "The text in an open book changed.",
+      "summary": "The player typed in an open book (Book.write): the page written on and its whole text.",
       "args": [
         ["id", "The book."],
-        ["text", "The new text."],
-        ["reason", "What changed it."]
+        ["page", "The page written on."],
+        ["text", "The page's text, lines split by \\n."]
       ],
-      "example": "// client\nkcds.core.Events.on('bookTextChanged', (id, text) => {\n  if (text.length > 500) {\n    kcds.ui.Hud.showNotification('The page is full.');\n  }\n});",
-      "exampleLua": "-- client\nkcds.core.Events.on(\"bookTextChanged\", function(id, text)\n  if #text > 500 then\n    kcds.ui.Hud.showNotification(\"The page is full.\")\n  end\nend)",
-      "exampleCs": "// client\nEvents.On(\"bookTextChanged\", (JsValue id, string text) =>\n{\n    if (text.Length > 500)\n    {\n        Hud.ShowNotification(\"The page is full.\");\n    }\n});"
+      "example": "// client\nkcds.core.Events.on('bookTextChanged', (id, page, text) => {\n  if (text.length > 500) {\n    kcds.ui.Hud.showNotification('The page is full.');\n  }\n});",
+      "exampleLua": "-- client\nkcds.core.Events.on(\"bookTextChanged\", function(id, page, text)\n  if #text > 500 then\n    kcds.ui.Hud.showNotification(\"The page is full.\")\n  end\nend)",
+      "exampleCs": "// client\nEvents.On(\"bookTextChanged\", (JsValue id, JsValue page, string text) =>\n{\n    if (text.Length > 500)\n    {\n        Hud.ShowNotification(\"The page is full.\");\n    }\n});"
     },
     "bookWritingEnded": {
-      "summary": "The player stopped writing in a book.",
+      "summary": "The player stopped writing in a book (Esc, or Book.write(false)).",
       "args": [
         ["id", "The book."],
-        ["text", "The text written."]
+        ["page", "The page written on."],
+        ["text", "The text written on it, as the last bookTextChanged had it ('' if nothing was typed)."]
       ],
-      "example": "// client\nkcds.core.Events.on('bookWritingEnded', (id, text) => {\n  kcds.core.Events.toServer('letters:write', { text });\n});",
-      "exampleLua": "-- client\nkcds.core.Events.on(\"bookWritingEnded\", function(id, text)\n  kcds.core.Events.toServer(\"letters:write\", { text = text })\nend)",
-      "exampleCs": "// client\nEvents.On(\"bookWritingEnded\", (JsValue id, string text) =>\n{\n    Events.ToServer(\"letters:write\", new { text = text });\n});"
+      "example": "// client\nkcds.core.Events.on('bookWritingEnded', (id, page, text) => {\n  kcds.core.Events.toServer('letters:write', { text });\n});",
+      "exampleLua": "-- client\nkcds.core.Events.on(\"bookWritingEnded\", function(id, page, text)\n  kcds.core.Events.toServer(\"letters:write\", { text = text })\nend)",
+      "exampleCs": "// client\nEvents.On(\"bookWritingEnded\", (JsValue id, JsValue page, string text) =>\n{\n    Events.ToServer(\"letters:write\", new { text = text });\n});"
     },
     "characterCreatorClosed": {
       "summary": "The character creator closed.",
@@ -2218,11 +2219,11 @@
       "exampleCs": "Events.On(\"stashDestroy\", (Stash stash) =>\n{\n    Log.Info($\"stash {stash.Id} removed\");\n});"
     },
     "stashInteract": {
-      "summary": "A player is about to open a stash. Return false to refuse.",
+      "summary": "A player is about to open a stash, or opened its lock in their game. Return false to refuse: an open does not happen, and a refused 'lockpick' or 'unlock' leaves the stash locked (no stashUnlocked; the player's game locks it again at their next open).",
       "args": [
         ["player", "The player."],
         ["stash", "The stash."],
-        ["action", "'open'."]
+        ["action", "'open', 'lockpick' (they picked its lock) or 'unlock' (with its key)."]
       ],
       "example": "// The guild chest opens only for members.\nkcds.core.Events.on('stashInteract', (player, stash) => {\n  if (stash === guildChest && player.state.get('guild') !== 'merchants') {\n    return false;\n  }\n});",
       "exampleLua": "-- The guild chest opens only for members.\nkcds.core.Events.on(\"stashInteract\", function(player, stash)\n  if stash == guildChest and player.state:get(\"guild\") ~= \"merchants\" then\n    return false\n  end\nend)",

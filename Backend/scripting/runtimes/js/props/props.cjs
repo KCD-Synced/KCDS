@@ -99,9 +99,31 @@ function prefabOf(name) {
   return `${PREFAB}${found.path}`;
 }
 
-// What a client is sent for a prop's model: a prefab by its template's GUID.
-function wireModel(model) {
-  return isPrefab(model) ? `${PREFAB}${resolvePrefab(model.slice(PREFAB.length)).guid}` : model;
+// What a client is sent for a prop's model: a prefab by its template's GUID, ";nodoors" after it
+// for one built without the doors it holds.
+function wireModel(model, doors = true) {
+  if (!isPrefab(model)) {
+    return model;
+  }
+  const guid = resolvePrefab(model.slice(PREFAB.length)).guid;
+  return `${PREFAB}${guid}${doors ? '' : NO_DOORS}`;
+}
+const NO_DOORS = ';nodoors';
+
+// A prefab's options in place of its physics ({ doors }): whether it holds its doors.
+function prefabOptionsOf(physics) {
+  if (physics === null || typeof physics !== 'object' || Array.isArray(physics)) {
+    return null;
+  }
+  for (const key of Object.keys(physics)) {
+    if (key !== 'doors') {
+      throw new TypeError(`unknown prefab option ${key}`);
+    }
+  }
+  if (physics.doors !== undefined && typeof physics.doors !== 'boolean') {
+    throw new TypeError('A prefab option doors is true or false');
+  }
+  return { doors: physics.doors !== false };
 }
 
 // The catalog (or streamed) path of the mesh named by `model`, or "prefab:<path>" of a game
@@ -596,7 +618,9 @@ class Props {
     const at = positionOf(position);
     const facing = rotation(orientation);
     const size = scaleOf(scale);
-    const collision = physicsOf(physics);
+    // A prefab takes its options ({ doors }) in place of its physics, which is static.
+    const prefabOptions = isPrefab(mesh) ? prefabOptionsOf(physics) : null;
+    const collision = prefabOptions ? 'static' : physicsOf(physics);
     if (isPrefab(mesh)) {
       checkPrefab(collision, size, body);
     }
@@ -618,6 +642,8 @@ class Props {
     // The body it hangs on and the joint of it.
     Object.defineProperty(prop, 'body', { value: body });
     Object.defineProperty(prop, 'hangJoint', { value: joint });
+    // A prefab built without the doors it holds.
+    Object.defineProperty(prop, 'prefabDoors', { value: prefabOptions?.doors !== false });
     // The changeable state: assigned through the setters.
     prop.at = { x: at.x, y: at.y, z: at.z };
     prop.facing = { x: facing.x, y: facing.y, z: facing.z, w: facing.w };
@@ -647,7 +673,7 @@ class Props {
     return {
       op: 'propSpawn',
       id: prop.id,
-      model: wireModel(prop.model),
+      model: wireModel(prop.model, prop.prefabDoors),
       position: prop.at,
       rotation: prop.facing,
       scale: { ...prop.size },

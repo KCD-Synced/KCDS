@@ -765,8 +765,9 @@ public static class Book
 {
 
     /// <summary>
-    /// Opens a book and returns its id. Returns null if there is no body yet, a book is already open,
-    /// or the player cannot read here; see lastFailure. (Client only.)
+    /// Opens a book and returns its id. Returns null if the game's reading did not start in this game
+    /// (Book.available), there is no body yet, a book is already open, or the player cannot read here;
+    /// see lastFailure. (Client only.)
     /// </summary>
     /// <param name="options">`pages`, required, a list of page texts; `style`, 'book' (default), 'plainBook' or 'letter'; `type`, 1 to 6; `visual`, 1 to 7, the cover; `legibility`, 0 to 1, default 1, how much the character can read; `images`, [{ page, image }], with names from Book.image.</param>
     /// <returns>number | null</returns>
@@ -793,8 +794,10 @@ public static class Book
     public static bool SetPages(object? pages) => Sdk.Call<bool>("ui", "Book", "setPages", pages);
 
     /// <summary>
-    /// Lets the player write on a page of the open book, by default the last. Text appears as typed,
-    /// Enter starts a new line, and Esc ends writing, as does write(false). (Client only.)
+    /// Lets the player write on a page of the open book, by default the last. Text appears as typed
+    /// (bookTextChanged), Enter starts a new line, and Esc ends writing (bookWritingEnded), as does
+    /// write(false). Returns false until the book has opened: call it from bookOpened, not right after
+    /// Book.open. While the player writes, Chat.isOpen() stays false. (Client only.)
     /// </summary>
     /// <param name="enabled">true or false.</param>
     /// <param name="page">Optional: the page.</param>
@@ -808,16 +811,27 @@ public static class Book
     public static double? CurrentBook() => Sdk.Call<double?>("ui", "Book", "currentBook");
 
     /// <summary>
-    /// Why the last open() failed, or '' if it did not. (Client only.)
+    /// Whether the game's book reading started in this game. When it is false, Book.open returns null
+    /// until the player restarts the game. (Client only.)
+    /// </summary>
+    /// <returns>boolean</returns>
+    public static bool Available() => Sdk.Call<bool>("ui", "Book", "available");
+
+    /// <summary>
+    /// Why the last open() or write() failed, or '' if open() did not. (Client only.)
     /// </summary>
     /// <returns>string</returns>
     public static string LastFailure() => Sdk.Call<string>("ui", "Book", "lastFailure");
 
     /// <summary>
-    /// Makes a .dds your resource ships usable as a page picture, and returns its name for `images`.
-    /// (Client only.)
+    /// Makes a .dds your resource ships usable as a page picture, and returns its name for `images`. Or
+    /// makes a picture now from pixels, { rgba, width, height }: rgba holds width * height * 4 bytes
+    /// (R, G, B, A, rows from the top), each side 1 to 2048; the same pixels give the same name and are
+    /// sent once. A picture made per reader (a seal of its own) is drawn into a transparent picture of
+    /// the page's size at the place it should sit. Throws a TypeError for a path that is not a .dds or
+    /// malformed pixels, a RangeError for a side out of range. (Client only.)
     /// </summary>
-    /// <param name="path">The file's path in your resource.</param>
+    /// <param name="path">The file's path in your resource, or { rgba, width, height }.</param>
     /// <returns>string</returns>
     public static string Image(object? path) => Sdk.Call<string>("ui", "Book", "image", path);
 }

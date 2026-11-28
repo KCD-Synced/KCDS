@@ -1690,9 +1690,10 @@ public partial class Player : Kcds.Players.Entity
     /// <summary>
     /// Server only. Sends an event to this player's game, as Events.broadcast does for all. The
     /// client's Events.on(name) handlers get the payload parsed from JSON, up to 32 KB. A string that
-    /// is JSON text is sent as is, and any other string arrives as that string. Sent before their
-    /// client resources run, it waits and arrives in order once they do, and playerResourcesReady
-    /// follows. Returns false if they have left. (Server only.)
+    /// is already JSON text is sent as is, so it arrives parsed: '{"a":1}' reaches the handlers as the
+    /// object { a: 1 } and '42' as the number 42, with no JSON.parse needed. Any other string arrives
+    /// as that string. Sent before their client resources run, it waits and arrives in order once they
+    /// do, and playerResourcesReady follows. Returns false if they have left. (Server only.)
     /// </summary>
     /// <param name="name">The event name.</param>
     /// <param name="payload">Any JSON value.</param>
@@ -2327,7 +2328,8 @@ public static class Appearances
     public static JsValue Options(object? part, object? gender = null) => Sdk.Call<JsValue>("players", "Appearances", "options", part, Sdk.Optional(gender));
 
     /// <summary>
-    /// The beards a face can have. '' gives all beards, and an unknown face gives none. (Server only.)
+    /// The beards a face can have. '' gives all beards, and an unknown face gives none. Every male face
+    /// can have m_beard_00, the barber's clean shave (no beard). (Server only.)
     /// </summary>
     /// <param name="head">The face's name.</param>
     /// <param name="gender">Optional: the gender.</param>
@@ -3257,7 +3259,7 @@ public static class Items
     /// same GUID. The limit is 4096 types. (Server only.)
     /// </summary>
     /// <param name="id">Your id for it: letters, digits and :_-., up to 128 bytes.</param>
-    /// <param name="definition">`name`, required, up to 256 bytes; `description`; `visual`, the miscellaneous item, crafting material or document it looks like; `model`, optional, a mesh of the prop catalogue as Prop.spawn takes it (such as 'manmade/common_furniture/bucket/bucket_a_a'), which it then lies on the ground as, shows in shops and Items.model returns, where a mesh the catalogue lacks throws a TypeError; `weight` in kg; `price`, a whole number of money units; `stackable`, default true; `usable` and `useLabel`, default 'Use', which offer a use action on the inventory screen; `icon`, an image your resource ships to clients; `crown`, one of the game's crowns as Player.crown takes them ('sigismund', 'wreath' or 'twitchWreath'), which makes the type a crown item: always usable, labelled 'Wear' unless you give a useLabel, and using it puts that crown on the player or takes it off again. A crown worn from an item comes off when the player no longer holds an item of that type.</param>
+    /// <param name="definition">`name`, required, up to 256 bytes; `description`; `visual`, the miscellaneous item, crafting material or document it looks like; `model`, optional, a mesh of the prop catalogue as Prop.spawn takes it (such as 'manmade/common_furniture/bucket/bucket_a_a'), which it then lies on the ground as, shows in shops and Items.model returns, where a mesh the catalogue lacks throws a TypeError; `weight` in kg; `price`, a whole number of money units; `stackable`, default true; `usable` and `useLabel`, default 'Use', which offer a use action on the inventory screen; `icon`, an image your resource ships to clients; `crown`, one of the game's crowns as Player.crown takes them ('sigismund', 'wreath' or 'twitchWreath'), which makes the type a crown item: always usable, labelled 'Wear' unless you give a useLabel, and using it puts that crown on the player or takes it off again. A crown worn from an item comes off when the player no longer holds an item of that type. `category`, 'miscItem' (default) or 'document', which lists it with the books and letters in the inventory (its visual must then be a document; Items.info gives that category); its use action is still yours, raising playerCustomItemUse, not the game's reading.</param>
     /// <returns>string</returns>
     public static string Register(object? id, object? definition = null) => Sdk.Call<string>("players", "Items", "register", id, Sdk.Optional(definition));
 

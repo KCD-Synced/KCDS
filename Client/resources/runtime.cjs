@@ -237,6 +237,7 @@ class BrowserResourceRuntime {
     this.book = new ResourceBook({
       send,
       shipImage: (owner, path) => this.nativeUI.shipTexture(owner, path),
+      shipImageBytes: (owner, file, bytes) => this.nativeUI.shipTextureBytes(owner, file, bytes),
       emit: (name, args) =>
         this.services.emit('shared', name, args).catch((error) => log('host', String(error))),
     });

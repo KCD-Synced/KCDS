@@ -59,6 +59,12 @@ struct Natives {
 // Hooks SetLocked and ReportUnlocked. False when a native is missing.
 bool install(const Natives& natives, Logger logger);
 
+// Called on the engine thread for every lock the game opens, with the lock's entity: picked when
+// SetLocked opened it (the lock-picking minigame does), false for ReportUnlocked (a key).
+using UnlockListener = void (*)(void* entity, bool picked);
+// Another module that wants every unlock (the containers); one listener.
+void set_unlock_listener(UnlockListener listener);
+
 // Every frame in a world, with the local player's actor and entity and the server's orders since
 // the last frame, oldest first. An order into the nearest pillory takes the holder (class
 // SmartObjectHolder, name "so_pillory...") nearest to the player. Appends what to tell the server

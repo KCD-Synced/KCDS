@@ -32,6 +32,7 @@ void install_action_hints() {
       "48 89 5C 24 18 48 89 7C 24 20 55 48 8D 6C 24 F0 48 81 EC 10 01 00 00 48 8B 05 ?? ?? ?? ?? "
       "48 33 C4 48 89 45 00 F7 05 ?? ?? ?? ?? 00 04 00 00 48 8B DA 48 8B F9 0F 85 ?? ?? ?? ?? 48 "
       "8B CA E8");
+  hud_text_localize = natives.hud_localize;
   natives.string_assign = string_assign;
   natives.menu_open = [] { return game_menu_open(); };
   const bool hints = kcds::runtime::action_hints::install(natives, log);

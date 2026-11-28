@@ -105,11 +105,18 @@ def beard_model(node):
 
 
 def head_beards(head_folder, beards, files):
-    """Indexes of the beards whose model the head's folder carries."""
+    """Indexes of the beards whose model the head's folder carries.
+
+    A beard drawn as the dummy model (m_beard_00, the barber's "Clean Shave") draws nothing, so
+    every head can wear it.
+    """
     folder = head_folder.replace("\\", "/").strip("/")
     wearable = []
     for index, (_, _, _, node) in enumerate(beards):
         model = beard_model(node)
+        if model == "dummy":
+            wearable.append(index)
+            continue
         if not model or not model.startswith("beards/"):
             continue
         if f"objects/characters/{folder}/{model}".lower() in files:

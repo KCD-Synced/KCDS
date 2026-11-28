@@ -9,6 +9,7 @@
 
 #include "../core/log.hpp"
 #include "../level/level_edits.hpp"
+#include "../prefabs/game_prefabs.hpp"
 #include "../props/prop_entity.hpp"
 #include "kcd2s/integration/level_edits.hpp"
 #include "kettle_state.hpp"
@@ -27,6 +28,13 @@ bool shown_online = false;
 std::map<std::uint64_t, bool> held_fires;
 ULONGLONG fires_told_at = 0;
 constexpr ULONGLONG kHeldFireRetellMs = 2000;
+
+// The latest look of each cauldron not in this world when it came, by its level EntityGuid. A pot
+// a script placed (CookPot.spawn) is a prefab the client builds after its look may have come, so
+// these looks are shown again whenever a prefab was built since.
+std::map<std::uint64_t, messages::PotLook> unseen_looks;
+constexpr std::size_t kMaxUnseenLooks = 4096;
+std::uint64_t prefab_builds_seen = 0;
 
 void tell_held_fires() {
   std::vector<std::uint64_t> keys;
@@ -73,8 +81,12 @@ void show_looks(const messages::PotLooks& looks) {
     const messages::PotLook& look = looks.looks[i];
     const auto entity = found.find(keys[i]);
     if (entity == found.end()) {
+      if (unseen_looks.size() < kMaxUnseenLooks || unseen_looks.count(look.cauldron) != 0) {
+        unseen_looks[look.cauldron] = look;
+      }
       continue;
     }
+    unseen_looks.erase(look.cauldron);
     const std::uint32_t id = kcds::runtime::props::entity::id_of(entity->second);
     if (kcds::runtime::cookpot::show(id, look.camp, look.phase)) {
       ++shown;
@@ -121,11 +133,21 @@ void tick_cookpot_looks() {
     kcds::runtime::cookpot::release_all();
     kcds::runtime::cookpot::kettle::forget_all();
     held_fires.clear();
+    unseen_looks.clear();
   }
   shown_online = online;
   for (const messages::PotLooks& batch : looks) {
     show_looks(batch);
   }
+  const std::uint64_t builds = kcds::runtime::prefabs::builds();
+  if (online && builds != prefab_builds_seen && !unseen_looks.empty()) {
+    messages::PotLooks again;
+    for (const auto& [cauldron, look] : unseen_looks) {
+      again.looks.push_back(look);
+    }
+    show_looks(again);
+  }
+  prefab_builds_seen = builds;
   if (online && !held_fires.empty() && GetTickCount64() - fires_told_at >= kHeldFireRetellMs) {
     tell_held_fires();
   }

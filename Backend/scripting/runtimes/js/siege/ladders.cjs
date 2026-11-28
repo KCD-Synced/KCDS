@@ -53,6 +53,47 @@ const ENDS = { pushed: 'down', raising: 'standing' };
 
 const result = (accepted, reason = '', seconds = 0) => ({ accepted, reason, seconds });
 
+// The highest a ladder of a script's own climbs (metres), and the most it leans (degrees).
+const MAX_HEIGHT = 15;
+const MAX_LEAN = 45;
+
+// A ladder's mesh, rung height and lean: the kind's, each replaced by the script's `shape`
+// ({ model, height, lean }, all optional). Its model is one of the game's ladder meshes
+// (common_fixtures/ladders/), so a copy of a level's ladder climbs as that ladder.
+function shapeOf(entry, shape) {
+  if (shape === undefined || shape === null) {
+    return { model: entry.model, height: entry.height, lean: entry.lean };
+  }
+  if (typeof shape !== 'object' || Array.isArray(shape)) {
+    throw new TypeError('SiegeLadder shape must be { model, height, lean }');
+  }
+  for (const key of Object.keys(shape)) {
+    if (!['model', 'height', 'lean'].includes(key)) {
+      throw new TypeError(`unknown SiegeLadder shape ${key}`);
+    }
+  }
+  let model = entry.model;
+  if (shape.model !== undefined) {
+    const found = typeof shape.model === 'string' ? resolveMesh(shape.model) : null;
+    if (!found || !found.includes('/ladders/')) {
+      throw new RangeError('SiegeLadder model must be one of the game ladder meshes');
+    }
+    model = found;
+  }
+  const number = (value, low, high, what) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < low || value > high) {
+      throw new RangeError(`SiegeLadder ${what} must be from ${low} to ${high}`);
+    }
+    return value;
+  };
+  return {
+    model,
+    height:
+      shape.height === undefined ? entry.height : number(shape.height, 0.5, MAX_HEIGHT, 'height'),
+    lean: shape.lean === undefined ? entry.lean : number(shape.lean, 0, MAX_LEAN, 'lean'),
+  };
+}
+
 class SiegeLadders {
   // `host`: the resource host (bridge, emit, players, allocateEntityId, the running resource).
   constructor(host, now = Date.now) {
@@ -75,8 +116,8 @@ class SiegeLadders {
         }
         return ladder;
       }
-      static spawn(kind, position, orientation, dimension) {
-        return registry.spawn(SiegeLadder, kind, position, orientation, dimension);
+      static spawn(kind, position, orientation, dimension, shape) {
+        return registry.spawn(SiegeLadder, kind, position, orientation, dimension, shape);
       }
       static describe(kind) {
         const entry = KINDS.get(kind);
@@ -150,12 +191,13 @@ class SiegeLadders {
     return SiegeLadder;
   }
 
-  spawn(SiegeLadder, kind, position = {}, orientation = {}, dimension) {
+  spawn(SiegeLadder, kind, position = {}, orientation = {}, dimension, shape) {
     requireRunning(this.host);
     const entry = KINDS.get(kind);
     if (!entry) {
       throw new RangeError('SiegeLadder kind must be siege, tall, short or low');
     }
+    const own = shapeOf(entry, shape);
     const place = placementOf('siege ladder', position, orientation, dimension);
     const ladder = Object.create(SiegeLadder.prototype);
     Object.defineProperty(ladder, 'id', { value: this.host.allocateEntityId(), enumerable: true });
@@ -163,6 +205,8 @@ class SiegeLadders {
     Object.defineProperty(ladder, 'dimension', { value: place.world, enumerable: true });
     Object.defineProperty(ladder, 'at', { value: place.at });
     Object.defineProperty(ladder, 'facing', { value: place.facing });
+    // Its mesh and lean: the kind's, or the ones the script gave.
+    Object.defineProperty(ladder, 'shape', { value: own });
     // The changeable state: the pose, the flag, the last pusher, the actor of the current step and
     // when it is due (0 outside a step).
     Object.defineProperty(ladder, 'data', {
@@ -172,7 +216,7 @@ class SiegeLadders {
         pusher: null,
         actor: null,
         due: 0,
-        height: entry.height,
+        height: own.height,
       },
     });
     ladder[OWNER] = runningResource(this.host);
@@ -184,14 +228,13 @@ class SiegeLadders {
 
   // The op that makes a ladder appear, with the pose and flag it has now.
   spawnMessage(ladder) {
-    const entry = KINDS.get(ladder.kind);
     return {
       op: 'siegeLadderSpawn',
       id: ladder.id,
       kind: ladder.kind,
-      model: entry.model,
-      height: entry.height,
-      lean: entry.lean,
+      model: ladder.shape.model,
+      height: ladder.shape.height,
+      lean: ladder.shape.lean,
       position: ladder.at,
       rotation: ladder.facing,
       pose: ladder.data.pose,

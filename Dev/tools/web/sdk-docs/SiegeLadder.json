@@ -18,12 +18,13 @@
   },
   "members": {
     "spawn": {
-      "summary": "Places a ladder with its foot at `position`, leaning 12 degrees towards the way it faces.",
+      "summary": "Places a ladder with its foot at `position`, leaning 12 degrees towards the way it faces. `shape` makes it any of the game's ladder meshes (objects/manmade/common_fixtures/ladders/), climbed to its own rung height and lean: a copy of a level's ladder, placed as the level has it, takes { model, height, lean: 0 }. Throws a RangeError for an unknown kind, a mesh that is not a ladder, a height outside 0.5 to 15 m or a lean outside 0 to 45 degrees, and a TypeError for an unknown shape key.",
       "params": {
         "kind": "'siege', 'tall', 'short' or 'low'.",
         "position": "The foot of the ladder.",
         "orientation": "Its rotation, facing the wall.",
-        "dimension": "By default, the shared one."
+        "dimension": "By default, the shared one.",
+        "shape": "Optional: { model, height, lean }, each optional: a ladder mesh by path or file name, the rung height in metres, the lean in degrees. The kind gives what is left out."
       },
       "returns": "SiegeLadder",
       "example": "const { Quaternion, Vector3 } = kcds.math;\n\nconst facingEast = Quaternion.fromEuler(0, 0, Math.PI / 2);\nkcds.world.SiegeLadder.spawn('siege', new Vector3(100, 200, 10), facingEast);\n\nkcds.core.Events.on('siegeLadderUse', (player, ladder, action) => {\n  return action !== 'push' || player.dimension === 0;\n});",

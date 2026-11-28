@@ -21,8 +21,9 @@ public static class Events
 
     /// <summary>
     /// Sends an event to all connected players' games. Client handlers from Events.on get the payload
-    /// parsed from JSON, up to 32 KB. A string that is JSON text is sent as is, and any other string
-    /// arrives as that string. (Server only.)
+    /// parsed from JSON, up to 32 KB. A string that is already JSON text is sent as is, so it arrives
+    /// parsed: '{"a":1}' reaches the handlers as the object { a: 1 } and '42' as the number 42, with no
+    /// JSON.parse needed. Any other string arrives as that string. (Server only.)
     /// </summary>
     /// <param name="args">The event name, then one payload value.</param>
     /// <returns>void</returns>
@@ -120,8 +121,10 @@ public static class Events
 
     /// <summary>
     /// Sends an event from this player's game to the server, where Events.fromClient handlers get it
-    /// with the sender. The payload goes as JSON, up to 32 KB. A string that is JSON text is sent as
-    /// is, and any other string arrives as that string. (Client only.)
+    /// with the sender. The payload goes as JSON, up to 32 KB. A string that is already JSON text is
+    /// sent as is, so it arrives parsed: '{"a":1}' reaches the handlers as the object { a: 1 } and '42'
+    /// as the number 42, with no JSON.parse needed. Any other string arrives as that string. (Client
+    /// only.)
     /// </summary>
     /// <param name="args">The event name, then one payload value.</param>
     /// <returns>void</returns>
@@ -749,12 +752,14 @@ public static class EventNames
     public const string BookOpened = "bookOpened";
 
     /// <summary>
-    /// The text in an open book changed. Arguments: (id, text, reason). (Client only.)
+    /// The player typed in an open book (Book.write): the page written on and its whole text.
+    /// Arguments: (id, page, text). (Client only.)
     /// </summary>
     public const string BookTextChanged = "bookTextChanged";
 
     /// <summary>
-    /// The player stopped writing in a book. Arguments: (id, text). (Client only.)
+    /// The player stopped writing in a book (Esc, or Book.write(false)). Arguments: (id, page, text).
+    /// (Client only.)
     /// </summary>
     public const string BookWritingEnded = "bookWritingEnded";
 
@@ -2146,8 +2151,10 @@ public static class EventNames
     public const string StashDestroy = "stashDestroy";
 
     /// <summary>
-    /// A player is about to open a stash. Return false to refuse. Arguments: (player, stash, action).
-    /// (Server only.)
+    /// A player is about to open a stash, or opened its lock in their game. Return false to refuse: an
+    /// open does not happen, and a refused 'lockpick' or 'unlock' leaves the stash locked (no
+    /// stashUnlocked; the player's game locks it again at their next open). Arguments: (player, stash,
+    /// action). (Server only.)
     /// </summary>
     public const string StashInteract = "stashInteract";
 

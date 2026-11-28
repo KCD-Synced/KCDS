@@ -1668,14 +1668,24 @@ bool Server::request_stash_show(EntityId player, const StashShow& show) {
 }
 
 bool Server::request_item_types(EntityId player, const ItemTypes& types) {
-  const auto message = encode_item_types(types);
-  if (message.empty()) {
+  // A large set (a full one for a player arriving) goes in messages of a packet's size: one
+  // message over 65535 bytes could not be read and held up everything after it on the channel.
+  std::vector<std::vector<std::uint8_t>> messages;
+  for (const ItemTypes& chunk : split_item_types(types)) {
+    messages.push_back(encode_item_types(chunk));
+    if (messages.back().empty()) {
+      return false;
+    }
+  }
+  if (messages.empty()) {
     return false;
   }
   for (auto& [pid, c] : clients_) {
     (void)pid;
     if (player == 0 || c.viewer == player) {
-      c.conn->queue(0, message);
+      for (const auto& message : messages) {
+        c.conn->queue(0, message);
+      }
     }
   }
   return true;
@@ -1710,14 +1720,23 @@ bool Server::request_item_limit_notice(EntityId player, const ItemLimitNotice& n
 }
 
 bool Server::request_item_names(EntityId player, const ItemNames& names) {
-  const auto message = encode_item_names(names);
-  if (message.empty()) {
+  // In messages of a packet's size, as the item types.
+  std::vector<std::vector<std::uint8_t>> messages;
+  for (const ItemNames& chunk : split_item_names(names)) {
+    messages.push_back(encode_item_names(chunk));
+    if (messages.back().empty()) {
+      return false;
+    }
+  }
+  if (messages.empty()) {
     return false;
   }
   for (auto& [pid, c] : clients_) {
     (void)pid;
     if (player == 0 || c.viewer == player) {
-      c.conn->queue(0, message);
+      for (const auto& message : messages) {
+        c.conn->queue(0, message);
+      }
     }
   }
   return true;
