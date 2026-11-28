@@ -106,6 +106,13 @@ constexpr std::uint32_t kHoleSurface = 15;
 constexpr std::size_t kNodeHoleFlags = 136;
 constexpr std::uint8_t kHasHoles = 2;
 constexpr std::uint8_t kAllHole = 4;
+// The terrain's node tree: a node's children and its corner.
+constexpr std::size_t kNodeChildren = 128;
+constexpr std::size_t kNodeCornerX = 140;
+constexpr std::size_t kNodeCornerY = 142;
+constexpr std::size_t kNodeBytes = 392;
+constexpr int kNodeChildCount = 4;
+constexpr int kMostNodeDepth = 16;
 constexpr int kFullWeight = 15;
 constexpr std::size_t kSurfaceListEntry = 32;
 // A surface type's material (its name is the first 128 bytes), and the most entries a sector's
@@ -469,14 +476,36 @@ int local_surface(NodeHeights* owner, int surface, Kept& saved) {
   return -1;
 }
 
-// Marks the sample's sector as one with holes, as the sector's load does when a sample's first
-// local surface is the hole: only such a sector is built with its holes left out. The mark stays
-// when the hole is undone (another hole may still be in the sector; a sector without one is built
-// the same with it).
-void mark_holes(NodeHeights* owner) {
-  auto* node = reinterpret_cast<std::uint8_t*>(owner) - kNodeHeights;
-  std::uint8_t& flags = node[kNodeHoleFlags];
-  flags = std::uint8_t((flags & ~kAllHole) | kHasHoles);
+// Marks the nodes from the terrain's root down to the sector holding (x, y) as ones with holes, as
+// the level's load does for every node above a hole sample: a node is drawn with its holes left
+// out only when it is marked, and the drawn mesh may be a node's above the sector. A node's four
+// children lie at + 128 (392 bytes each), its corner in metres at + 140 and + 142. The marks stay
+// when the hole is undone (another hole may still be under a node; a node without one is drawn the
+// same with it).
+void mark_holes(std::uint8_t* map, float x, float y) {
+  auto* node = *reinterpret_cast<std::uint8_t**>(map + kRootNode);
+  for (int depth = 0; node && depth < kMostNodeDepth; ++depth) {
+    std::uint8_t& flags = node[kNodeHoleFlags];
+    flags = std::uint8_t((flags & ~kAllHole) | kHasHoles);
+    auto* children = *reinterpret_cast<std::uint8_t**>(node + kNodeChildren);
+    if (!children) {
+      return;
+    }
+    // The child holding the point: of the corners at or below it, the furthest one.
+    std::uint8_t* next = nullptr;
+    float best = -1.0f;
+    for (int i = 0; i < kNodeChildCount; ++i) {
+      std::uint8_t* child = children + std::size_t(i) * kNodeBytes;
+      const float corner_x = float(*reinterpret_cast<std::uint16_t*>(child + kNodeCornerX));
+      const float corner_y = float(*reinterpret_cast<std::uint16_t*>(child + kNodeCornerY));
+      if (corner_x > x || corner_y > y || corner_x + corner_y <= best) {
+        continue;
+      }
+      best = corner_x + corner_y;
+      next = child;
+    }
+    node = next;
+  }
 }
 
 // The roads in the box laid on the ground as it is now, as the game's crater does.
@@ -636,8 +665,8 @@ Result apply(std::uint32_t id, const Edit& edit) {
         if (!inside) {
           continue;
         }
+        mark_holes(map, float(ux) * unit, float(uy) * unit);
         for (int k = 0; k < count; ++k) {
-          mark_holes(owners[k]);
           saved.samples.push_back({samples[k], *samples[k]});
           *samples[k] = (*samples[k] & ~kLowMask) | kHoleSurface;
         }
