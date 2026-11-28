@@ -23,6 +23,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES game_folder/tests/game_folder_test.cpp game_folder/game_folder.cpp)
   kcd2s_add_test(NAME runtime.table_patch TARGET test_runtime_table_patch
     SOURCES startup_tables/tests/table_patch_test.cpp startup_tables/table_patch.cpp)
+  kcd2s_add_test(NAME runtime.tree_merge TARGET test_runtime_tree_merge
+    SOURCES startup_tables/tests/tree_merge_test.cpp startup_tables/tree_merge.cpp)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
             appearance/refit/body_fit.cpp)
@@ -1019,7 +1021,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # A server's own table patches (perks, a mod's items and clothing), read with the game's
   # tables at its next start (startup_tables).
   target_sources(kcd2s-game-client PRIVATE startup_tables/startup_tables.cpp
-                                             startup_tables/table_patch.cpp)
+                                             startup_tables/table_patch.cpp
+                                             startup_tables/tree_merge.cpp)
   target_sources(kcd2s-game-client PRIVATE crafting/smithing.cpp crafting/alchemy.cpp
                                              crafting/station_clips.cpp
                                              crafting/emitters.cpp crafting/sounds.cpp
