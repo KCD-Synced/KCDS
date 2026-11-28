@@ -79,15 +79,17 @@ test('find looks one name up in one gender', () => {
 
 test('beards lists what a face can wear', () => {
   const henry = Appearances.beards().map((option) => option.name);
-  assert.equal(henry.length, 15);
+  assert.equal(henry.length, 16);
   assert.deepEqual(Appearances.beards('henry'), Appearances.beards());
   assert.ok(henry.includes('UC_beard_barber_01'));
   assert.ok(!henry.includes('UC_beard_aulitz'));
-  assert.equal(Appearances.beards('m_head_004').length, 24);
+  assert.equal(Appearances.beards('m_head_004').length, 25);
   assert.deepEqual(Appearances.beards('no_such_head'), []);
   assert.deepEqual(Appearances.beards('f_head_000', 'female'), []);
-  const faces = Appearances.options('head').map((head) => Appearances.beards(head.name).length);
-  assert.equal(faces.filter((count) => count === 0).length, 14);
+  // The barber's clean shave (no beard model) fits every male face; 14 faces have no other beard.
+  const faces = Appearances.options('head').map((head) => Appearances.beards(head.name));
+  assert.ok(faces.every((beards) => beards.some((option) => option.name === 'm_beard_00')));
+  assert.equal(faces.filter((beards) => beards.length === 1).length, 14);
 });
 
 test('random always draws an appearance a client accepts', () => {

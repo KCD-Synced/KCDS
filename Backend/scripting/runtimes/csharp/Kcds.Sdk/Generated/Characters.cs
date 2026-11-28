@@ -176,8 +176,8 @@ public partial class Npc : Kcds.Players.Entity
 
     /// <summary>
     /// Gives it other character parts, with names from Appearances.options for its gender. Parts left
-    /// out stay, and '' restores the soul's. Returns false for an unknown name, or a beard the face
-    /// cannot have. (Server only.)
+    /// out stay, and '' restores the soul's. beard 'm_beard_00' shaves it clean, whatever beard its
+    /// soul has. Returns false for an unknown name, or a beard the face cannot have. (Server only.)
     /// </summary>
     /// <param name="request">{ body?, head?, hair?, beard? }.</param>
     /// <returns>boolean</returns>
