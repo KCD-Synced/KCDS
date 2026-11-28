@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifndef NOMINMAX
@@ -198,6 +199,8 @@ float legibility_value = 1;
 std::vector<Event> events;
 bool in_world_now = false;
 bool can_read_now = false;
+// Whether the book's natives were found and hooked at this game start (install).
+std::atomic<bool> installed{false};
 
 // Engine thread only.
 struct Active {
@@ -523,36 +526,63 @@ void* reading_activity(void* human) {
 bool install(const Natives& given, Logger logger) {
   log_line = logger;
   natives = given;
-  const void* required[] = {
-      natives.book_listener,    natives.inventory_find,   natives.item_desc_init,
-      natives.item_desc_free,   natives.inventory_add,    natives.inventory_remove,
-      natives.read_item,        natives.string_init,      natives.string_free,
-      natives.reading_teardown, natives.activity,         natives.can_read,
-      natives.document_read,    natives.inventory_return, natives.page_actions};
-  for (const void* native : required) {
+  // Every native the book needs, by name for the log line when one is missing.
+  const std::pair<const char*, const void*> required[] = {
+      {"BookListener", natives.book_listener},
+      {"EntityInventory", natives.inventory_find},
+      {"ItemDescInit", natives.item_desc_init},
+      {"ItemDescFree", natives.item_desc_free},
+      {"InventoryAdd", natives.inventory_add},
+      {"InventoryRemove", natives.inventory_remove},
+      {"ReadItem", natives.read_item},
+      {"CryStringInitEmpty", natives.string_init},
+      {"CryStringFree", natives.string_free},
+      {"ReadingTeardown", natives.reading_teardown},
+      {"PlayerActivity", natives.activity},
+      {"CanReadHere", natives.can_read},
+      {"DocumentRead", natives.document_read},
+      {"ReadingInventoryReturn", natives.inventory_return},
+      {"ReadingPageActions", natives.page_actions},
+      {"LocalizeWords", natives.ui_text_flags},
+      {"services", reinterpret_cast<const void*>(natives.services)},
+      {"local human", reinterpret_cast<const void*>(natives.local_human)},
+      {"local entity", reinterpret_cast<const void*>(natives.local_entity)},
+      {"string assign", reinterpret_cast<const void*>(natives.string_assign)}};
+  for (const auto& [name, native] : required) {
     if (!native) {
+      log_line("BOOK unavailable: the game's %s was not found", name);
       return false;
     }
   }
-  if (!natives.services || !natives.local_human || !natives.local_entity ||
-      !natives.string_assign || !natives.ui_text_flags) {
-    return false;
+  struct Hook {
+    const char* name;
+    void* target;
+    void* detour;
+    void** original;
+  };
+  const Hook hooks[] = {
+      {"BookListener", natives.book_listener, reinterpret_cast<void*>(hooked_listener),
+       reinterpret_cast<void**>(&original_listener)},
+      {"ReadingTeardown", natives.reading_teardown, reinterpret_cast<void*>(hooked_teardown),
+       reinterpret_cast<void**>(&original_teardown)},
+      {"DocumentRead", natives.document_read, reinterpret_cast<void*>(hooked_document_read),
+       reinterpret_cast<void**>(&original_document_read)},
+      {"ReadingInventoryReturn", natives.inventory_return,
+       reinterpret_cast<void*>(hooked_inventory_return),
+       reinterpret_cast<void**>(&original_inventory_return)},
+      {"ReadingPageActions", natives.page_actions, reinterpret_cast<void*>(hooked_page_actions),
+       reinterpret_cast<void**>(&original_page_actions)}};
+  for (const Hook& hook : hooks) {
+    const MH_STATUS created = MH_CreateHook(hook.target, hook.detour, hook.original);
+    const MH_STATUS enabled = created == MH_OK ? MH_EnableHook(hook.target) : created;
+    if (enabled != MH_OK) {
+      log_line("BOOK unavailable: hooking the game's %s failed (%s, status %d)", hook.name,
+               created == MH_OK ? "enable" : "create", static_cast<int>(enabled));
+      return false;
+    }
   }
-  return MH_CreateHook(natives.book_listener, reinterpret_cast<void*>(hooked_listener),
-                       reinterpret_cast<void**>(&original_listener)) == MH_OK &&
-         MH_EnableHook(natives.book_listener) == MH_OK &&
-         MH_CreateHook(natives.reading_teardown, reinterpret_cast<void*>(hooked_teardown),
-                       reinterpret_cast<void**>(&original_teardown)) == MH_OK &&
-         MH_EnableHook(natives.reading_teardown) == MH_OK &&
-         MH_CreateHook(natives.document_read, reinterpret_cast<void*>(hooked_document_read),
-                       reinterpret_cast<void**>(&original_document_read)) == MH_OK &&
-         MH_EnableHook(natives.document_read) == MH_OK &&
-         MH_CreateHook(natives.inventory_return, reinterpret_cast<void*>(hooked_inventory_return),
-                       reinterpret_cast<void**>(&original_inventory_return)) == MH_OK &&
-         MH_EnableHook(natives.inventory_return) == MH_OK &&
-         MH_CreateHook(natives.page_actions, reinterpret_cast<void*>(hooked_page_actions),
-                       reinterpret_cast<void**>(&original_page_actions)) == MH_OK &&
-         MH_EnableHook(natives.page_actions) == MH_OK;
+  installed.store(true);
+  return true;
 }
 
 // Typed text as page markup: one paragraph per line, the markup characters escaped.
@@ -859,7 +889,8 @@ void pump(const void* session, const RuntimeSender& send) {
   if (!reported || in_world != reported_in_world || can_read != reported_can_read) {
     sdk::Value::Map state{{"op", sdk::Value(std::string("bookHost"))},
                           {"inWorld", sdk::Value(in_world)},
-                          {"canRead", sdk::Value(can_read)}};
+                          {"canRead", sdk::Value(can_read)},
+                          {"available", sdk::Value(installed.load())}};
     if (send(sdk::Value(std::move(state)))) {
       reported = true;
       reported_in_world = in_world;

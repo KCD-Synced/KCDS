@@ -89,7 +89,8 @@ void pump(const void* session, const RuntimeSender& send) {
   for (unsigned presses = native_chat::take_hidden_chat_keys(); presses > 0; --presses) {
     send(sdk::Value(sdk::Value::Map{{"op", sdk::Value(std::string("chatKey"))}}));
   }
-  const bool open = native_chat::editing();
+  // Writing in a book takes the same input line, but the chat is not open then.
+  const bool open = native_chat::editing() && !native_chat::capturing();
   const bool visible = native_chat::ui_visible();
   if (reported && open == reported_open && visible == reported_visible) {
     return;

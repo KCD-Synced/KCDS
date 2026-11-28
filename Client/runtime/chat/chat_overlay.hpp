@@ -34,6 +34,8 @@ struct CaptureUpdate {
 };
 bool begin_capture(const std::string& initial);
 void end_capture();
+// Whether the input line is taken by a capture (writing in a book), not the chat.
+bool capturing();
 CaptureUpdate take_capture();
 // Resource control of the overlay (Chat global). Hidden, no line is drawn and T does
 // not open the input; hiding closes an open input.
