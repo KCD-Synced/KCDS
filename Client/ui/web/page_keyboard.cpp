@@ -1,5 +1,7 @@
 #include "page_keyboard.hpp"
 
+#include "key_tracker.hpp"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -15,9 +17,6 @@ namespace {
 // How often the keyboard is read while a page has it, and how often otherwise (ms).
 constexpr DWORD kReadEveryMs = 4;
 constexpr DWORD kIdleEveryMs = 50;
-// A held key types again after this long, then this often (ms), as Windows' own repeat does.
-constexpr ULONGLONG kRepeatDelayMs = 500;
-constexpr ULONGLONG kRepeatEveryMs = 33;
 
 std::atomic<bool> started{false};
 std::atomic<bool> reading{false};
@@ -134,29 +133,21 @@ std::atomic<bool> stopping{false};
 std::thread worker;
 
 void run() {
-  bool down[256] = {};
-  ULONGLONG next_repeat[256] = {};
+  KeyTracker keys;
   MouseState mouse;
   while (!stopping.load()) {
     const bool now_wanted = wanted && wanted();
     if (!now_wanted) {
       // Keys held when the page lost the keyboard are let go, so none is left pressed in it.
       if (reading.exchange(false)) {
-        for (int key = 1; key < 256; ++key) {
-          if (down[key]) {
-            down[key] = false;
-            hand(key, true);
-          }
-        }
+        keys.let_go([](int key) { hand(key, true); });
       }
       Sleep(kIdleEveryMs);
       continue;
     }
     if (!reading.exchange(true)) {
-      // Keys already held when the page took the keyboard are not typed again.
-      for (int key = 1; key < 256; ++key) {
-        down[key] = readable(key) && (GetAsyncKeyState(key) & 0x8000) != 0;
-      }
+      // Keys already held when the page took the keyboard are not the page's until let go.
+      keys.take([](int key) { return readable(key) && (GetAsyncKeyState(key) & 0x8000) != 0; });
       read_mouse(mouse, true);
     } else {
       read_mouse(mouse, false);
@@ -167,15 +158,10 @@ void run() {
         continue;
       }
       const bool pressed = (GetAsyncKeyState(key) & 0x8000) != 0;
-      if (pressed && !down[key]) {
-        down[key] = true;
-        next_repeat[key] = now + kRepeatDelayMs;
-        hand(key, false);
-      } else if (!pressed && down[key]) {
-        down[key] = false;
+      const KeyTracker::Action action = keys.read(key, pressed, now, !is_modifier(key));
+      if (action == KeyTracker::Action::kRelease) {
         hand(key, true);
-      } else if (pressed && !is_modifier(key) && now >= next_repeat[key]) {
-        next_repeat[key] = now + kRepeatEveryMs;
+      } else if (action != KeyTracker::Action::kNone) {
         hand(key, false);
       }
     }
