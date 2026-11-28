@@ -4959,14 +4959,19 @@ public partial class SiegeLadder : Kcds.Players.Entity
 
     /// <summary>
     /// Places a ladder with its foot at `position`, leaning 12 degrees towards the way it faces.
-    /// (Server only.)
+    /// `shape` makes it any of the game's ladder meshes (objects/manmade/common_fixtures/ladders/),
+    /// climbed to its own rung height and lean: a copy of a level's ladder, placed as the level has it,
+    /// takes { model, height, lean: 0 }. Throws a RangeError for an unknown kind, a mesh that is not a
+    /// ladder, a height outside 0.5 to 15 m or a lean outside 0 to 45 degrees, and a TypeError for an
+    /// unknown shape key. (Server only.)
     /// </summary>
     /// <param name="kind">'siege', 'tall', 'short' or 'low'.</param>
     /// <param name="position">The foot of the ladder.</param>
     /// <param name="orientation">Its rotation, facing the wall.</param>
     /// <param name="dimension">By default, the shared one.</param>
+    /// <param name="shape">Optional: { model, height, lean }, each optional: a ladder mesh by path or file name, the rung height in metres, the lean in degrees. The kind gives what is left out.</param>
     /// <returns>SiegeLadder</returns>
-    public static Kcds.World.SiegeLadder Spawn(object? kind, object? position, object? orientation, object? dimension = null) => Sdk.Call<Kcds.World.SiegeLadder>("world", "SiegeLadder", "spawn", kind, position, orientation, Sdk.Optional(dimension));
+    public static Kcds.World.SiegeLadder Spawn(object? kind, object? position, object? orientation, object? dimension = null, object? shape = null) => Sdk.Call<Kcds.World.SiegeLadder>("world", "SiegeLadder", "spawn", kind, position, orientation, Sdk.Optional(dimension), Sdk.Optional(shape));
 
     /// <summary>
     /// The mesh, rung height and lean of a kind, or null. (Server only.)

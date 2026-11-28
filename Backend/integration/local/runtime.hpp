@@ -4972,6 +4972,7 @@ class Host {
           if (valid && order.kind == integration::LadderMessageKind::Spawn) {
             order.height = float(number(e, "height", 0));
             order.lean = float(number(e, "lean", 0));
+            order.model = text(e, "model");
             order.dimension =
                 std::uint32_t(number(e, "dimension", double(replication::kGlobalWorld)));
             valid = ladder_kind_of(e, order.ladder) && floats_of(e, "position", order.position) &&

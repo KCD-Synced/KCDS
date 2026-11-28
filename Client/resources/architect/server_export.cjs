@@ -101,6 +101,18 @@ function ladderKind(name) {
   }
   return centimetres <= 400 ? 'short' : 'tall';
 }
+// It stands exactly as the model the author placed: that mesh, as the work turns it (a ladder
+// copied from a level already leans as it did there, so no lean of its own), climbed up to its
+// rungs (its length in the name, ladder_rustic_300: 3 m, less the 25 cm above the top rung).
+function ladderShape(name) {
+  const stem = name.slice(name.lastIndexOf('/') + 1).replace(/\\.cgf$/, '');
+  const centimetres = Number((stem.match(/_(\\d{3})$/) ?? [])[1] ?? 0);
+  const shape = { model: name, lean: 0 };
+  if (centimetres > 0) {
+    shape.height = Math.max(0.5, centimetres / 100 - 0.25);
+  }
+  return shape;
+}
 if (typeof SiegeLadder?.spawn === 'function') {
   kcds.core.Events.on('siegeLadderUse', (player, ladder, action) => {
     return !(action === 'push' && ladders.has(ladder.id));
@@ -120,7 +132,10 @@ for (const prop of WORK.props) {
   const kind = typeof SiegeLadder?.spawn === 'function' && !prop.door ? ladderKind(prop.name) : null;
   if (kind) {
     attempt('props', () => {
-      ladders.add(SiegeLadder.spawn(kind, point(prop.at), turnOf(prop.rotation)).id);
+      const shape = ladderShape(prop.name);
+      ladders.add(
+        SiegeLadder.spawn(kind, point(prop.at), turnOf(prop.rotation), undefined, shape).id,
+      );
     });
     continue;
   }

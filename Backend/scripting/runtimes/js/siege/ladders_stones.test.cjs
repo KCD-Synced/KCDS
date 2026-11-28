@@ -80,6 +80,37 @@ test('a ladder is placed with its kind, pushed, felled and raised again', async 
   assert.equal(ops('siegeLadderDestroy').length, 1);
 });
 
+test("a ladder stands as a game ladder mesh, rung height and lean of the script's own", async (t) => {
+  const { api, ops } = await started(t);
+  const ladder = api.SiegeLadder.spawn('short', { x: 1, y: 2, z: 3 }, {}, undefined, {
+    model: 'ladder_rustic_300',
+    height: 2.75,
+    lean: 0,
+  });
+  assert.equal(ladder.height, 2.75);
+  const spawn = ops('siegeLadderSpawn').at(-1);
+  assert.equal(spawn.model, 'objects/manmade/common_fixtures/ladders/ladder_rustic_300.cgf');
+  assert.equal(spawn.height, 2.75);
+  assert.equal(spawn.lean, 0);
+  // Without a shape, or with part of one, the kind gives the rest.
+  api.SiegeLadder.spawn('short', {});
+  assert.deepEqual(
+    [ops('siegeLadderSpawn').at(-1).model, ops('siegeLadderSpawn').at(-1).lean],
+    ['objects/manmade/common_fixtures/ladders/ladder_rustic_350.cgf', 12],
+  );
+  api.SiegeLadder.spawn('short', {}, {}, undefined, { lean: 5 });
+  assert.equal(ops('siegeLadderSpawn').at(-1).height, 3.25);
+  // Only the game's ladders, in range.
+  const shaped = (shape) => () => api.SiegeLadder.spawn('short', {}, {}, undefined, shape);
+  assert.throws(shaped({ model: 'barrel_a' }), RangeError);
+  assert.throws(shaped({ model: 'no_such_mesh' }), RangeError);
+  assert.throws(shaped({ height: 40 }), RangeError);
+  assert.throws(shaped({ lean: -3 }), RangeError);
+  assert.throws(shaped({ width: 1 }), TypeError);
+  assert.throws(shaped('tall'), TypeError);
+  api.SiegeLadder.destroyAll();
+});
+
 test('a broken ladder cannot be pushed or raised until it is repaired; flags send only on change', async (t) => {
   const { api, ops } = await started(t);
   const ladder = api.SiegeLadder.spawn('low', {});

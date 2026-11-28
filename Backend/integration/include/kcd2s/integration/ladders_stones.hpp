@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "kcd2s/core/bits.hpp"
@@ -16,7 +17,7 @@
 //     server -> a ready player's client
 //       Spawn   : [varuint ladder id][u8 ladder kind][float height][float lean degrees]
 //                 [3 floats position][4 floats rotation (x, y, z, w)][varuint dimension]
-//                 [u8 pose][u8 flags]
+//                 [u8 pose][u8 flags][varuint length][model path: the ladder's mesh]
 //       Pose    : [varuint ladder id][u8 pose][u8 flags]
 //       Destroy : [varuint ladder id]
 //       Refused : nothing (the player's push or raise was not allowed)
@@ -87,6 +88,8 @@ enum class StonePileMessageKind : std::uint8_t {
 // A ladder may be at most this tall (metres) and lean at most this far (degrees).
 inline constexpr float kMaxLadderHeight = 100.0f;
 inline constexpr float kMaxLadderLean = 90.0f;
+// A ladder's model path is at most this long (bytes).
+inline constexpr std::size_t kMaxLadderModel = 256;
 // A pile holds at most this many stones; -1 never runs out.
 inline constexpr std::int64_t kMaxPileStones = 0x7fffffff;
 
@@ -103,12 +106,13 @@ struct SiegeLadderOrder {
   LadderPose pose = LadderPose::Standing;                 // Spawn, Pose
   bool usable = false;                                    // Spawn, Pose
   bool mine = false;  // Spawn, Pose: the step's actor is this client's player
+  std::string model;  // Spawn: the mesh it stands as; empty for the kind's
 
   friend bool operator==(const SiegeLadderOrder& a, const SiegeLadderOrder& b) {
     return a.kind == b.kind && a.id == b.id && a.ladder == b.ladder && a.height == b.height &&
            a.lean == b.lean && a.position == b.position && a.rotation == b.rotation &&
            a.dimension == b.dimension && a.pose == b.pose && a.usable == b.usable &&
-           a.mine == b.mine;
+           a.mine == b.mine && a.model == b.model;
   }
 };
 
@@ -248,6 +252,12 @@ inline std::vector<std::uint8_t> encode_siege_ladder(const SiegeLadderOrder& ord
       write_floats(w, order.rotation);
       w.write_varuint(order.dimension);
       write_ladder_state(w, order);
+      if (order.model.size() > kMaxLadderModel) {
+        return {};
+      }
+      w.write_varuint(order.model.size());
+      w.write_byte_run(reinterpret_cast<const std::uint8_t*>(order.model.data()),
+                       order.model.size());
       break;
     case LadderMessageKind::Pose:
       if (std::uint8_t(order.pose) >= kLadderPoses) {
@@ -292,6 +302,15 @@ inline bool decode_siege_ladder(const std::vector<std::uint8_t>& p, SiegeLadderO
       read_floats(r, decoded.rotation);
       if (r.overrun() || !valid_ladder_spawn(decoded) || !read_world(r, decoded.dimension) ||
           !read_ladder_state(r, decoded)) {
+        return false;
+      }
+      const std::uint64_t length = r.read_varuint();
+      if (r.overrun() || length > kMaxLadderModel) {
+        return false;
+      }
+      decoded.model.assign(std::size_t(length), '\0');
+      r.read_byte_run(reinterpret_cast<std::uint8_t*>(decoded.model.data()), decoded.model.size());
+      if (r.overrun()) {
         return false;
       }
       break;

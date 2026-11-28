@@ -33,6 +33,14 @@ KCD2S_TEST(ladders_stones, ladder_round_trip) {
   KCD2S_CHECK(decode_siege_ladder(encode_siege_ladder(spawn), decoded));
   KCD2S_CHECK(decoded == spawn);
 
+  // A ladder of its own mesh, and one whose path is too long to travel.
+  SiegeLadderOrder own = sample_spawn();
+  own.model = "objects/manmade/common_fixtures/ladders/ladder_rustic_300.cgf";
+  KCD2S_CHECK(decode_siege_ladder(encode_siege_ladder(own), decoded));
+  KCD2S_CHECK(decoded == own);
+  own.model.assign(kMaxLadderModel + 1, 'a');
+  KCD2S_CHECK(encode_siege_ladder(own).empty());
+
   SiegeLadderOrder pose;
   pose.kind = LadderMessageKind::Pose;
   pose.id = 80001;
