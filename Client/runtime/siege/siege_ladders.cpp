@@ -63,6 +63,8 @@ struct Ladder {
   bool settled = false;
   // The climbable entity stands (else the prop shows the pose).
   bool climbable = false;
+  // The mesh a script gave it (a copy of a level's ladder); empty for its kind's.
+  std::string model;
 };
 
 enum class Offer { None, Push, Raise };
@@ -96,6 +98,14 @@ std::string mesh_of(LadderKind kind, bool broken) {
     mesh += "_broken";
   }
   return mesh + ".cgf";
+}
+
+// A ladder's mesh: the one a script gave it, else its kind's (broken: the kind's broken one).
+std::string mesh_of(const Ladder& ladder, bool broken) {
+  if (!ladder.model.empty()) {
+    return ladder.model;
+  }
+  return mesh_of(ladder.kind, broken);
 }
 
 void queue_report(const SiegeLadderReport& report) {
@@ -142,7 +152,7 @@ bool build_climbable(std::uint32_t id, Ladder& ladder) {
   entity::remove(climbable_name(id));
   float rotation[4];
   tilted(ladder, ladder.lean, rotation);
-  const std::string model = mesh_of(ladder.kind, false);
+  const std::string model = mesh_of(ladder, false);
   const std::vector<entity::ScriptProperty> properties = {
       {"fileModel", model.c_str(), 0.0f},
       {"height", nullptr, ladder.height},
@@ -157,11 +167,11 @@ void build_prop(std::uint32_t id, Ladder& ladder, float degrees) {
   remove_climbable(id, ladder);
   remove_prop(id);
   const bool broken = ladder.pose == LadderPose::Broken;
-  void* body = entity::spawn_mesh(prop_name(id), ladder.position, mesh_of(ladder.kind, broken),
-                                  std::string());
+  void* body =
+      entity::spawn_mesh(prop_name(id), ladder.position, mesh_of(ladder, broken), std::string());
   if (!body && broken) {
-    body = entity::spawn_mesh(prop_name(id), ladder.position, mesh_of(ladder.kind, false),
-                              std::string());
+    body =
+        entity::spawn_mesh(prop_name(id), ladder.position, mesh_of(ladder, false), std::string());
   }
   if (!body) {
     if (log_line) {
@@ -227,6 +237,7 @@ void spawn(const SiegeLadderOrder& order, double now) {
   ladder.kind = order.ladder;
   ladder.height = order.height;
   ladder.lean = order.lean;
+  ladder.model = order.model;
   for (std::size_t i = 0; i < 3; ++i) {
     ladder.position[i] = order.position[i];
   }
