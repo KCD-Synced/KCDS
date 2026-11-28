@@ -1,6 +1,7 @@
 #include "item_types.hpp"
 
 #include <malloc.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <atomic>
@@ -40,6 +41,24 @@ constexpr std::size_t kStackableSlot = 7;
 constexpr char kReferenceMisc[] = "3650cb5f-c380-4eba-89aa-06be675c4dff";
 // A CryString's header before its text; a count this high is never released to zero.
 constexpr std::int32_t kNeverFreed = 0x3FFFFFFF;
+// A document's class (S_DocumentItemClass): a miscellaneous item's fields, then the document's
+// own up to + 0xEC. A type of the document category is a copy of its visual's: the inventory
+// lists it with the books and letters.
+constexpr std::size_t kDocumentClassBytes = 0xF0;
+constexpr char kDocumentClassType[] = ".?AUS_DocumentItemClass@entitymodule@wh@@";
+
+// The RTTI name of an object's class ("" when it has none).
+const char* rtti_name(const void* object) {
+  void* const* vtable = *static_cast<void* const* const*>(object);
+  const auto* locator = static_cast<const std::uint8_t*>(vtable[-1]);
+  if (!locator) {
+    return "";
+  }
+  std::uint32_t descriptor = 0;
+  std::memcpy(&descriptor, locator + 12, sizeof(descriptor));
+  const auto base = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(L"WHGame.dll"));
+  return reinterpret_cast<const char*>(base + descriptor + 16);
+}
 
 using Lookup = void*(__fastcall*)(void* registry, const void* guid);
 
@@ -131,10 +150,13 @@ void* make_class(void* registry_object, const integration::ItemType& type) {
   if (!visual || !reference) {
     return nullptr;
   }
-  const bool miscellaneous = slot_of(visual, kStackableSlot) == slot_of(reference, kStackableSlot);
-  auto* made = static_cast<std::uint8_t*>(_aligned_malloc(kClassBytes, 16));
-  std::memcpy(made, miscellaneous ? visual : reference, kClassBytes);
-  if (!miscellaneous) {
+  const bool document = type.document && std::strcmp(rtti_name(visual), kDocumentClassType) == 0;
+  const bool miscellaneous =
+      !document && slot_of(visual, kStackableSlot) == slot_of(reference, kStackableSlot);
+  const std::size_t size = document ? kDocumentClassBytes : kClassBytes;
+  auto* made = static_cast<std::uint8_t*>(_aligned_malloc(size, 16));
+  std::memcpy(made, document || miscellaneous ? visual : reference, size);
+  if (!document && !miscellaneous) {
     std::memcpy(made + kClassModel, visual + kClassModel, sizeof(void*));
     std::memcpy(made + kClassIcon, visual + kClassIcon, sizeof(void*));
   }

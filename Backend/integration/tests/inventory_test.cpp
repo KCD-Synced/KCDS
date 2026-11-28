@@ -389,6 +389,11 @@ KCD2S_TEST(inventory, consumption_round_trip) {
   modelled.types[0].model = "objects/manmade/common_furniture/bucket/bucket_a_a.cgf";
   KCD2S_CHECK(decode_item_types(encode_item_types(modelled), decoded_types) &&
               decoded_types == modelled);
+  // A type of the document category.
+  ItemTypes document = types;
+  document.types[0].document = true;
+  KCD2S_CHECK(decode_item_types(encode_item_types(document), decoded_types) &&
+              decoded_types == document && decoded_types.types[0].document);
   iconic.types[0].icon_file.clear();
   KCD2S_CHECK(encode_item_types(iconic).empty());
   types.types[0].name.clear();
