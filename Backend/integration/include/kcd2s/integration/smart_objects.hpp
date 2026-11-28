@@ -17,7 +17,8 @@
 //   SMART_OBJECT : server -> a ready player's client, on the control channel (0):
 //                  [tag][id u32][remove] then, for one placed, [template guid 16 bytes]
 //                  [position 3 f32][rotation 4 f32 x, y, z, w][varuint corrections] then each
-//                  [place u16][at 3 f32][turn 4 f32 x, y, z, w]
+//                  [place u16][at 3 f32][turn 4 f32 x, y, z, w], then [furniture bool]: false
+//                  builds it without its brushes (the furniture), for a model of the script's own
 //                  The template is the prefab's Id as the game keeps it (a GUID in the Windows
 //                  layout: u32, u16, u16, 8 bytes); `remove` takes the object of that id down.
 //                  A correction places the entity at `place` of the build where it stands in the
@@ -53,12 +54,14 @@ struct SmartObjectOrder {
   float position[3] = {0.0f, 0.0f, 0.0f};
   float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
   std::vector<SmartObjectCorrection> corrections;
+  // Its own brushes (the bed, the bench) shown; false: only the interaction is built.
+  bool furniture = true;
 
   friend bool operator==(const SmartObjectOrder& a, const SmartObjectOrder& b) {
     return a.id == b.id && a.remove == b.remove && a.template_guid == b.template_guid &&
            std::memcmp(a.position, b.position, sizeof(a.position)) == 0 &&
            std::memcmp(a.rotation, b.rotation, sizeof(a.rotation)) == 0 &&
-           a.corrections == b.corrections;
+           a.corrections == b.corrections && a.furniture == b.furniture;
   }
 };
 
@@ -183,6 +186,7 @@ inline std::vector<std::uint8_t> encode_smart_object(const SmartObjectOrder& ord
       write_float(w, c);
     }
   }
+  w.write_bool(order.furniture);
   return w.bytes();
 }
 
@@ -220,6 +224,7 @@ inline bool decode_smart_object(const std::vector<std::uint8_t>& p, SmartObjectO
         c = read_float(r);
       }
     }
+    decoded.furniture = r.read_bool();
   }
   if (r.overrun() || !valid(decoded)) {
     return false;
