@@ -19,6 +19,7 @@
 #include "MinHook.h"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
+#include "../terrain/merged_grass.hpp"
 #include "collider_within.hpp"
 #include "model_parts.hpp"
 #include "story_layers.hpp"
@@ -159,6 +160,11 @@ constexpr int kFirstAppliesPerFrame = 64;
 // new render node): an applied brush edit looks for its copies again this often, and at most this
 // many edits do so in one frame.
 constexpr ULONGLONG kRecheckMilliseconds = 2000;
+// A hidden plant's merged instances (merged_grass.hpp hide_mesh): their own ids, apart from the
+// editor's grass circles (from 1) and the resources' (from 0x40000000), and how far from the
+// edit's place an instance of its mesh is taken for it.
+constexpr std::uint32_t kMergedEditIds = 0x60000000;
+constexpr float kMergedReach = 0.5f;
 // A plant's edit looks for its copy less often: World Architect's Clear nature makes thousands, and
 // looking for them all every 2 s, each a search of the level, held the game at 10 fps.
 constexpr ULONGLONG kPlantRecheckMilliseconds = 10000;
@@ -1688,6 +1694,13 @@ void take(const LevelEditChange& change) {
   }
   const std::uint32_t id = change.edit.id;
   const auto found = edits.find(id);
+  // A plant the level merged into the vegetation cells: its instances are hidden there too (none
+  // match a plant of its own render node); shown again when the edit goes or stops hiding.
+  kcds::runtime::terrain::grass::show(kMergedEditIds + id);
+  if (!change.removed && change.edit.kind == LevelEditKind::Brush && change.edit.hidden) {
+    kcds::runtime::terrain::grass::hide_mesh(kMergedEditIds + id, change.edit.name,
+                                             change.edit.at[0], change.edit.at[1], kMergedReach);
+  }
   if (change.removed) {
     if (found != edits.end()) {
       if (found->second.object && found->second.edit.kind != LevelEditKind::Entity) {

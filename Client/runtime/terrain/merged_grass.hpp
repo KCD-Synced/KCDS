@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -43,6 +44,12 @@ int after();
 // Hides the grass within `radius` metres of (x, y) as `id`; show(id) brings it back.
 int hide(std::uint32_t id, float x, float y, float radius);
 int show(std::uint32_t id);
+
+// Hides, as `id`, the merged instances of the mesh (a level edit's plant, by its path) within
+// `radius` metres of (x, y): plants the level merged into these cells are no render nodes of their
+// own, so a level edit does not find them otherwise. A group's mesh is its vegetation kind's in
+// the object manager. Nothing when `id` already hides; show(id) brings them back.
+int hide_mesh(std::uint32_t id, const std::string& mesh, float x, float y, float radius);
 
 // The kinds of the level's grass carpet within `radius` metres of (x, y): { vegetation kind,
 // how many instances of it }, for the nature brush to plant the grass the ground has. Engine
