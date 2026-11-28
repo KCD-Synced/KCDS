@@ -153,4 +153,66 @@ inline bool decode_item_types(const std::vector<std::uint8_t>& p, ItemTypes& typ
   return true;
 }
 
+// The most one ITEM_TYPES or ITEM_NAMES message holds (bytes) when a set is split: well under the
+// 65535 bytes a reliable message's length is written in, and about a packet's channel payload.
+inline constexpr std::size_t kItemSetChunkBytes = 12000;
+
+// A set of item types in messages of at most `max_bytes` each, in order: the first keeps the set's
+// `full` (it replaces what the client had), the others add to it. A type that cannot travel makes
+// none (empty). One message per type at the least, so a type larger than `max_bytes` goes alone.
+inline std::vector<ItemTypes> split_item_types(const ItemTypes& types,
+                                               std::size_t max_bytes = kItemSetChunkBytes) {
+  std::vector<ItemTypes> chunks;
+  ItemTypes current;
+  current.full = types.full;
+  std::size_t bytes = encode_item_types(current).size();
+  const std::size_t header = bytes;
+  for (const ItemType& type : types.types) {
+    ItemTypes one;
+    one.types.push_back(type);
+    const std::vector<std::uint8_t> alone = encode_item_types(one);
+    if (alone.empty()) {
+      return {};
+    }
+    const std::size_t size = alone.size() - header;
+    if (!current.types.empty() && bytes + size > max_bytes) {
+      chunks.push_back(std::move(current));
+      current = ItemTypes{};
+      bytes = header;
+    }
+    current.types.push_back(type);
+    bytes += size;
+  }
+  chunks.push_back(std::move(current));
+  return chunks;
+}
+
+// The same for item names (ITEM_NAMES).
+inline std::vector<ItemNames> split_item_names(const ItemNames& names,
+                                               std::size_t max_bytes = kItemSetChunkBytes) {
+  std::vector<ItemNames> chunks;
+  ItemNames current;
+  current.full = names.full;
+  std::size_t bytes = encode_item_names(current).size();
+  const std::size_t header = bytes;
+  for (const auto& name : names.names) {
+    ItemNames one;
+    one.names.push_back(name);
+    const std::vector<std::uint8_t> alone = encode_item_names(one);
+    if (alone.empty()) {
+      return {};
+    }
+    const std::size_t size = alone.size() - header;
+    if (!current.names.empty() && bytes + size > max_bytes) {
+      chunks.push_back(std::move(current));
+      current = ItemNames{};
+      bytes = header;
+    }
+    current.names.push_back(name);
+    bytes += size;
+  }
+  chunks.push_back(std::move(current));
+  return chunks;
+}
+
 }  // namespace kcd2s::integration

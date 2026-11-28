@@ -54,6 +54,30 @@ KCD2S_TEST(connection, reliable_ack_clears_outstanding) {
   KCD2S_CHECK_EQ(ca.outstanding_reliable(), std::size_t{0});
 }
 
+KCD2S_TEST(connection, a_message_too_long_for_its_length_is_refused_and_the_channel_flows) {
+  auto [a, b] = make_loopback_pair();
+  Connection ca(a.get()), cb(b.get());
+  const auto control = static_cast<std::uint8_t>(Channel::Control);  // reliable-ordered
+  // The longest a packet can carry goes; one byte more is refused and counted.
+  ca.queue(control, std::vector<std::uint8_t>(Connection::kMaxMessageBytes, 1));
+  ca.queue(control, std::vector<std::uint8_t>(Connection::kMaxMessageBytes + 1, 2));
+  ca.queue(control, one(3));
+  KCD2S_CHECK_EQ(ca.oversized_count(), std::uint64_t{1});
+  KCD2S_CHECK_EQ(ca.outstanding_reliable(), std::size_t{2});
+  // What was queued after the refused one still arrives, in order.
+  std::vector<std::size_t> sizes;
+  for (int round = 0; round < 4 && sizes.size() < 2; ++round) {
+    ca.flush(double(round));
+    for (const auto& message : cb.receive(double(round))) {
+      sizes.push_back(message.bytes.size());
+    }
+    cb.flush(double(round));
+    (void)ca.receive(double(round));
+  }
+  KCD2S_CHECK_EQ(sizes.size(), std::size_t{2});
+  KCD2S_CHECK(sizes.size() == 2 && sizes[0] == Connection::kMaxMessageBytes && sizes[1] == 1);
+}
+
 KCD2S_TEST(connection, reliable_ordered_survives_loss_in_order) {
   LinkParams a2b;
   a2b.loss = 0.5;

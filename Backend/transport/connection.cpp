@@ -1,5 +1,6 @@
 #include "kcd2s/transport/connection.hpp"
 
+#include <iostream>
 #include <utility>
 
 #include "kcd2s/core/bits.hpp"
@@ -36,6 +37,13 @@ DeliveryTier Connection::channel_tier(std::uint8_t channel) const {
 }
 
 void Connection::queue(std::uint8_t channel, const std::uint8_t* data, std::size_t len) {
+  if (len > kMaxMessageBytes) {
+    ++oversized_;
+    std::cerr << "a message of " << len << " bytes on channel " << unsigned(channel)
+              << " was not sent: a message is at most " << kMaxMessageBytes << " bytes"
+              << " (first byte " << unsigned(data ? data[0] : 0) << ")" << std::endl;
+    return;
+  }
   ChannelOut& co = out(channel);
   OutMsg m;
   m.seq = co.next_seq++;
