@@ -2327,7 +2327,8 @@ public static class Appearances
     public static JsValue Options(object? part, object? gender = null) => Sdk.Call<JsValue>("players", "Appearances", "options", part, Sdk.Optional(gender));
 
     /// <summary>
-    /// The beards a face can have. '' gives all beards, and an unknown face gives none. (Server only.)
+    /// The beards a face can have. '' gives all beards, and an unknown face gives none. Every male face
+    /// can have m_beard_00, the barber's clean shave (no beard). (Server only.)
     /// </summary>
     /// <param name="head">The face's name.</param>
     /// <param name="gender">Optional: the gender.</param>

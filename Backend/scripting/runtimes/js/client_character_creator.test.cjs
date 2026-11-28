@@ -261,7 +261,9 @@ test('a new face drops a beard it cannot wear', () => {
   const { Appearances } = require('./appearance/appearances.cjs');
   const beard = Appearances.beards('', 'male')[0].name;
   const bare = Appearances.options('head', 'male').find(
-    (option) => option.group === null && Appearances.beards(option.name, 'male').length === 0,
+    (option) =>
+      option.group === null &&
+      !Appearances.beards(option.name, 'male').some((other) => other.name === beard),
   ).name;
   const { creator, panel } = panelFor({ gender: 'male', head: '', beard });
   panel.tab = 'head';

@@ -29,6 +29,9 @@ const NO_MARK = '   ';
 const TAB_LABELS = Object.freeze({ body: 'Body', head: 'Face', hair: 'Hair', beard: 'Beard' });
 
 // A catalog name as a reader would say it: m_hair_001_black is "Hair 001 black".
+// The barber's "Clean Shave": no beard, whatever the soul's own beard is.
+const CLEAN_SHAVE = 'm_beard_00';
+
 function prettify(name) {
   const words = name
     .replace(/^[mfx]_/, '')
@@ -81,7 +84,7 @@ class CreatorPanel {
       return [
         { label: 'None', name: '' },
         ...Appearances.beards(look.head, look.gender).map((option) => ({
-          label: prettify(option.name),
+          label: option.name === CLEAN_SHAVE ? 'Clean shave' : prettify(option.name),
           name: option.name,
         })),
       ].filter((row) => allows(row.name));

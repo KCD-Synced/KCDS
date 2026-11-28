@@ -169,6 +169,21 @@ test('setAppearance sends the four parts and keeps what a request leaves out', a
   });
 });
 
+test('setAppearance shaves any face clean with m_beard_00', async () => {
+  const { Npc, sent } = await startedHost();
+  const npc = Npc.create({ position: { x: 0, y: 0, z: 0 } });
+  const parts = { body: 'm_body_pale_01', head: 'm_head_004_b00', hair: 'm_hair_001_black' };
+  assert.equal(npc.setAppearance({ ...parts, beard: 'm_beard_00' }), true);
+  assert.equal(npc.setAppearance({ head: 'henry' }), true);
+  assert.deepEqual(
+    sent('npcAppearance').map((message) => message.appearance),
+    [
+      'm_body_pale_01|m_head_004_b00|m_hair_001_black|m_beard_00',
+      'm_body_pale_01|henry|m_hair_001_black|m_beard_00',
+    ],
+  );
+});
+
 test('setAppearance refuses names the catalog does not have for the NPC', async () => {
   const { Npc, sent } = await startedHost();
   const npc = Npc.create({ position: { x: 0, y: 0, z: 0 } });
