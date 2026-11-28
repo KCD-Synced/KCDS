@@ -53,18 +53,18 @@
       }
     },
     "spawn": {
-      "summary": "Spawns a prop, from the game's prop catalogue or one a resource streams, by its full path, objects/kcds/<resource>/<name>.cgf; see Assets. A model of prefab:<name> builds one of the game's own prefabs (a house, a wall, a well) as the game lays it out, static and solid, at its own size. Throws a RangeError for a model that neither has, and for a prefab the game cannot build (one that holds a prefab the game does not have); a TypeError for a prefab with a scale other than 1, physics other than 'static'.",
+      "summary": "Spawns a prop, from the game's prop catalogue or one a resource streams, by its full path, objects/kcds/<resource>/<name>.cgf; see Assets. A model of prefab:<name> builds one of the game's own prefabs (a house, a wall, a well) as the game lays it out, static and solid, at its own size. A prefab takes { doors: false } in place of physics to be built without the doors it hangs in its openings (they are prefabs of their own), for doors of your own from Door.spawn. Throws a RangeError for a model that neither has, and for a prefab the game cannot build (one that holds a prefab the game does not have); a TypeError for a prefab with a scale other than 1, physics other than 'static', or an unknown option.",
       "params": {
         "model": "The path, or a file name with no extension, in any case; or prefab: and a prefab's path under Prefabs/ or its file name.",
         "position": "Its location.",
         "orientation": "Optional: Euler degrees or a Quaternion. None by default.",
         "scale": "A number or Vector3, each part 0.01 to 100, default 1.",
-        "physics": "'static' (default), 'rigid', which falls and can be pushed, or 'none'.",
+        "physics": "'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a prefab, optionally { doors: false } instead.",
         "dimension": "By default, the shared one.",
         "map": "Optional: one of World.maps, the first by default. Only the players on that map see it; an unknown map throws a TypeError."
       },
       "returns": "Prop",
-      "example": "const { Vector3 } = kcds.math;\n\nconst crate = kcds.world.Prop.spawn('crate_box_a', new Vector3(100, 200, 10), new Vector3(0, 0, 90), 1.5, 'static');\ncrate.physics = 'rigid';\n\n// One of the game's houses, solid, with its windows and roof.\nconst house = kcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(120, 200, 10), new Vector3(0, 0, 90));\nconsole.info(house.meshGroup);",
+      "example": "const { Vector3 } = kcds.math;\n\nconst crate = kcds.world.Prop.spawn('crate_box_a', new Vector3(100, 200, 10), new Vector3(0, 0, 90), 1.5, 'static');\ncrate.physics = 'rigid';\n\n// One of the game's houses, solid, with its windows and roof.\nconst house = kcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(120, 200, 10), new Vector3(0, 0, 90));\nconsole.info(house.meshGroup);\n\n// The same house with open doorways, for doors of your own.\nkcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(140, 200, 10), new Vector3(0, 0, 90), 1, { doors: false });",
       "exampleLua": "local Vector3 = kcds.math.Vector3\n\nlocal crate = kcds.world.Prop.spawn(\"crate_box_a\", Vector3.new(100, 200, 10), Vector3.new(0, 0, 90), 1.5, \"static\")\ncrate.physics = \"rigid\"\n\n-- One of the game's houses, solid, with its windows and roof.\nlocal house = kcds.world.Prop.spawn(\"prefab:house_1s_4r_angled_a_dobesovicko\", Vector3.new(120, 200, 10), Vector3.new(0, 0, 90))\nprint(house.meshGroup)",
       "exampleCs": "var crate = Prop.Spawn(\"crate_box_a\", new Vector3(100, 200, 10), new Vector3(0, 0, 90), 1.5, \"static\");\ncrate.Physics = \"rigid\";\n\n// One of the game's houses, solid, with its windows and roof.\nvar house = Prop.Spawn(\"prefab:house_1s_4r_angled_a_dobesovicko\", new Vector3(120, 200, 10), new Vector3(0, 0, 90));\nLog.Info(house.MeshGroup);"
     },

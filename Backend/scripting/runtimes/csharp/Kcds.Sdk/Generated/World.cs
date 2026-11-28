@@ -1269,15 +1269,17 @@ public partial class Prop : Kcds.Players.Entity
     /// Spawns a prop, from the game's prop catalogue or one a resource streams, by its full path,
     /// objects/kcds/&lt;resource&gt;/&lt;name&gt;.cgf; see Assets. A model of prefab:&lt;name&gt;
     /// builds one of the game's own prefabs (a house, a wall, a well) as the game lays it out, static
-    /// and solid, at its own size. Throws a RangeError for a model that neither has, and for a prefab
-    /// the game cannot build (one that holds a prefab the game does not have); a TypeError for a prefab
-    /// with a scale other than 1, physics other than 'static'. (Server only.)
+    /// and solid, at its own size. A prefab takes { doors: false } in place of physics to be built
+    /// without the doors it hangs in its openings (they are prefabs of their own), for doors of your
+    /// own from Door.spawn. Throws a RangeError for a model that neither has, and for a prefab the game
+    /// cannot build (one that holds a prefab the game does not have); a TypeError for a prefab with a
+    /// scale other than 1, physics other than 'static', or an unknown option. (Server only.)
     /// </summary>
     /// <param name="model">The path, or a file name with no extension, in any case; or prefab: and a prefab's path under Prefabs/ or its file name.</param>
     /// <param name="position">Its location.</param>
     /// <param name="orientation">Optional: Euler degrees or a Quaternion. None by default.</param>
     /// <param name="scale">A number or Vector3, each part 0.01 to 100, default 1.</param>
-    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'.</param>
+    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a prefab, optionally { doors: false } instead.</param>
     /// <param name="dimension">By default, the shared one.</param>
     /// <param name="map">Optional: one of World.maps, the first by default. Only the players on that map see it; an unknown map throws a TypeError.</param>
     /// <returns>Prop</returns>

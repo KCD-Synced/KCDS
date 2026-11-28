@@ -99,6 +99,10 @@ constexpr int kMaxNesting = 4;
 constexpr std::size_t kEntityGetId = 1;
 constexpr char kPrefabClass[] = "RuntimePrefab";
 constexpr char kModelPrefix[] = "prefab:";
+// After the GUID: built without the doors the template holds.
+constexpr char kNoDoors[] = ";nodoors";
+// The entity class of a door a template holds.
+constexpr char kDoorClass[] = "AnimDoor";
 
 struct Guid {
   std::uint64_t low = 0;
@@ -548,11 +552,45 @@ void collect_pieces(const std::string& guid_text, const float at[3], const float
 }
 
 bool spawn_at(const std::string& name, const std::string& guid_text, const float position[3],
-              const float rotation[4], int depth);
+              const float rotation[4], int depth, bool doors);
 
-// Builds the template's nested prefabs in the holder's frame, named after it.
+// Whether a template holds a door (an AnimDoor entity) itself: a house's door is a prefab of
+// its own that holds one. Read once per template.
+bool holds_door(const std::string& guid_text) {
+  static std::map<std::string, bool> known;
+  const auto found_before = known.find(guid_text);
+  if (found_before != known.end()) {
+    return found_before->second;
+  }
+  bool door = false;
+  Guid guid;
+  if (registry && find_template && read_guid && read_guid(guid_text.c_str(), &guid)) {
+    std::uint8_t* found = find_template(registry(), &guid);
+    void* objects = found ? *reinterpret_cast<void**>(found + kTemplateObjects) : nullptr;
+    const int count =
+        objects ? kcds::game_client::slot<XmlChildCount>(objects, kXmlChildCount)(objects) : 0;
+    for (int index = 0; index < count && !door; ++index) {
+      void* child = nullptr;
+      kcds::game_client::slot<XmlGetChild>(objects, kXmlGetChild)(objects, &child, index);
+      if (!child) {
+        continue;
+      }
+      const auto attr = kcds::game_client::slot<XmlGetAttr>(child, kXmlGetAttr);
+      const char* type = attr(child, "Type");
+      const char* entity_class = attr(child, "EntityClass");
+      door = type && std::strcmp(type, "Entity") == 0 && entity_class &&
+             std::strcmp(entity_class, kDoorClass) == 0;
+      kcds::game_client::slot<XmlRelease>(child, kXmlRelease)(child);
+    }
+  }
+  known[guid_text] = door;
+  return door;
+}
+
+// Builds the template's nested prefabs in the holder's frame, named after it; without `doors`,
+// those that are doors are left out.
 void spawn_nested(const std::string& name, const std::string& guid_text, const float position[3],
-                  const float rotation[4], int depth) {
+                  const float rotation[4], int depth, bool doors) {
   const auto found = nested_of.find(guid_text);
   if (found == nested_of.end() || depth >= kMaxNesting) {
     return;
@@ -560,13 +598,16 @@ void spawn_nested(const std::string& name, const std::string& guid_text, const f
   std::vector<std::string>& names = inner_names[name];
   for (std::size_t index = 0; index < found->second.size(); ++index) {
     const Nested& inner = found->second[index];
+    if (!doors && holds_door(inner.guid)) {
+      continue;
+    }
     float offset[3] = {};
     rotate(rotation, inner.position, offset);
     const float at[3] = {position[0] + offset[0], position[1] + offset[1], position[2] + offset[2]};
     float turn[4] = {};
     multiply(rotation, inner.rotation, turn);
     const std::string inner_name = name + "_" + std::to_string(index);
-    if (spawn_at(inner_name, inner.guid, at, turn, depth + 1)) {
+    if (spawn_at(inner_name, inner.guid, at, turn, depth + 1, doors)) {
       names.push_back(inner_name);
     }
   }
@@ -609,13 +650,19 @@ std::string template_of(const std::string& model) {
   if (model.compare(0, kPrefixLength, kModelPrefix) != 0) {
     return std::string();
   }
-  return model.substr(kPrefixLength);
+  const std::size_t options = model.find(';', kPrefixLength);
+  return model.substr(kPrefixLength,
+                      options == std::string::npos ? std::string::npos : options - kPrefixLength);
+}
+
+bool with_doors(const std::string& model) {
+  return model.find(kNoDoors) == std::string::npos;
 }
 
 namespace {
 
 bool spawn_at(const std::string& name, const std::string& guid_text, const float position[3],
-              const float rotation[4], int depth) {
+              const float rotation[4], int depth, bool doors) {
   void* prefab_manager = manager();
   Guid guid;
   if (!prefab_manager || !builder || !read_guid(guid_text.c_str(), &guid)) {
@@ -649,7 +696,7 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
         rotation[1], rotation[2], rotation[3], id, solid, fixed);
   }
   if (runtime) {
-    spawn_nested(name, guid_text, position, rotation, depth);
+    spawn_nested(name, guid_text, position, rotation, depth, doors);
   }
   return runtime != nullptr;
 }
@@ -657,8 +704,8 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
 }  // namespace
 
 bool spawn(const std::string& name, const std::string& guid, const float position[3],
-           const float rotation[4]) {
-  return spawn_at(name, guid, position, rotation, 0);
+           const float rotation[4], bool doors) {
+  return spawn_at(name, guid, position, rotation, 0, doors);
 }
 
 void remove(const std::string& name) {
