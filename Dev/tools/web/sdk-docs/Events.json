@@ -1212,25 +1212,26 @@
       "exampleCs": "// client\nEvents.On(\"bookClosed\", (JsValue id, JsValue reason) =>\n{\n    if (reason.AsString() == \"player\")\n    {\n        Events.ToServer(\"letters:read\", new { id = id });\n    }\n});"
     },
     "bookTextChanged": {
-      "summary": "The text in an open book changed.",
+      "summary": "The player typed in an open book (Book.write): the page written on and its whole text.",
       "args": [
         ["id", "The book."],
-        ["text", "The new text."],
-        ["reason", "What changed it."]
+        ["page", "The page written on."],
+        ["text", "The page's text, lines split by \\n."]
       ],
-      "example": "// client\nkcds.core.Events.on('bookTextChanged', (id, text) => {\n  if (text.length > 500) {\n    kcds.ui.Hud.showNotification('The page is full.');\n  }\n});",
-      "exampleLua": "-- client\nkcds.core.Events.on(\"bookTextChanged\", function(id, text)\n  if #text > 500 then\n    kcds.ui.Hud.showNotification(\"The page is full.\")\n  end\nend)",
-      "exampleCs": "// client\nEvents.On(\"bookTextChanged\", (JsValue id, string text) =>\n{\n    if (text.Length > 500)\n    {\n        Hud.ShowNotification(\"The page is full.\");\n    }\n});"
+      "example": "// client\nkcds.core.Events.on('bookTextChanged', (id, page, text) => {\n  if (text.length > 500) {\n    kcds.ui.Hud.showNotification('The page is full.');\n  }\n});",
+      "exampleLua": "-- client\nkcds.core.Events.on(\"bookTextChanged\", function(id, page, text)\n  if #text > 500 then\n    kcds.ui.Hud.showNotification(\"The page is full.\")\n  end\nend)",
+      "exampleCs": "// client\nEvents.On(\"bookTextChanged\", (JsValue id, JsValue page, string text) =>\n{\n    if (text.Length > 500)\n    {\n        Hud.ShowNotification(\"The page is full.\");\n    }\n});"
     },
     "bookWritingEnded": {
-      "summary": "The player stopped writing in a book.",
+      "summary": "The player stopped writing in a book (Esc, or Book.write(false)).",
       "args": [
         ["id", "The book."],
-        ["text", "The text written."]
+        ["page", "The page written on."],
+        ["text", "The text written on it, as the last bookTextChanged had it ('' if nothing was typed)."]
       ],
-      "example": "// client\nkcds.core.Events.on('bookWritingEnded', (id, text) => {\n  kcds.core.Events.toServer('letters:write', { text });\n});",
-      "exampleLua": "-- client\nkcds.core.Events.on(\"bookWritingEnded\", function(id, text)\n  kcds.core.Events.toServer(\"letters:write\", { text = text })\nend)",
-      "exampleCs": "// client\nEvents.On(\"bookWritingEnded\", (JsValue id, string text) =>\n{\n    Events.ToServer(\"letters:write\", new { text = text });\n});"
+      "example": "// client\nkcds.core.Events.on('bookWritingEnded', (id, page, text) => {\n  kcds.core.Events.toServer('letters:write', { text });\n});",
+      "exampleLua": "-- client\nkcds.core.Events.on(\"bookWritingEnded\", function(id, page, text)\n  kcds.core.Events.toServer(\"letters:write\", { text = text })\nend)",
+      "exampleCs": "// client\nEvents.On(\"bookWritingEnded\", (JsValue id, JsValue page, string text) =>\n{\n    Events.ToServer(\"letters:write\", new { text = text });\n});"
     },
     "characterCreatorClosed": {
       "summary": "The character creator closed.",

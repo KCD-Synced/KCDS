@@ -6,11 +6,14 @@
 // Book.open sends { op: 'bookOpen', id, style, type, visual, legibility, pages, images }; the
 // game client (Client/runtime/book) opens it on the next frame and reports
 // { op: 'bookEvent', id, name: 'opened' | 'closed', reason }. Whether the player has a body and
-// can read where they stand comes as { op: 'bookHost', inWorld, canRead }.
+// can read where they stand, and whether the game's reading started in this game at all, comes
+// as { op: 'bookHost', inWorld, canRead, available }.
 
 const STYLES = Object.freeze({ book: 0, plainBook: 1, letter: 2 });
 const LETTER_TYPE = 5;
 const CLOSE_REASONS = new Set(['player', 'script', 'failed', 'sessionOver']);
+const UNAVAILABLE =
+  "The game's book reading did not start in this game; restart the game to read and write";
 
 function integerIn(value, low, high, what) {
   if (!Number.isInteger(value) || value < low || value > high) {
@@ -83,15 +86,18 @@ class ResourceBook {
     this.shipImage = shipImage;
     this.inWorld = false;
     this.canRead = false;
+    // Until the game client says otherwise (a game client that does not report it has it).
+    this.available = true;
     this.nextId = 1;
-    // the book asked for or in the hands: { id, opened }
+    // the book asked for or in the hands: { id, opened, pages, writing, text }
     this.current = null;
     this.lastError = '';
   }
 
-  receiveHost({ inWorld, canRead }) {
+  receiveHost({ inWorld, canRead, available }) {
     this.inWorld = Boolean(inWorld);
     this.canRead = Boolean(canRead);
+    this.available = available !== false;
   }
 
   receiveEvent({ id, name, reason }) {
@@ -102,16 +108,21 @@ class ResourceBook {
       this.current.opened = true;
       this.emit('bookOpened', [id]);
     } else if (name === 'edited') {
+      // The page written on and its whole text.
       const writing = this.current.writing;
       if (writing !== null) {
-        this.emit('bookTextChanged', [id, writing, typeof reason === 'string' ? reason : '']);
+        this.current.text = typeof reason === 'string' ? reason : '';
+        this.emit('bookTextChanged', [id, writing, this.current.text]);
       }
       return;
     } else if (name === 'writingEnded') {
+      // The page and the text written on it, as the last bookTextChanged had it.
       const writing = this.current.writing;
+      const text = this.current.text;
       this.current.writing = null;
+      this.current.text = '';
       if (writing !== null) {
-        this.emit('bookWritingEnded', [id, writing]);
+        this.emit('bookWritingEnded', [id, writing, text]);
       }
       return;
     } else if (name === 'closed') {
@@ -125,6 +136,10 @@ class ResourceBook {
     return Object.freeze({
       open(options) {
         const request = bookRequest(options);
+        if (!book.available) {
+          book.lastError = UNAVAILABLE;
+          return null;
+        }
         if (!book.inWorld) {
           book.lastError = 'The player has no body yet';
           return null;
@@ -138,7 +153,7 @@ class ResourceBook {
           return null;
         }
         const id = book.nextId++;
-        book.current = { id, opened: false, pages: request.pages.length, writing: null };
+        book.current = { id, opened: false, pages: request.pages.length, writing: null, text: '' };
         book.lastError = '';
         book.send({ op: 'bookOpen', id, ...request });
         return id;
@@ -182,22 +197,33 @@ class ResourceBook {
         if (typeof enabled !== 'boolean') {
           throw new TypeError('Book: write takes true or false');
         }
-        if (!book.current || !book.current.opened) {
+        if (!book.current) {
+          book.lastError = 'No book is open';
+          return false;
+        }
+        if (!book.current.opened) {
+          book.lastError = 'The book is not open yet: call write after bookOpened';
           return false;
         }
         if (!enabled) {
           book.current.writing = null;
+          book.current.text = '';
           book.send({ op: 'bookWrite', enabled: false });
           return true;
         }
         const last = book.current.pages - 1;
         const at = page === undefined ? last : integerIn(page, 0, last, 'page');
         book.current.writing = at;
+        book.current.text = '';
         book.send({ op: 'bookWrite', enabled: true, page: at });
         return true;
       },
       currentBook() {
         return book.current && book.current.opened ? book.current.id : null;
+      },
+      // Whether the game's reading started in this game; false until the game is restarted.
+      available() {
+        return book.available;
       },
       lastFailure() {
         return book.lastError;

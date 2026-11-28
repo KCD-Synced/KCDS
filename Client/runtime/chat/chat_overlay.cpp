@@ -1127,6 +1127,9 @@ bool install_game_present(void* game_present) {
 bool editing() {
   return open.load();
 }
+bool capturing() {
+  return capture.load();
+}
 void set_view_layer(FrameLayer layer) {
   view_layer_paint.store(layer.paint);
   view_layer_active.store(layer.active);

@@ -16,7 +16,7 @@
 //   runtime -> game:  { op: "bookOpen", id, style, type, visual, legibility, pages: [string],
 //                       images: [{ page, image }] }
 //                     { op: "bookClose" }, { op: "bookLegibility", value }
-//   game -> runtime:  { op: "bookHost", inWorld, canRead } on change
+//   game -> runtime:  { op: "bookHost", inWorld, canRead, available } on change
 //                     { op: "bookEvent", id, name: "opened" | "closed", reason }
 #pragma once
 

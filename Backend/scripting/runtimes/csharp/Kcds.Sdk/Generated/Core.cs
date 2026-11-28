@@ -749,12 +749,14 @@ public static class EventNames
     public const string BookOpened = "bookOpened";
 
     /// <summary>
-    /// The text in an open book changed. Arguments: (id, text, reason). (Client only.)
+    /// The player typed in an open book (Book.write): the page written on and its whole text.
+    /// Arguments: (id, page, text). (Client only.)
     /// </summary>
     public const string BookTextChanged = "bookTextChanged";
 
     /// <summary>
-    /// The player stopped writing in a book. Arguments: (id, text). (Client only.)
+    /// The player stopped writing in a book (Esc, or Book.write(false)). Arguments: (id, page, text).
+    /// (Client only.)
     /// </summary>
     public const string BookWritingEnded = "bookWritingEnded";
 

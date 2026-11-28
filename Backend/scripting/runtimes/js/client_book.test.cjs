@@ -133,6 +133,7 @@ test('setPages and write work on the open book; typed text and its end are raise
   assert.equal(facade.setPages(['x']), false);
   const id = facade.open({ pages: ['a', 'b'] });
   assert.equal(facade.write(true), false);
+  assert.match(facade.lastFailure(), /after bookOpened/);
   book.receiveEvent({ id, name: 'opened' });
   assert.equal(facade.setPages(['c', 'd', 'e']), true);
   assert.deepEqual(sent.at(-1), { op: 'bookPages', pages: ['c', 'd', 'e'] });
@@ -144,8 +145,24 @@ test('setPages and write work on the open book; typed text and its end are raise
   book.receiveEvent({ id, name: 'writingEnded' });
   assert.deepEqual(emitted.slice(-2), [
     ['bookTextChanged', id, 2, 'Hello\nworld'],
-    ['bookWritingEnded', id, 2],
+    ['bookWritingEnded', id, 2, 'Hello\nworld'],
   ]);
   assert.equal(facade.write(false), true);
   assert.deepEqual(sent.at(-1), { op: 'bookWrite', enabled: false });
+  // Writing again without typing ends with no text.
+  assert.equal(facade.write(true, 0), true);
+  book.receiveEvent({ id, name: 'writingEnded' });
+  assert.deepEqual(emitted.at(-1), ['bookWritingEnded', id, 0, '']);
+});
+
+test('a game whose reading did not start says so; open fails until a restart', () => {
+  const { book, facade } = setup();
+  assert.equal(facade.available(), true);
+  book.receiveHost({ inWorld: true, canRead: true, available: false });
+  assert.equal(facade.available(), false);
+  assert.equal(facade.open({ pages: ['x'] }), null);
+  assert.match(facade.lastFailure(), /restart the game/);
+  // A game client that does not report it has the reading.
+  book.receiveHost({ inWorld: true, canRead: true });
+  assert.equal(facade.available(), true);
 });
