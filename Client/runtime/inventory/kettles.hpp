@@ -30,8 +30,14 @@ void install_kettles(const KettleNatives& natives);
 // The fireplace GUID a trigger's level name holds (lower case, dashed), or "" for none.
 std::string fireplace_of_name(const char* name);
 
-// An entity of the KettleActionTrigger class was spawned with this level name.
-void kettle_spawned(std::uint32_t entity, const char* name);
+// The pot GUID of a fireplace a script placed (CookPot.spawn: a prefab prop): its kettle trigger's
+// EntityGuid, which the prop's build gives it, as 6b637370-0000-0000-<4 hex>-<12 hex>
+// (Backend/scripting/runtimes/js/cookpot/spawned_pots.cjs makes the same).
+std::string placed_pot_guid(std::uint64_t entity_guid);
+
+// An entity of the KettleActionTrigger class was spawned with this level name and EntityGuid: a
+// level's trigger names its fireplace, one a script placed has none and goes by its EntityGuid.
+void kettle_spawned(std::uint32_t entity, const char* name, std::uint64_t entity_guid);
 
 // The fireplace GUID of the pot the local player stands at (its trigger within reach), or
 // nothing.

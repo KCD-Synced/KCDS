@@ -1,6 +1,7 @@
 #include "kettles.hpp"
 
 #include <cctype>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -56,8 +57,18 @@ std::string fireplace_of_name(const char* name) {
   return {};
 }
 
-void kettle_spawned(std::uint32_t entity, const char* name) {
+std::string placed_pot_guid(std::uint64_t entity_guid) {
+  char digits[17] = {};
+  std::snprintf(digits, sizeof(digits), "%016llx", static_cast<unsigned long long>(entity_guid));
+  return std::string("6b637370-0000-0000-") + std::string(digits, 4) + "-" +
+         std::string(digits + 4, 12);
+}
+
+void kettle_spawned(std::uint32_t entity, const char* name, std::uint64_t entity_guid) {
   std::string fireplace = fireplace_of_name(name);
+  if (fireplace.empty() && entity_guid != 0) {
+    fireplace = placed_pot_guid(entity_guid);
+  }
   if (fireplace.empty()) {
     return;
   }

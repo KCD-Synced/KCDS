@@ -5508,6 +5508,26 @@ public static class CookPot
 {
 
     /// <summary>
+    /// Places one of the game's fireplaces with its cauldron, the village hearth ('home') or the
+    /// campfire ('camp'), as a pot the server keeps, like a level's. It starts empty and cooks nothing
+    /// until a script fills it (setFood, refill or topUpFrom). Players eat from it as from any pot, and
+    /// pot meals, looks and setFire work the same. Returns its GUID. It goes when removed or when the
+    /// resource that placed it stops. Throws a TypeError for a kind other than 'home' or 'camp'.
+    /// (Server only.)
+    /// </summary>
+    /// <param name="definition">{ position, rotation?, kind? ('home' by default), dimension? }.</param>
+    /// <returns>string</returns>
+    public static string Spawn(object? definition = null) => Sdk.Call<string>("world", "CookPot", "spawn", Sdk.Optional(definition));
+
+    /// <summary>
+    /// Takes away a pot that spawn placed, with its fireplace. Returns false for a level's pot or an
+    /// unknown GUID. (Server only.)
+    /// </summary>
+    /// <param name="guid">The GUID spawn returned.</param>
+    /// <returns>boolean</returns>
+    public static bool Remove(object? guid) => Sdk.Call<bool>("world", "CookPot", "remove", guid);
+
+    /// <summary>
     /// The pots in a dimension: all catalogued pots in the shared one, or those used in another.
     /// (Server only.)
     /// </summary>

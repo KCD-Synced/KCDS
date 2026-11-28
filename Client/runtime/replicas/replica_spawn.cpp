@@ -142,11 +142,12 @@ void* __fastcall hooked_spawn(void* system, void* params, bool initialize) {
     kcds::runtime::ranged::pickable_spawned(id);
   }
   // Cooking pots: each trigger and the fireplace its level name holds (SEntitySpawnParams
-  // + 56 is the name).
+  // + 56 is the name, + 8 the EntityGuid, by which a placed fireplace's trigger goes).
   if (entity && kcds::runtime::npcs::spawn_class_is(params, "KettleActionTrigger")) {
     kcds::runtime::inventory::kettle_spawned(
         *reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(entity) + 12),
-        *reinterpret_cast<const char* const*>(static_cast<const std::uint8_t*>(params) + 56));
+        *reinterpret_cast<const char* const*>(static_cast<const std::uint8_t*>(params) + 56),
+        *reinterpret_cast<const std::uint64_t*>(static_cast<const std::uint8_t*>(params) + 8));
   }
   return entity;
 }

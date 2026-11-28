@@ -57,6 +57,50 @@ function player(host, position = POT.position, id = 7) {
 const verdicts = (output) =>
   output.filter((e) => e.op === 'inventoryConsumeReply').map((e) => [e.request, e.verdict]);
 
+test('CookPot.spawn places a fireplace with its cauldron as a pot of the server, remove takes it', async () => {
+  const { host, output } = hostWith();
+  await host.startAll();
+  const { CookPot } = host.api;
+  player(host, { x: 10, y: 20, z: 30 });
+  const before = CookPot.all().length;
+  const guid = CookPot.spawn({ position: { x: 10, y: 21, z: 30 }, kind: 'home' });
+  assert.match(guid, /^6b637370-0000-0000-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  // Its fireplace is the game's prefab, built as a prop.
+  const prop = output.filter((e) => e.op === 'propSpawn').at(-1);
+  assert.match(prop.model, /^prefab:[0-9a-f-]{36}$/);
+  // Listed with the others, empty, cooking nothing until a script fills it.
+  assert.equal(CookPot.all().length, before + 1);
+  const pot = CookPot.get(guid);
+  assert.deepEqual([pot.food, pot.portions, pot.state], [null, 0, 'empty']);
+  assert.deepEqual(pot.position, { x: 10, y: 21, z: 30 });
+  // Its look went to the player: its cauldron and fireplace by EntityGuid, a home pot.
+  const look = output.filter((e) => e.op === 'potLooks').at(-1).looks[0];
+  assert.equal(look.length, 5);
+  assert.match(look[0], /^[0-9a-f]{16}$/);
+  assert.match(look[3], /^[0-9a-f]{16}$/);
+  assert.equal(look[1], false);
+  // Scripts write to it as to a level's pot.
+  assert.equal(CookPot.setFood(guid, 'goulash'), true);
+  assert.equal(CookPot.refill(guid, 6), true);
+  assert.equal(CookPot.setFire(guid, true), true);
+  assert.deepEqual([CookPot.get(guid).food, CookPot.get(guid).portions], ['goulash', 6]);
+  // A camp pot; another world's pot is listed only there.
+  const camp = CookPot.spawn({ position: [0, 0, 0], kind: 'camp', dimension: 3 });
+  assert.equal(
+    CookPot.all().some((each) => each.guid === camp),
+    false,
+  );
+  assert.equal(CookPot.get(camp, 3).dimension, 3);
+  // Removed: the pot and its fireplace go; a level's pot is not removed.
+  assert.equal(CookPot.remove(guid), true);
+  assert.equal(CookPot.get(guid), null);
+  assert.equal(output.filter((e) => e.op === 'propDestroy').at(-1).id, prop.id);
+  assert.equal(CookPot.remove(guid), false);
+  assert.equal(CookPot.remove(POT.guid), false);
+  assert.throws(() => CookPot.spawn({ position: [0, 0, 0], kind: 'oven' }), TypeError);
+  assert.throws(() => CookPot.spawn(null), TypeError);
+});
+
 test("a pot nobody used serves the level's meal; writes change its stock", async () => {
   const { host } = hostWith();
   await host.startAll();

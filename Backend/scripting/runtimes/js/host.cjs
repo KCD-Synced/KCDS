@@ -6009,6 +6009,7 @@ class ResourceHost {
     this.stashes.resourceStopped(name);
     this.siege.resourceStopped(name);
     this.siegeLadders.resourceStopped(name);
+    this.cookPots.resourceStopped(name);
     this.stonePiles.resourceStopped(name);
     this.areas.resourceStopped(name);
     this.markers.resourceStopped(name);
