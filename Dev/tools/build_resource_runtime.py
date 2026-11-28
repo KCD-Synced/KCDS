@@ -23,6 +23,7 @@ MODULES = [
     "Client/resources/action_hints.cjs",
     "Client/resources/action_menu.cjs",
     "Client/resources/world_map.cjs",
+    "Client/resources/book_picture.cjs",
     "Client/resources/book.cjs",
     "Client/resources/vendor_screen.cjs",
     "Client/resources/sync_channel.cjs",

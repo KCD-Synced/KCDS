@@ -128,6 +128,44 @@ test('texture is not supported yet; image takes a shipped .dds', () => {
   assert.deepEqual(asked, [['letters', 'ui/seal.dds']]);
 });
 
+test('image makes a picture of rgba pixels as an uncompressed .dds, mounted once per content', () => {
+  const { ResourceBook } = require('../../../../Client/resources/book.cjs');
+  const mounted = [];
+  const book = new ResourceBook({
+    send: () => {},
+    emit: () => {},
+    shipImageBytes: (owner, file, bytes) => {
+      mounted.push([owner, file, bytes]);
+      return `name_of_${file}`;
+    },
+  });
+  const facade = book.facade('letters');
+  // 2 x 1: red, then half-transparent blue.
+  const rgba = [255, 0, 0, 255, 0, 0, 255, 128];
+  const name = facade.image({ rgba, width: 2, height: 1 });
+  assert.equal(mounted.length, 1);
+  const [owner, file, bytes] = mounted[0];
+  assert.equal(owner, 'letters');
+  assert.match(file, /^kcds_made\/[0-9a-f]{8}_136\.dds$/);
+  assert.equal(name, `name_of_${file}`);
+  assert.equal(Buffer.from(bytes.subarray(0, 4)).toString('latin1'), 'DDS ');
+  const view = new DataView(bytes.buffer, bytes.byteOffset);
+  assert.equal(view.getUint32(12, true), 1);
+  assert.equal(view.getUint32(16, true), 2);
+  assert.equal(view.getUint32(88, true), 32);
+  // B, G, R, A per pixel.
+  assert.deepEqual([...bytes.subarray(128)], [0, 0, 255, 255, 255, 0, 0, 128]);
+  // The same pixels make the same file; other pixels another.
+  facade.image({ rgba: new Uint8Array(rgba), width: 2, height: 1 });
+  assert.equal(mounted[1][1], file);
+  facade.image({ rgba: [0, 0, 0, 0, 0, 0, 0, 0], width: 2, height: 1 });
+  assert.notEqual(mounted[2][1], file);
+  // Malformed pictures throw.
+  assert.throws(() => facade.image({ rgba, width: 3, height: 1 }), TypeError);
+  assert.throws(() => facade.image({ rgba, width: 0, height: 1 }), RangeError);
+  assert.throws(() => facade.image({ rgba, width: 2, height: 1, depth: 1 }), TypeError);
+});
+
 test('setPages and write work on the open book; typed text and its end are raised', () => {
   const { book, sent, emitted, facade } = setup();
   assert.equal(facade.setPages(['x']), false);
