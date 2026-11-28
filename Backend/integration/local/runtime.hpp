@@ -4732,6 +4732,10 @@ class Host {
                 order.corrections.push_back(correction);
               }
             }
+            // Without its furniture: only the interaction, for a model of the script's own.
+            const Value* furniture = field(e, "furniture");
+            order.furniture =
+                !furniture || furniture->tag() != sdk::Tag::Bool || furniture->as_bool();
           }
           const auto world = std::uint32_t(number(e, "dimension", 0xffffffff));
           if (!valid || !server_.send_smart_object(core::EntityId(number(e, "to")), order, world))

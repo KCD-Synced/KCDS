@@ -37,6 +37,11 @@ KCD2S_TEST(smart_objects, order_round_trips) {
   order.corrections.push_back(correction);
   KCD2S_CHECK(decode_smart_object(encode_smart_object(order), decoded));
   KCD2S_CHECK(decoded == order);
+  // Only the interaction, without the furniture.
+  order.furniture = false;
+  KCD2S_CHECK(decode_smart_object(encode_smart_object(order), decoded));
+  KCD2S_CHECK(decoded == order && !decoded.furniture);
+  order.furniture = true;
   order.corrections[0].at[2] = 100.0f;
   KCD2S_CHECK(encode_smart_object(order).empty());
   order.corrections.assign(kMaxSmartObjectCorrections + 1, correction);

@@ -4191,7 +4191,7 @@ public partial class SmartObject : Kcds.Players.Entity
     /// (Npc.useObject). Throws a TypeError for an unknown blueprint, a non-finite position or rotation,
     /// a position over 16384 from the origin, or a name over 64 bytes. (Server only.)
     /// </summary>
-    /// <param name="definition">{ blueprint, position, rotation?, name? }. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.</param>
+    /// <param name="definition">{ blueprint, position, rotation?, name?, furniture? }. `furniture: false` builds only its use (sitting, lying, the stations' work) without the blueprint's own model, so it serves a model of your own placed there, such as a level bed copied with Prop.spawn. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.</param>
     /// <param name="dimension">Optional: by default, the global one.</param>
     /// <returns>SmartObject</returns>
     public static Kcds.World.SmartObject Spawn(object? definition = null, object? dimension = null) => Sdk.Call<Kcds.World.SmartObject>("world", "SmartObject", "spawn", Sdk.Optional(definition), Sdk.Optional(dimension));
@@ -4303,6 +4303,16 @@ public partial class SmartObject : Kcds.Players.Entity
     /// </summary>
     /// <returns>void</returns>
     public void Destroy() => CallMember("destroy");
+
+    /// <summary>
+    /// Whether its own furniture (the blueprint's bed, bench or chair model) is built; false when
+    /// SmartObject.spawn had furniture: false, so only its use is there, for a model of your own.
+    /// (Server only.)
+    /// </summary>
+    public bool Furniture
+    {
+        get => GetMember<bool>("furniture");
+    }
 
     /// <summary>
     /// Its source blueprint, as SmartObject.blueprints() lists it. (Server only.)

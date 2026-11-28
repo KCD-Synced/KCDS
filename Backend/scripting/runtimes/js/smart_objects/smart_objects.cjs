@@ -21,7 +21,7 @@
 // prefab natively at an anchor of its own (Client/runtime/smart_objects/), a player who comes
 // later too. It goes when the resource that placed it stops.
 //
-//   { op: 'smartObjectSpawn', id, template, position, rotation, dimension, to? }
+//   { op: 'smartObjectSpawn', id, template, position, rotation, dimension, furniture, to? }
 //   { op: 'smartObjectDestroy', id }
 
 const foodStations = require('./food_stations.json');
@@ -264,6 +264,11 @@ class SmartObjects {
         `SmartObject.spawn: name must be a text of at most ${NAME_MAX_BYTES} bytes`,
       );
     }
+    // furniture: false builds only the interaction (sitting, lying), for a model of your own.
+    const furnished = definition.furniture ?? true;
+    if (typeof furnished !== 'boolean') {
+      throw new TypeError('SmartObject.spawn: furniture must be true or false');
+    }
     const [x, y, z, w] = turn.map((n) => n / length);
     const object = Object.create(SmartObject.prototype);
     const fixed = {
@@ -272,6 +277,7 @@ class SmartObjects {
       kind: blueprint.kind,
       name,
       dimension: world,
+      furniture: furnished,
     };
     for (const [field, value] of Object.entries(fixed)) {
       Object.defineProperty(object, field, { value, enumerable: true });
@@ -283,7 +289,7 @@ class SmartObjects {
     object[OWNER] = owner?.name ?? null;
     this.placed.set(object.id, object);
     this.host.bridge.send(this.spawnMessage(object));
-    const furniture = ENTITY_MODELS.get(blueprint.name.toLowerCase());
+    const furniture = furnished ? ENTITY_MODELS.get(blueprint.name.toLowerCase()) : undefined;
     if (furniture) {
       const [offset, model] = furniture;
       if (!this.host.props.Prop) {
@@ -312,6 +318,7 @@ class SmartObjects {
       position: { ...object.at },
       rotation: { ...object.facing },
       dimension: object.dimension,
+      furniture: object.furniture,
       // The entities with a brush among their parents, which the game's runtime build places by
       // their own position only: where they stand in the prefab (blueprints.json).
       corrections: blueprint.corrections.map(([place, [x, y, z], [qx, qy, qz, qw]]) => ({
@@ -456,6 +463,9 @@ class SmartObjects {
         };
         if (this.name) {
           definition.name = this.name;
+        }
+        if (!this.furniture) {
+          definition.furniture = false;
         }
         return definition;
       }
