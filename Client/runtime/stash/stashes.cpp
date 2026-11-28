@@ -399,8 +399,9 @@ std::int64_t __fastcall lockpick_unlock(void* minigame, unsigned char success, c
                                         void* result) {
   const std::uint32_t target = minigame ? at<std::uint32_t>(minigame, kMinigameTarget) : 0;
   const std::int64_t done = original_lockpick_unlock(minigame, success, immediate, result);
+  // It locks the lock again for a failed pick (SetLocked(lock, !success)): only a success opens.
   const auto found = by_entity.find(target);
-  if (target != 0 && found != by_entity.end()) {
+  if (success && target != 0 && found != by_entity.end()) {
     State& state = stashes[found->second];
     if (state.entity == target) {
       report_unlock(found->second, state, integration::StashUnlockMethod::Pick);
@@ -563,6 +564,9 @@ void set_text(void* table, const char* key, const char* text) {
   slot<SetValueAny>(table, kSetValueAnySlot)(table, key, value, false);
 }
 
+// Whether put_lock is setting a lock itself: that unlock is the server's, not the player's.
+bool setting_lock = false;
+
 // Sets the container's Properties.Lock (lock-picking, the key) and locks or unlocks the game's
 // lock, whose SetLocked runs the script's own Lock or Unlock. False when the entity has no lock.
 bool put_lock(void* entity, const Lock& lock, State& state) {
@@ -614,7 +618,9 @@ bool put_lock(void* entity, const Lock& lock, State& state) {
     slot<ReleaseTable>(properties, kTableRelease)(properties);
   }
   alignas(16) std::uint8_t context[kLockContextSize] = {};
+  setting_lock = true;
   reinterpret_cast<SetLocked>(natives.set_locked)(game_lock, lock.locked ? 1 : 0, context);
+  setting_lock = false;
   return lock_properties != nullptr;
 }
 
@@ -723,6 +729,23 @@ bool install(const Natives& given, Logger logger) {
     }
   }
   return installed;
+}
+
+void lock_opened(void* entity, bool picked) {
+  if (!installed || setting_lock || !entity) {
+    return;
+  }
+  const auto found = by_entity.find(at<std::uint32_t>(entity, kEntityId));
+  if (found == by_entity.end()) {
+    return;
+  }
+  const auto stash = stashes.find(found->second);
+  if (stash == stashes.end() || stash->second.entity != found->first) {
+    return;
+  }
+  report_unlock(
+      found->second, stash->second,
+      picked ? integration::StashUnlockMethod::Pick : integration::StashUnlockMethod::Key);
 }
 
 void sync(const std::vector<Seen>& seen) {
