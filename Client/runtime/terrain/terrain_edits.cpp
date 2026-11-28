@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../core/natives.hpp"
+#include "hole_shape.hpp"
 #include "merged_grass.hpp"
 #include "settle_area.hpp"
 
@@ -97,6 +98,9 @@ constexpr std::size_t kTerrainSurfaceTypes = 200;
 constexpr std::size_t kSurfaceTypeBytes = 440;
 constexpr int kLocalSurfaces = 15;
 constexpr std::uint8_t kNoSurface = 127;
+// A sample whose first local surface is this one is a hole in the terrain (Shape::Hole): past the
+// sector's 15 local surfaces.
+constexpr std::uint32_t kHoleSurface = 15;
 constexpr int kFullWeight = 15;
 constexpr std::size_t kSurfaceListEntry = 32;
 // A surface type's material (its name is the first 128 bytes), and the most entries a sector's
@@ -610,6 +614,22 @@ Result apply(std::uint32_t id, const Edit& edit) {
         continue;
       }
       const float before = height_of(owners[0], *samples[0]);
+      if (edit.shape == Shape::Hole) {
+        const bool inside = edit.polygon.empty()
+                                ? dx * dx + dy * dy <= edit.radius * edit.radius
+                                : inside_outline(edit.polygon, float(ux) * unit, float(uy) * unit);
+        if (!inside) {
+          continue;
+        }
+        for (int k = 0; k < count; ++k) {
+          saved.samples.push_back({samples[k], *samples[k]});
+          *samples[k] = (*samples[k] & ~kLowMask) | kHoleSurface;
+        }
+        low = (std::min)(low, before);
+        high = (std::max)(high, before);
+        ++result.samples;
+        continue;
+      }
       if (edit.shape == Shape::Paint) {
         bool painted = false;
         for (int k = 0; k < count; ++k) {
@@ -667,6 +687,7 @@ Result apply(std::uint32_t id, const Edit& edit) {
   if (log_line) {
     const char* shape = edit.shape == Shape::Flatten ? "flatten"
                         : edit.shape == Shape::Raise ? "raise"
+                        : edit.shape == Shape::Hole  ? "hole"
                                                      : "paint";
     log_line(
         "TERRAIN edit %u %s at %.1f %.1f r %.1f+%.1f by %.2f: %d samples, %d clamped, %d widened, "

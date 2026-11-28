@@ -4512,6 +4512,20 @@ public static class Terrain
     public static JsValue Paint(object? center, object? radius, object? material, object? falloff = null) => Sdk.Call<JsValue>("world", "Terrain", "paint", center, radius, material, Sdk.Optional(falloff));
 
     /// <summary>
+    /// Makes a hole in the ground, in this game only: the terrain is neither drawn nor solid inside an
+    /// outline of 3 to 64 points, or in a circle when the first argument is one position. It is the way
+    /// down to a cellar or a cave built from props under the ground. The terrain's samples lie 1 m
+    /// apart (2 m on some maps), so the hole's edge follows them; a building, a frame or stairs cover
+    /// it. The ground comes back when the edit is undone or the resource stops. Throws a TypeError for
+    /// bad points or fewer than 3, a RangeError for a radius of 0, an outline reaching more than 90 m
+    /// from its middle or a place out of the world. (Client only.)
+    /// </summary>
+    /// <param name="outline">The hole's outline, points { x, y } or [x, y] (z is not used); or the middle of a round hole.</param>
+    /// <param name="radius">Optional: with a middle, the metres from it that are hole.</param>
+    /// <returns>TerrainEdit</returns>
+    public static JsValue Hole(object? outline, object? radius = null) => Sdk.Call<JsValue>("world", "Terrain", "hole", outline, Sdk.Optional(radius));
+
+    /// <summary>
     /// Takes the level's grass carpet away in the circle, in this game only: a yard, a threshing floor
     /// or the floor of a house stands bare. Trees, bushes and the ground itself stay. The grass comes
     /// back when the edit is undone or the resource stops. Throws a TypeError for a bad place or size,
