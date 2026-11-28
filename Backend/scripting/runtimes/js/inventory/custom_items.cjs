@@ -156,6 +156,15 @@ function definitionOf(definition) {
       throw new TypeError(`Items.register ${flag} must be a boolean`);
     }
   }
+  // The inventory's category it is listed under: a miscellaneous item, or with the books and
+  // letters (a document's look only).
+  const category = definition.category ?? 'miscItem';
+  if (category !== 'miscItem' && category !== 'document') {
+    throw new TypeError("Items.register category must be 'miscItem' or 'document'");
+  }
+  if (category === 'document' && visual.category !== 'document') {
+    throw new TypeError('Items.register: a document type looks like a document (its visual)');
+  }
   // A crown item is used to put it on and take it off (appearance/crown_items.cjs).
   const crown = definition.crown ?? null;
   if (crown !== null && !CROWNS.includes(crown)) {
@@ -183,6 +192,7 @@ function definitionOf(definition) {
     ),
     icon: iconPathOf(definition.icon),
     crown,
+    category,
   });
 }
 
@@ -315,7 +325,7 @@ class CustomItems {
       nameKey: `kcds_nm_item_${index}`,
       descriptionKey: `kcds_in_item_${index}`,
       useLabelKey: `kcds_use_item_${index}`,
-      category: 'miscItem',
+      category: wanted.category,
       maximumQuality: 1,
       quest: false,
       price: wanted.price,
@@ -370,7 +380,7 @@ class CustomItems {
   }
 
   // [guid, visual, id, nameKey, descriptionKey, useLabelKey, weight, price, stackable, usable,
-  // icon, iconFile, model] per type; model '' for the visual's.
+  // icon, iconFile, model, document] per type; model '' for the visual's.
   send(to, full, types) {
     this.host.bridge.send({
       op: 'itemTypes',
@@ -390,6 +400,7 @@ class CustomItems {
         icon ? icon.name : '',
         icon ? icon.file : '',
         definition.model ?? '',
+        definition.category === 'document',
       ]),
     });
   }

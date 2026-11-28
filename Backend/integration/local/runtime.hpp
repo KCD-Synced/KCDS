@@ -5544,8 +5544,8 @@ class Host {
         } else if (op == "itemTypes") {
           // Item types a resource registered (Items.register), for one player or
           // everyone (0): [guid, visual, id, nameKey, descriptionKey, useLabelKey, weight, price,
-          // stackable, usable, icon, iconFile, model] each (the icon and the model "" for the
-          // visual's).
+          // stackable, usable, icon, iconFile, model, document] each (the icon and the model "" for
+          // the visual's; document: of the document category).
           const auto player = core::EntityId(number(e, "id"));
           integration::ItemTypes types;
           const auto* list = field(e, "types");
@@ -5561,12 +5561,14 @@ class Host {
                                                     : -1.0;
             };
             integration::ItemType type;
-            if (!cells || cells->size() != 13 || (*cells)[0].tag() != sdk::Tag::Str ||
-                (*cells)[1].tag() != sdk::Tag::Str || (*cells)[2].tag() != sdk::Tag::Str ||
-                (*cells)[3].tag() != sdk::Tag::Str || (*cells)[4].tag() != sdk::Tag::Str ||
-                (*cells)[5].tag() != sdk::Tag::Str || (*cells)[8].tag() != sdk::Tag::Bool ||
-                (*cells)[9].tag() != sdk::Tag::Bool || (*cells)[10].tag() != sdk::Tag::Str ||
-                (*cells)[11].tag() != sdk::Tag::Str || (*cells)[12].tag() != sdk::Tag::Str ||
+            if (!cells || (cells->size() != 13 && cells->size() != 14) ||
+                (cells->size() == 14 && (*cells)[13].tag() != sdk::Tag::Bool) ||
+                (*cells)[0].tag() != sdk::Tag::Str || (*cells)[1].tag() != sdk::Tag::Str ||
+                (*cells)[2].tag() != sdk::Tag::Str || (*cells)[3].tag() != sdk::Tag::Str ||
+                (*cells)[4].tag() != sdk::Tag::Str || (*cells)[5].tag() != sdk::Tag::Str ||
+                (*cells)[8].tag() != sdk::Tag::Bool || (*cells)[9].tag() != sdk::Tag::Bool ||
+                (*cells)[10].tag() != sdk::Tag::Str || (*cells)[11].tag() != sdk::Tag::Str ||
+                (*cells)[12].tag() != sdk::Tag::Str ||
                 !integration::parse_guid((*cells)[0].as_str(), type.id) ||
                 !integration::parse_guid((*cells)[1].as_str(), type.visual) ||
                 !exact_uint32(cell_number(7)) || !(cell_number(6) >= 0)) {
@@ -5584,6 +5586,7 @@ class Host {
             type.icon = (*cells)[10].as_str();
             type.icon_file = (*cells)[11].as_str();
             type.model = (*cells)[12].as_str();
+            type.document = cells->size() == 14 && (*cells)[13].as_bool();
             types.types.push_back(std::move(type));
           }
           if (!valid || !server_.request_item_types(player, types))

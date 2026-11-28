@@ -42,13 +42,16 @@ struct ItemType {
   std::uint32_t price = 0;
   bool stackable = true;
   bool usable = false;
+  // Of the document category (Items.register category 'document', its visual a document): the
+  // inventory lists it with the books and letters.
+  bool document = false;
 
   friend bool operator==(const ItemType& a, const ItemType& b) {
     return a.id == b.id && a.visual == b.visual && a.name == b.name && a.name_key == b.name_key &&
            a.description_key == b.description_key && a.use_label_key == b.use_label_key &&
            a.icon == b.icon && a.icon_file == b.icon_file && a.model == b.model &&
            a.weight == b.weight && a.price == b.price && a.stackable == b.stackable &&
-           a.usable == b.usable;
+           a.usable == b.usable && a.document == b.document;
   }
 };
 
@@ -63,8 +66,8 @@ struct ItemTypes {
 
 // ITEM_TYPES: [tag][u8 full][varuint count][types: 16 bytes GUID, 16 bytes visual GUID, the id,
 // name key, description key, use label key, icon, icon file and model (varuint length, bytes), u32
-// weight bits, varuint price, u8 flags (1 stackable, 2 usable)]. Empty for types that cannot
-// travel.
+// weight bits, varuint price, u8 flags (1 stackable, 2 usable, 4 document)]. Empty for types that
+// cannot travel.
 inline std::vector<std::uint8_t> encode_item_types(const ItemTypes& types) {
   if (types.types.size() > kMaxItemTypes) {
     return {};
@@ -95,7 +98,7 @@ inline std::vector<std::uint8_t> encode_item_types(const ItemTypes& types) {
     std::memcpy(&weight_bits, &type.weight, sizeof(weight_bits));
     w.write_bits(weight_bits, 32);
     w.write_varuint(type.price);
-    w.write_bits((type.stackable ? 1 : 0) | (type.usable ? 2 : 0), 8);
+    w.write_bits((type.stackable ? 1 : 0) | (type.usable ? 2 : 0) | (type.document ? 4 : 0), 8);
   }
   return w.bytes();
 }
@@ -135,12 +138,13 @@ inline bool decode_item_types(const std::vector<std::uint8_t>& p, ItemTypes& typ
     std::memcpy(&type.weight, &weight_bits, sizeof(weight_bits));
     const std::uint64_t price = r.read_varuint();
     const std::uint64_t flags = r.read_bits(8);
-    if (r.overrun() || price > 0xFFFFFFFFu || flags > 3 || !(type.weight >= 0.0f)) {
+    if (r.overrun() || price > 0xFFFFFFFFu || flags > 7 || !(type.weight >= 0.0f)) {
       return false;
     }
     type.price = std::uint32_t(price);
     type.stackable = (flags & 1) != 0;
     type.usable = (flags & 2) != 0;
+    type.document = (flags & 4) != 0;
   }
   if (!inventory_detail::read_whole(r)) {
     return false;

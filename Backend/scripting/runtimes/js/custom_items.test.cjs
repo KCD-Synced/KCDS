@@ -24,6 +24,35 @@ function hostWith(code) {
   return { host, chat, output };
 }
 
+test('Items.register category document lists a document-looking type with the books', async () => {
+  const { host, chat, output } = hostWith(`
+    const { Items } = kcds.players;
+    Items.register('village:charter', {
+      name: 'Charter',
+      visual: 'andelStrazny_riddles',
+      weight: 0.1,
+      usable: true,
+      useLabel: 'Read',
+      category: 'document',
+    });
+    for (const definition of [
+      { name: 'Plank', visual: 'bsmt_woodExotic', weight: 1, category: 'document' },
+      { name: 'Note', visual: 'andelStrazny_riddles', weight: 1, category: 'weapon' },
+    ]) {
+      try {
+        Items.register('village:' + definition.name, definition);
+      } catch (error) {
+        kcds.core.Chat.sendToAll(error.name);
+      }
+    }
+    kcds.core.Chat.sendToAll(Items.info('village:charter').category);
+  `);
+  await host.startAll();
+  assert.deepEqual(chat(), ['TypeError', 'TypeError', 'document']);
+  const [type] = output.find((e) => e.op === 'itemTypes').types;
+  assert.equal(type[13], true);
+});
+
 test('Items.register makes a type every game builds, which inventories then take', async () => {
   const { host, chat, output } = hostWith(`
     const timber = kcds.players.Items.register('village:timber', {
@@ -80,6 +109,7 @@ test('Items.register makes a type every game builds, which inventories then take
         '',
         '',
         '',
+        false,
       ],
     ],
   });
@@ -257,7 +287,12 @@ test('Items.register takes an icon the resource ships to clients', async () => {
     'village:escape TypeError',
   ]);
   const [row] = output.find((e) => e.op === 'itemTypes').types;
-  assert.deepEqual(row.slice(10), ['kcds_village_icons_letter', 'village/icons/Letter.dds', '']);
+  assert.deepEqual(row.slice(10), [
+    'kcds_village_icons_letter',
+    'village/icons/Letter.dds',
+    '',
+    false,
+  ]);
   await host.shutdown();
   fs.rmSync(root, { recursive: true, force: true });
 });
