@@ -73,7 +73,14 @@ class Connection {
 
   DeliveryTier channel_tier(std::uint8_t channel) const;
 
-  // Queue a message for transmission on the given channel. Copied; sent on the next flush().
+  // The longest message: a packet writes a channel's payload length (2 bytes of count, 4 of each
+  // message's sequence and length, then its bytes) in 16 bits.
+  static constexpr std::size_t kMaxMessageBytes = 0xFFFF - 6;
+
+  // Queue a message for transmission on the given channel. Copied; sent on the next flush(). A
+  // message longer than kMaxMessageBytes is refused (logged and counted): written into a packet
+  // its length would be cut, no one could read the packet, and on a reliable channel it would be
+  // sent again and again ahead of everything queued after it.
   void queue(std::uint8_t channel, const std::uint8_t* data, std::size_t len);
   void queue(std::uint8_t channel, const std::vector<std::uint8_t>& v) {
     queue(channel, v.data(), v.size());
@@ -134,6 +141,10 @@ class Connection {
   // Cumulative count of reliable message copies written again after their first send.
   std::uint64_t reliable_retransmit_count() const {
     return reliable_retransmits_;
+  }
+  // Messages refused for being longer than kMaxMessageBytes.
+  std::uint64_t oversized_count() const {
+    return oversized_;
   }
 
   // What this connection wrote to the wire, by kind (sent_kind): message bytes with their 4-byte
@@ -217,6 +228,7 @@ class Connection {
   double max_rto_ = 1.0;
   std::uint64_t reliable_sent_ = 0;
   std::uint64_t reliable_retransmits_ = 0;
+  std::uint64_t oversized_ = 0;
   std::unordered_map<std::uint16_t, SentKind> sent_kinds_;
   double last_recv_ = -1.0;  // wall time of the last received datagram (liveness)
   double last_send_ = -1.0;

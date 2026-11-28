@@ -719,3 +719,61 @@ KCD2S_TEST(inventory, item_overrides_round_trip) {
   message.push_back(0);
   KCD2S_CHECK(!decode_item_overrides(message, decoded));
 }
+
+KCD2S_TEST(inventory, a_large_set_of_item_types_goes_in_messages_a_packet_carries) {
+  // 1400 types of about 200 bytes each: a quarter of a megabyte in one message, which a packet
+  // cannot carry (a message's length is written in 16 bits).
+  ItemTypes types;
+  types.full = true;
+  ItemNames names;
+  names.full = true;
+  for (int index = 0; index < 1400; ++index) {
+    ItemType type;
+    type.id[0] = std::uint8_t(index);
+    type.id[1] = std::uint8_t(index >> 8);
+    type.visual[0] = 2;
+    type.name = "village:item_" + std::to_string(index);
+    type.name_key = "kcds_nm_item_" + std::to_string(index);
+    type.description_key = "kcds_in_item_" + std::to_string(index);
+    type.use_label_key = "kcds_use_item_" + std::to_string(index);
+    type.model = "objects/manmade/common_furniture/bucket/bucket_a_a.cgf";
+    types.types.push_back(type);
+    names.names.emplace_back(type.name_key, std::string(40, 'n'));
+    names.names.emplace_back(type.description_key, std::string(60, 'd'));
+  }
+  KCD2S_CHECK(encode_item_types(types).size() > 65535);
+  const auto chunks = split_item_types(types);
+  KCD2S_CHECK(chunks.size() > 1);
+  std::size_t count = 0;
+  for (std::size_t index = 0; index < chunks.size(); ++index) {
+    const auto message = encode_item_types(chunks[index]);
+    KCD2S_CHECK(!message.empty() && message.size() <= kItemSetChunkBytes + 16);
+    // The first replaces what the client had, the others add to it, in order.
+    KCD2S_CHECK_EQ(chunks[index].full, index == 0);
+    ItemTypes decoded;
+    KCD2S_CHECK(decode_item_types(message, decoded) && decoded == chunks[index]);
+    for (const ItemType& type : chunks[index].types) {
+      KCD2S_CHECK(type == types.types[count]);
+      ++count;
+    }
+  }
+  KCD2S_CHECK_EQ(count, types.types.size());
+  const auto name_chunks = split_item_names(names);
+  KCD2S_CHECK(name_chunks.size() > 1);
+  std::size_t name_count = 0;
+  for (std::size_t index = 0; index < name_chunks.size(); ++index) {
+    KCD2S_CHECK(encode_item_names(name_chunks[index]).size() <= kItemSetChunkBytes + 16);
+    KCD2S_CHECK_EQ(name_chunks[index].full, index == 0);
+    name_count += name_chunks[index].names.size();
+  }
+  KCD2S_CHECK_EQ(name_count, names.names.size());
+  // A small set stays one message; an empty full set still goes (it clears the client's).
+  ItemTypes small;
+  small.full = true;
+  small.types.push_back(types.types[0]);
+  KCD2S_CHECK_EQ(split_item_types(small).size(), std::size_t{1});
+  ItemTypes none;
+  none.full = true;
+  KCD2S_CHECK_EQ(split_item_types(none).size(), std::size_t{1});
+  KCD2S_CHECK(split_item_types(none)[0].full);
+}
