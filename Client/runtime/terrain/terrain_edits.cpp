@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../core/natives.hpp"
+#include "hole_shape.hpp"
 #include "merged_grass.hpp"
 #include "settle_area.hpp"
 
@@ -97,6 +98,21 @@ constexpr std::size_t kTerrainSurfaceTypes = 200;
 constexpr std::size_t kSurfaceTypeBytes = 440;
 constexpr int kLocalSurfaces = 15;
 constexpr std::uint8_t kNoSurface = 127;
+// A sample whose first local surface is this one, past the sector's 15, is a hole in the terrain
+// (Shape::Hole): the game's sample reader marks it so. A sector node's flags (+ 136) tell whether
+// some of its samples are holes (2) or all are (4); the load sets them, and only a sector marked
+// with holes is built with them left out.
+constexpr std::uint32_t kHoleSurface = 15;
+constexpr std::size_t kNodeHoleFlags = 136;
+constexpr std::uint8_t kHasHoles = 2;
+constexpr std::uint8_t kAllHole = 4;
+// The terrain's node tree: a node's children and its corner.
+constexpr std::size_t kNodeChildren = 128;
+constexpr std::size_t kNodeCornerX = 140;
+constexpr std::size_t kNodeCornerY = 142;
+constexpr std::size_t kNodeBytes = 392;
+constexpr int kNodeChildCount = 4;
+constexpr int kMostNodeDepth = 16;
 constexpr int kFullWeight = 15;
 constexpr std::size_t kSurfaceListEntry = 32;
 // A surface type's material (its name is the first 128 bytes), and the most entries a sector's
@@ -460,6 +476,38 @@ int local_surface(NodeHeights* owner, int surface, Kept& saved) {
   return -1;
 }
 
+// Marks the nodes from the terrain's root down to the sector holding (x, y) as ones with holes, as
+// the level's load does for every node above a hole sample: a node is drawn with its holes left
+// out only when it is marked, and the drawn mesh may be a node's above the sector. A node's four
+// children lie at + 128 (392 bytes each), its corner in metres at + 140 and + 142. The marks stay
+// when the hole is undone (another hole may still be under a node; a node without one is drawn the
+// same with it).
+void mark_holes(std::uint8_t* map, float x, float y) {
+  auto* node = *reinterpret_cast<std::uint8_t**>(map + kRootNode);
+  for (int depth = 0; node && depth < kMostNodeDepth; ++depth) {
+    std::uint8_t& flags = node[kNodeHoleFlags];
+    flags = std::uint8_t((flags & ~kAllHole) | kHasHoles);
+    auto* children = *reinterpret_cast<std::uint8_t**>(node + kNodeChildren);
+    if (!children) {
+      return;
+    }
+    // The child holding the point: of the corners at or below it, the furthest one.
+    std::uint8_t* next = nullptr;
+    float best = -1.0f;
+    for (int i = 0; i < kNodeChildCount; ++i) {
+      std::uint8_t* child = children + std::size_t(i) * kNodeBytes;
+      const float corner_x = float(*reinterpret_cast<std::uint16_t*>(child + kNodeCornerX));
+      const float corner_y = float(*reinterpret_cast<std::uint16_t*>(child + kNodeCornerY));
+      if (corner_x > x || corner_y > y || corner_x + corner_y <= best) {
+        continue;
+      }
+      best = corner_x + corner_y;
+      next = child;
+    }
+    node = next;
+  }
+}
+
 // The roads in the box laid on the ground as it is now, as the game's crater does.
 void relay_roads(const float box[6]) {
   if (!roads_in_box || !relay_road || !free_block) {
@@ -610,6 +658,23 @@ Result apply(std::uint32_t id, const Edit& edit) {
         continue;
       }
       const float before = height_of(owners[0], *samples[0]);
+      if (edit.shape == Shape::Hole) {
+        const bool inside = edit.polygon.empty()
+                                ? dx * dx + dy * dy <= edit.radius * edit.radius
+                                : inside_outline(edit.polygon, float(ux) * unit, float(uy) * unit);
+        if (!inside) {
+          continue;
+        }
+        mark_holes(map, float(ux) * unit, float(uy) * unit);
+        for (int k = 0; k < count; ++k) {
+          saved.samples.push_back({samples[k], *samples[k]});
+          *samples[k] = (*samples[k] & ~kLowMask) | kHoleSurface;
+        }
+        low = (std::min)(low, before);
+        high = (std::max)(high, before);
+        ++result.samples;
+        continue;
+      }
       if (edit.shape == Shape::Paint) {
         bool painted = false;
         for (int k = 0; k < count; ++k) {
@@ -667,6 +732,7 @@ Result apply(std::uint32_t id, const Edit& edit) {
   if (log_line) {
     const char* shape = edit.shape == Shape::Flatten ? "flatten"
                         : edit.shape == Shape::Raise ? "raise"
+                        : edit.shape == Shape::Hole  ? "hole"
                                                      : "paint";
     log_line(
         "TERRAIN edit %u %s at %.1f %.1f r %.1f+%.1f by %.2f: %d samples, %d clamped, %d widened, "
