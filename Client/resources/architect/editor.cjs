@@ -25,7 +25,7 @@ const {
   KIND_KEYS: SHAPE_KEYS,
   ZONE_KEYS,
 } = require('./collision_layer.cjs');
-const { Shell, TILE_COUNT, outlinerRows, FOLDER_ROWS } = require('./shell.cjs');
+const { Shell, TILE_COUNT, outlinerRows } = require('./shell.cjs');
 const { GLYPHS } = require('./glyphs.cjs');
 const { Marks, ringPoint } = require('./marks.cjs');
 const { AiCommands } = require('./ai_commands.cjs');
@@ -267,7 +267,11 @@ const FOLDER_LABELS = Object.freeze({
   decals: 'Decals',
   people: 'People',
   zones: 'Areas',
+  all_folders: 'All',
 });
+// The folder that holds every folder of the mode (the first row of a mode with more than one
+// folder, and the mode's name in the path): a search there looks through them all.
+const ALL_FOLDERS = 'all_folders';
 const GLYPH_OF_FOLDER = Object.freeze({
   houses: 'house',
   structures: 'structure',
@@ -1303,7 +1307,8 @@ class ArchitectEditor {
       storyPage: (step) => this.turnStoryPage(step),
       storyNear: () => this.refreshStory(),
       storyLevel: () => this.restoreStory(),
-      folder: (index) => this.pressFolder(index),
+      folder: (row) => this.pressFolderRow(row),
+      allFolders: () => this.pressFolder(-1),
       contentSearch: () => this.startTyping('content'),
       tile: (index) => this.pressTile(index),
       page: (step) => this.turnPage(step),
@@ -8195,8 +8200,25 @@ class ArchitectEditor {
     return this.catalogue.categories().find((entry) => entry.key === key).label;
   }
 
-  // The items of a folder: { name, meta, glyph, entry } with entry { label, name, source }.
+  // The folders shown in the dock's left column for the mode: All first when it has more than one.
+  dockFolders() {
+    const folders = MODES.find((mode) => mode.key === this.mode).folders;
+    return folders.length > 1 ? [ALL_FOLDERS, ...folders] : folders;
+  }
+
+  // The items of a folder: { name, meta, glyph, entry } with entry { label, name, source }; in
+  // All, each item's meta names its folder and `folder` is that folder.
   itemsOf(folder) {
+    if (folder === ALL_FOLDERS) {
+      const folders = MODES.find((mode) => mode.key === this.mode).folders;
+      return folders.flatMap((key) =>
+        this.itemsOf(key).map((item) => ({
+          ...item,
+          meta: `${item.meta} · ${this.folderLabel(key)}`,
+          folder: key,
+        })),
+      );
+    }
     if (folder === 'brushes') {
       return BRUSHES.map((brush) => ({
         name: brush.label,
@@ -9009,13 +9031,25 @@ class ArchitectEditor {
     this.refresh();
   }
 
+  // A folder of the mode by its index among the mode's folders (-1: All of them).
   pressFolder(index) {
-    const key = MODES.find((mode) => mode.key === this.mode).folders[index];
+    const key =
+      index === -1 ? ALL_FOLDERS : MODES.find((mode) => mode.key === this.mode).folders[index];
     if (key) {
       this.folder = key;
       this.page = 0;
       this.refresh();
     }
+  }
+
+  // A row of the dock's folder column (All is the first row when the mode has it).
+  pressFolderRow(row) {
+    const key = this.dockFolders()[row];
+    if (!key) {
+      return;
+    }
+    const folders = MODES.find((mode) => mode.key === this.mode).folders;
+    this.pressFolder(key === ALL_FOLDERS ? -1 : folders.indexOf(key));
   }
 
   pressTile(index) {
@@ -9101,18 +9135,26 @@ class ArchitectEditor {
   // the editor is open and nobody flies or types; then those of the next PICTURE_PAGES_AHEAD
   // pages, so turning a page shows its pictures at once.
   async bakePictures() {
-    if (this.baking || !this.screen || this.tab !== 0 || !STUDIO_FRAMING[this.folder]) {
+    const filmed =
+      this.folder === ALL_FOLDERS
+        ? MODES.find((mode) => mode.key === this.mode).folders.some((key) => STUDIO_FRAMING[key])
+        : Boolean(STUDIO_FRAMING[this.folder]);
+    if (this.baking || !this.screen || this.tab !== 0 || !filmed) {
       return;
     }
     this.baking = true;
     try {
       while (this.screen && !this.flying && this.tab === 0) {
-        const framing = STUDIO_FRAMING[this.folder];
-        const missing = this.picturesMissing();
-        if (!framing || missing.length === 0) {
+        // In All, a page holds items of several folders: those of the first one's folder are
+        // filmed together, with its framing.
+        const missing = this.missingPictures();
+        const folder = missing[0]?.folder;
+        const framing = STUDIO_FRAMING[folder];
+        if (!framing) {
           break;
         }
-        await this.takePictures(missing, framing);
+        const entries = missing.filter((item) => item.folder === folder).map((item) => item.entry);
+        await this.takePictures(entries, framing);
         this.refresh();
       }
     } finally {
@@ -9122,6 +9164,11 @@ class ArchitectEditor {
 
   // The entries of the first page, from the shown one on, with tiles that have no picture yet.
   picturesMissing() {
+    return this.missingPictures().map((item) => item.entry);
+  }
+
+  // As picturesMissing, each with the folder whose framing films it ({ entry, folder }).
+  missingPictures() {
     const items = this.items();
     for (let ahead = 0; ahead <= PICTURE_PAGES_AHEAD; ahead += 1) {
       const start = (this.page + ahead) * TILE_COUNT;
@@ -9129,9 +9176,11 @@ class ArchitectEditor {
         break;
       }
       const page = items.slice(start, start + TILE_COUNT);
-      const missing = page.filter((item) => !this.pictures.has(item.entry.name));
+      const missing = page
+        .map((item) => ({ entry: item.entry, folder: item.folder ?? this.folder }))
+        .filter((item) => STUDIO_FRAMING[item.folder] && !this.pictures.has(item.entry.name));
       if (missing.length > 0) {
-        return missing.map((item) => item.entry);
+        return missing;
       }
     }
     return [];
@@ -9387,7 +9436,7 @@ class ArchitectEditor {
   }
 
   dockView() {
-    const folders = MODES.find((mode) => mode.key === this.mode).folders;
+    const folders = this.dockFolders();
     const count = this.undoStack.length;
     const done = [...this.undoStack]
       .reverse()
@@ -9404,21 +9453,23 @@ class ArchitectEditor {
     const modeLabel = MODES.find((mode) => mode.key === this.mode).label;
     const crumb = `${modeLabel}   ›   ${this.folderLabel(this.folder)}`;
     const armedName = this.mode === 'terrain' ? this.terrainMode : this.armed?.name;
-    let search = 'Search this folder';
+    let search = this.folder === ALL_FOLDERS ? `Search all of ${modeLabel}` : 'Search this folder';
     if (this.contentQuery !== '' || this.typing === 'content') {
       search = `${this.contentQuery}${this.typing === 'content' ? '|' : ''}`;
     }
     return {
       tab: this.tab,
       tabs: TABS,
-      folders: folders.slice(0, FOLDER_ROWS).map((key) => ({
+      folders: folders.map((key) => ({
         label: this.folderLabel(key),
         count: String(this.itemsOf(key).length),
       })),
       folder: folders.indexOf(this.folder),
       crumb,
-      // The path's width in the game's small font, for the chip after it.
+      // The path's width in the game's small font, for the chip after it, and its mode's (a press
+      // there shows All).
       crumbWidth: Math.round(crumb.length * 7.4),
+      crumbModeWidth: folders.includes(ALL_FOLDERS) ? Math.round(modeLabel.length * 7.4) + 8 : 0,
       chip: `All ${items.length}`,
       search,
       query: this.contentQuery !== '',
@@ -9429,7 +9480,9 @@ class ArchitectEditor {
         meta: item.meta,
         glyph: item.glyph,
         picture: this.pictures.get(item.entry.name) || null,
-        loading: Boolean(STUDIO_FRAMING[this.folder]) && !this.pictures.has(item.entry.name),
+        loading:
+          Boolean(STUDIO_FRAMING[item.folder ?? this.folder]) &&
+          !this.pictures.has(item.entry.name),
       })),
       tile: shown.findIndex((item) => item.entry.name === armedName),
       history: history.length > 0 ? history : ['No changes yet.'],
