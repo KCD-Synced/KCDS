@@ -13,6 +13,13 @@
 //   - make_string / free_string: the game's string around "interior";
 //   - has_context: whether that key has that context.
 //
+// A building placed at run time has no rooms in the level's AI data, so the game never puts the
+// context on a player inside it; hold() puts it on as entering one of the level's rooms does:
+//
+//   - context_id: the id of a context's name (the first call of has_context);
+//   - add_context / remove_context: a key's counted hold of a context, which tells the game's
+//     listeners when the first is added and the last is taken away.
+//
 // Engine thread.
 #pragma once
 
@@ -26,6 +33,9 @@ struct Natives {
   void* make_string = nullptr;
   void* has_context = nullptr;
   void* free_string = nullptr;
+  void* context_id = nullptr;
+  void* add_context = nullptr;
+  void* remove_context = nullptr;
 };
 
 // False when a native is missing; player_inside() is then always false.
@@ -33,5 +43,12 @@ bool install(const Natives& natives, Logger logger);
 
 // Whether the game has the local player in a building. False outside a world.
 bool player_inside();
+
+// Puts the "interior" context on the local player (`inside`) or takes this hold of it away again;
+// nothing when it is already so or a native is missing.
+void hold(bool inside);
+
+// A world is left: its contexts went with it, so no hold is left to take away.
+void reset();
 
 }  // namespace kcds::runtime::world::interior

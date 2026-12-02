@@ -2,11 +2,9 @@
 //
 // A level ships the links between its entities (an AreaUnion and the trigger areas it joins, a
 // house's home equipment) in WaitingLinks.xml, keyed by the entities' EntityGuids; the game reads
-// them once at level load. A trigger area asks for them when it starts: one that a union joins
-// ("area_union_member") becomes part of that union and takes its labels ("private; personal;
-// interior"), which is how a house's rooms count as an interior. A prefab placed at run time has
-// no such links, so a house whose interior label is on its AreaUnion (a city house) never counts
-// as an interior: no "interior" context, outdoor light and fog inside.
+// them once at level load, and the AI module asks them when it takes an entity in (whether a
+// house's equipment has an owner). A prefab placed at run time has no such links. (Its rooms
+// count as an interior through prefab_interiors.hpp.)
 //
 // This module adds the links the template's objects hold (their EntityLinks) to the game's
 // waiting links before the template's entities are spawned, under the EntityGuids the placed

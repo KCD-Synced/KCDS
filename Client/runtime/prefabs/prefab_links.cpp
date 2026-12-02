@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../core/natives.hpp"
+#include "template_xml.hpp"
 
 namespace kcds::runtime::prefabs::links {
 namespace {
@@ -42,23 +43,14 @@ constexpr std::size_t kEntitiesEnd = 8;
 constexpr std::size_t kEntrySize = 200;
 constexpr std::size_t kEntryGuid = 8;
 constexpr std::size_t kEntryNode = 144;
-// IXmlNode: Release (4), isTag (8), getAttr (33, "" when none), getChildCount (44),
-// getChild (45, which adds a reference).
-constexpr std::size_t kXmlRelease = 4;
-constexpr std::size_t kXmlIsTag = 8;
-constexpr std::size_t kXmlGetAttr = 33;
-constexpr std::size_t kXmlChildCount = 44;
-constexpr std::size_t kXmlGetChild = 45;
 
 using AddWaitingLink = void(__fastcall*)(void* links, std::uint64_t source, std::uint64_t target,
                                          void** name);
 using MakeString = void**(__fastcall*)(void** string, const char* text);
 using FreeString = void(__fastcall*)(void** string);
-using XmlRelease = void(__fastcall*)(void* node);
-using XmlIsTag = bool(__fastcall*)(void* node, const char* tag);
-using XmlGetAttr = const char*(__fastcall*)(void* node, const char* key);
-using XmlChildCount = int(__fastcall*)(void* node);
-using XmlGetChild = void**(__fastcall*)(void* node, void** out, int index);
+using xml::attribute;
+using xml::each_child;
+using xml::is_tag;
 
 Logger log_line = nullptr;
 std::uint8_t** manager_global = nullptr;
@@ -75,31 +67,6 @@ struct Link {
   std::string target;
   std::string name;
 };
-
-std::string attribute(void* node, const char* key) {
-  const char* value = kcds::game_client::slot<XmlGetAttr>(node, kXmlGetAttr)(node, key);
-  return value ? std::string(value) : std::string();
-}
-
-// Calls `visit` with each child of the node; the child is released after.
-template <typename Visit>
-void each_child(void* node, Visit visit) {
-  const int count = kcds::game_client::slot<XmlChildCount>(node, kXmlChildCount)(node);
-  const auto get_child = kcds::game_client::slot<XmlGetChild>(node, kXmlGetChild);
-  for (int index = 0; index < count; ++index) {
-    void* child = nullptr;
-    get_child(node, &child, index);
-    if (!child) {
-      continue;
-    }
-    visit(child);
-    kcds::game_client::slot<XmlRelease>(child, kXmlRelease)(child);
-  }
-}
-
-bool is_tag(void* node, const char* tag) {
-  return kcds::game_client::slot<XmlIsTag>(node, kXmlIsTag)(node, tag);
-}
 
 // The links the template's objects hold in their EntityLinks.
 std::vector<Link> template_links(void* objects) {

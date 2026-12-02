@@ -3,6 +3,8 @@ option(KCD2S_BUILD_GAME_CLIENT "Build native experimental multiplayer adapter" O
 if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.material_capacity TARGET test_runtime_material_capacity
     SOURCES characters/tests/material_capacity_test.cpp)
+  kcd2s_add_test(NAME runtime.interior_rooms TARGET test_runtime_interior_rooms
+    SOURCES prefabs/tests/interior_rooms_test.cpp prefabs/interior_rooms.cpp)
   kcd2s_add_test(NAME runtime.feature_capacity TARGET test_runtime_feature_capacity
     SOURCES characters/tests/feature_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.pipeline_metrics TARGET test_runtime_pipeline_metrics
@@ -525,6 +527,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            testing/terrain_probe.cpp testing/dialog_cancel.cpp
                                            prefabs/game_prefabs.cpp prefabs/local_prefabs.cpp
                                            prefabs/prefab_links.cpp
+                                           prefabs/prefab_interiors.cpp
+                                           prefabs/interior_rooms.cpp
                                            terrain/terrain_edits.cpp terrain/terrain_ops.cpp
                                            vegetation/local_vegetation.cpp
                                            collision/local_collision.cpp

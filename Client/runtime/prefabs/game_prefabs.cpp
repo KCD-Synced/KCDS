@@ -13,6 +13,7 @@
 
 #include "../core/natives.hpp"
 #include "../props/prop_entity.hpp"
+#include "prefab_interiors.hpp"
 #include "prefab_links.hpp"
 
 // After windows.h.
@@ -643,6 +644,7 @@ bool install(Logger logger) {
   const bool found = read_guid && spawner && game_global && delete_prefab && builder &&
                      find_runtime && registry && find_template;
   links::install(logger);
+  interiors::install(logger);
   if (log_line) {
     log_line("PREFABS game prefabs %s", found ? "found" : "not found");
   }
@@ -688,6 +690,7 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   void* objects =
       found_template ? *reinterpret_cast<void**>(found_template + kTemplateObjects) : nullptr;
   const int linked = links::add(built, objects);
+  interiors::add(name, objects, position, rotation);
   entity::remove(name);
   void* holder = entity::spawn_class_with(name, kPrefabClass, position, rotation, {});
   if (!holder) {
@@ -734,6 +737,7 @@ void remove(const std::string& name) {
       remove(inner_name);
     }
   }
+  interiors::remove(name);
   void* holder = entity::find(name);
   void* prefab_manager = manager();
   if (holder && prefab_manager && delete_prefab) {
