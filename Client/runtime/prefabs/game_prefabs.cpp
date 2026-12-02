@@ -13,6 +13,7 @@
 
 #include "../core/natives.hpp"
 #include "../props/prop_entity.hpp"
+#include "prefab_links.hpp"
 
 // After windows.h.
 #include "MinHook.h"
@@ -641,6 +642,7 @@ bool install(Logger logger) {
   }
   const bool found = read_guid && spawner && game_global && delete_prefab && builder &&
                      find_runtime && registry && find_template;
+  links::install(logger);
   if (log_line) {
     log_line("PREFABS game prefabs %s", found ? "found" : "not found");
   }
@@ -681,6 +683,11 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   }
   const int fixed = fix_saturated_flags(built);
   name_entities(built, name);
+  // The links among its entities (a city house's AreaUnion and its rooms), before they start.
+  std::uint8_t* found_template = find_template(registry(), &guid);
+  void* objects =
+      found_template ? *reinterpret_cast<void**>(found_template + kTemplateObjects) : nullptr;
+  const int linked = links::add(built, objects);
   entity::remove(name);
   void* holder = entity::spawn_class_with(name, kPrefabClass, position, rotation, {});
   if (!holder) {
@@ -693,9 +700,9 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   if (log_line) {
     log_line(
         "PREFABS %s: template %s built at %.1f %.1f %.1f turn %.2f %.2f %.2f %.2f (entity %u, "
-        "%d brushes solid, %d flags fixed)",
+        "%d brushes solid, %d flags fixed, %d links)",
         name.c_str(), guid_text.c_str(), position[0], position[1], position[2], rotation[0],
-        rotation[1], rotation[2], rotation[3], id, solid, fixed);
+        rotation[1], rotation[2], rotation[3], id, solid, fixed, linked);
   }
   if (runtime) {
     spawn_nested(name, guid_text, position, rotation, depth, doors);
