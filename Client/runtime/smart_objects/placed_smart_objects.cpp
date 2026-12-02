@@ -51,6 +51,7 @@ constexpr std::size_t kParamsGuid = 8;
 constexpr std::size_t kParamsPosition = 80;
 constexpr std::size_t kParamsRotation = 92;
 constexpr std::uint64_t kGuidTag = 0x6b63ull << 48;  // "kc"
+constexpr std::uint64_t kGuidTagMask = 0xFFFFull << 48;
 
 using SpawnPrefab = std::int64_t(__fastcall*)(void* manager, const void* template_guid,
                                               std::uint32_t anchor, int max_spawn, char now);
@@ -308,6 +309,10 @@ void place(const SmartObjectOrder& order) {
 
 std::uint64_t smart_object_guid(std::uint32_t id, std::uint32_t place) {
   return kGuidTag | (std::uint64_t(id) << 16) | (place & 0xFFFF);
+}
+
+bool placed_guid(std::uint64_t guid) {
+  return (guid & kGuidTagMask) == kGuidTag;
 }
 
 bool install(const Natives& found, Logger logger) {
