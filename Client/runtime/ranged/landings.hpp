@@ -41,16 +41,20 @@ struct LandingNatives {
 bool install_landings(const LandingNatives& natives, LandingLogger logger);
 
 // A shot was fired on this client: the local player's own (`local`) or another player's from
-// their replica. Its projectile may land.
-void expect_landing(bool local, const std::array<std::uint8_t, 16>& ammo, const float* origin);
+// their replica. Its projectile may land. `ammunition_type`: the type (the vtable, read before the
+// shot took it) of the ammunition item, which a landing projectile's item shares (lands_as_shot);
+// null leaves that shot out of lands_as_shot.
+void expect_landing(bool local, const std::array<std::uint8_t, 16>& ammo, const float* origin,
+                    const void* ammunition_type = nullptr);
 
 // An entity of the pickable class was made. Any thread.
 void pickable_spawned(std::uint32_t entity);
 
-// Whether an item the game puts into the world now is a shot's projectile coming to lie: its class
-// is the ammunition of a shot in flight on this client (the local player's or a replayed one).
-// Such an item gets its pickable, which this module then reports and takes out of the world.
-bool lands_as_shot(const void* item);
+// Whether an object the game puts into the world now is a shot's projectile coming to lie: an item
+// of the type and class of the ammunition of a shot in flight on this client (the local player's
+// or a replayed one). Such an item gets its pickable, which this module then reports and takes out
+// of the world. Any thread; any object (others than items are told apart by their type).
+bool lands_as_shot(const void* object);
 
 // Looks at the pickables made since the last call that are old enough: a shot's is taken out of
 // the world, and the local player's own is kept for take_landings. Call every frame.
