@@ -5,6 +5,7 @@
 
 #include <cstdio>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "../core/log.hpp"
@@ -28,6 +29,13 @@ bool shown_online = false;
 std::map<std::uint64_t, bool> held_fires;
 ULONGLONG fires_told_at = 0;
 constexpr ULONGLONG kHeldFireRetellMs = 2000;
+// The phase of each fireplace's pot as the server's last look has it: the fireplace's level key
+// -> phase. Its kettle is told again with the held fires. The fireplace's behaviour empties the
+// kettle and puts out the fire when its AI wakes up (the player coming near, the view back from
+// the inventory) 24 game hours after the pot was last told full, and a game that joined a server
+// whose clock is days ahead of the level's start is past that at once.
+std::map<std::uint64_t, std::uint8_t> pot_phases;
+constexpr std::size_t kMaxPotPhases = 4096;
 
 // The latest look of each cauldron not in this world when it came, by its level EntityGuid. A pot
 // a script placed (CookPot.spawn) is a prefab the client builds after its look may have come, so
@@ -37,15 +45,35 @@ constexpr std::size_t kMaxUnseenLooks = 4096;
 std::uint64_t prefab_builds_seen = 0;
 
 void tell_held_fires() {
+  namespace kettle = kcds::runtime::cookpot::kettle;
   std::vector<std::uint64_t> keys;
   for (const auto& [key, lit] : held_fires) {
     keys.push_back(key);
   }
+  for (const auto& [key, phase] : pot_phases) {
+    if (held_fires.count(key) == 0) {
+      keys.push_back(key);
+    }
+  }
   const auto fireplaces = kcds::runtime::level::entities_by_guid(keys);
+  // The kettles first: told full, the behaviour notes the cooking time; an empty pot under a fire
+  // the server holds lit is told full and then empty, so its wake-up does not put the fire out.
+  for (const auto& [key, phase] : pot_phases) {
+    const auto fireplace = fireplaces.find(key);
+    if (fireplace == fireplaces.end()) {
+      continue;
+    }
+    const auto held = held_fires.find(key);
+    const bool held_lit = held != held_fires.end() && held->second;
+    if (held_lit && std::string(kettle::state_of_phase(phase)) != "full") {
+      kettle::tell_cooked(fireplace->second);
+    }
+    kettle::tell(fireplace->second, phase);
+  }
   for (const auto& [key, lit] : held_fires) {
     const auto fireplace = fireplaces.find(key);
     if (fireplace != fireplaces.end()) {
-      kcds::runtime::cookpot::kettle::tell_fire(fireplace->second, lit);
+      kettle::tell_fire(fireplace->second, lit);
     }
   }
   fires_told_at = GetTickCount64();
@@ -95,6 +123,9 @@ void show_looks(const messages::PotLooks& looks) {
       continue;
     }
     const std::uint64_t fireplace_key = entity_key(look.fireplace);
+    if (pot_phases.size() < kMaxPotPhases || pot_phases.count(fireplace_key) != 0) {
+      pot_phases[fireplace_key] = look.phase;
+    }
     const auto fireplace = fireplaces.find(fireplace_key);
     if (fireplace != fireplaces.end() &&
         kcds::runtime::cookpot::kettle::tell(fireplace->second, look.phase)) {
@@ -133,6 +164,7 @@ void tick_cookpot_looks() {
     kcds::runtime::cookpot::release_all();
     kcds::runtime::cookpot::kettle::forget_all();
     held_fires.clear();
+    pot_phases.clear();
     unseen_looks.clear();
   }
   shown_online = online;
@@ -148,7 +180,8 @@ void tick_cookpot_looks() {
     show_looks(again);
   }
   prefab_builds_seen = builds;
-  if (online && !held_fires.empty() && GetTickCount64() - fires_told_at >= kHeldFireRetellMs) {
+  if (online && (!held_fires.empty() || !pot_phases.empty()) &&
+      GetTickCount64() - fires_told_at >= kHeldFireRetellMs) {
     tell_held_fires();
   }
 }

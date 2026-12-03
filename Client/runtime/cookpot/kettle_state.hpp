@@ -50,6 +50,13 @@ bool tell(void* fireplace, std::uint8_t phase);
 // message could not go.
 bool tell_fire(void* fireplace, bool lit);
 
+// Tells a fireplace its pot was just cooked (state full), which is when its behaviour notes the
+// cooking time. When the fireplace's AI wakes up (OnMonsterLODWakeup, as the player comes near
+// or the view comes back from a game screen) and 24 game hours (kettle_timeToShutdown) passed
+// since that time, it empties the kettle and puts out the fire. Not logged; the fill shown and
+// told stays the look's (send tell after it). False when the message could not go.
+bool tell_cooked(void* fireplace);
+
 // A world left: every fireplace is told again with the next look.
 void forget_all();
 
