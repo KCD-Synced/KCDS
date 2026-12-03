@@ -57,6 +57,7 @@ HALF_TURNED = {
     "AlchemyItem_alchemy_pot",
     "AlchemyItem_special2",
     "AlchemyItem_special3",
+    "RecipesBook1",
 }
 HALF_ROUND = (0.0, 0.0, 0.0, 1.0)
 
