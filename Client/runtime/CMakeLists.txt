@@ -85,6 +85,8 @@ if(KCD2S_BUILD_TESTS)
   # Where a gliding prop is along its glide or path (props).
   kcd2s_add_test(NAME runtime.glide_path TARGET test_runtime_glide_path
     SOURCES props/tests/glide_path_test.cpp props/glide_path.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.props_shadow_model TARGET test_runtime_props_shadow_model
+    SOURCES props/tests/shadow_model_test.cpp)
   kcd2s_add_test(NAME runtime.layer_catalog TARGET test_runtime_layer_catalog
     SOURCES level/tests/layer_catalog_test.cpp level/layer_catalog.cpp)
   kcd2s_add_test(NAME runtime.zip_read TARGET test_runtime_zip_read

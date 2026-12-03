@@ -15,6 +15,7 @@
 #include "prop_entity.hpp"
 #include "prop_ledges.hpp"
 #include "prop_physics.hpp"
+#include "shadow_model.hpp"
 #include "../lanterns/lantern_light.hpp"
 #include "../prefabs/game_prefabs.hpp"
 
@@ -80,6 +81,8 @@ using AttachChild = bool(__fastcall*)(void* parent, void* child, const AttachPar
 
 struct Prop {
   std::string model;
+  // Whether its mesh casts shadows (Prop.spawn castShadows; the model came with a mark without).
+  bool cast_shadows = true;
   float position[3]{};
   float rotation[4]{};
   float scale[3]{};
@@ -352,9 +355,9 @@ bool build(std::uint32_t id, Prop& prop) {
   // it spawns, and that body stayed, a wide invisible obstacle around the prop.
   void* body = nullptr;
   if (prop.physics == PropPhysics::None) {
-    body = entity::spawn_mesh(name, prop.position, prop.model, std::string());
+    body = entity::spawn_mesh(name, prop.position, prop.model, std::string(), prop.cast_shadows);
   } else {
-    body = entity::spawn_solid_mesh(name, prop.position, prop.model);
+    body = entity::spawn_solid_mesh(name, prop.position, prop.model, prop.cast_shadows);
   }
   if (!body) {
     return false;
@@ -372,6 +375,7 @@ bool build(std::uint32_t id, Prop& prop) {
 void spawn(const PropOrder& order) {
   Prop prop;
   prop.model = order.model;
+  prop.cast_shadows = take_shadow_mark(prop.model);
   for (std::size_t i = 0; i < 3; ++i) {
     prop.position[i] = order.position[i];
     prop.scale[i] = order.scale[i];
@@ -594,7 +598,7 @@ void keep_hanging(double now) {
     auto found = props.find(id);
     PropOrder order;
     order.id = id;
-    order.model = found->second.model;
+    order.model = with_shadow_mark(found->second.model, found->second.cast_shadows);
     for (std::size_t i = 0; i < 3; ++i) {
       order.position[i] = found->second.position[i];
       order.scale[i] = found->second.scale[i];
