@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../props/prop_entity.hpp"
+#include "../props/wall_materials.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 
 namespace kcds::runtime::collision::local {
@@ -21,8 +22,6 @@ namespace entity = kcds::runtime::props::entity;
 
 // The game's cube, 2 m across, its origin in the middle of its bottom face.
 constexpr const char* kCube = "objects/special/primitive_cube.cgf";
-// The editor material that draws nothing: only the body is there.
-constexpr const char* kInvisible = "objects/editor/nodraw";
 // A static body takes the mass its mesh's collision gives it.
 constexpr float kMeshMass = -1.0f;
 // Half sizes a box may have, metres.
@@ -133,7 +132,8 @@ void build(std::uint32_t id, const Box& box) {
   entity::rotate(body, box.rotation.data());
   entity::set_scale(body, box.half.data());
   entity::physicalize(body, entity::Physics::Static, kMeshMass);
-  entity::draw_with_material(body, kInvisible);
+  // Drawn with nothing; its surface the default one (not the nodraw material's none).
+  entity::draw_with_material(body, kcds::runtime::props::walls::material_of(""));
 }
 
 void apply(const Order& order) {

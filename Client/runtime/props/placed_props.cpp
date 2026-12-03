@@ -15,6 +15,7 @@
 #include "prop_entity.hpp"
 #include "prop_ledges.hpp"
 #include "prop_physics.hpp"
+#include "wall_materials.hpp"
 #include "../lanterns/lantern_light.hpp"
 #include "../prefabs/game_prefabs.hpp"
 
@@ -31,10 +32,9 @@ using kcd2s::integration::PropReport;
 
 // A rigid prop of mass 0 takes the mass its mesh's collision gives it (the game's -1).
 constexpr float kMeshMass = -1.0f;
-// An area's collision wall is built as a static prop, then drawn with the game's
-// editor material that draws nothing, so only its physics is there (spawned with that material
-// the mesh came without physics).
-constexpr const char* kWallMaterial = "objects/editor/nodraw";
+// An area's collision wall is built as a static prop, then drawn with a material that draws
+// nothing and names its surface type (wall_materials.hpp), so only its physics is there (spawned
+// with that material the mesh came without physics).
 // A simulated body's reports: at most this often while it moves, and only when it
 // moved or turned this much since the last one.
 constexpr double kReportSeconds = 0.1;
@@ -106,6 +106,8 @@ struct Prop {
   std::uint32_t body = 0;
   std::string joint;
   void* parent = nullptr;
+  // A wall's surface type ("" for the default).
+  std::string surface;
   // A glide the server asked for (Prop.glideTo, a thrown card, a hopping piece):
   // from where it stood to `position` over glide_seconds, lifted on an arc glide_arc metres high
   // at the middle; glide_seconds 0 when none runs. It starts at the first frame after the order.
@@ -363,7 +365,7 @@ bool build(std::uint32_t id, Prop& prop) {
   entity::set_scale(body, prop.scale);
   give_body(body, prop);
   if (prop.physics == PropPhysics::Wall) {
-    entity::draw_with_material(body, kWallMaterial);
+    entity::draw_with_material(body, walls::material_of(prop.surface));
   }
   fit_ledge(id, prop, body);
   return true;
@@ -383,6 +385,7 @@ void spawn(const PropOrder& order) {
   prop.mass = order.mass;
   prop.body = order.body;
   prop.joint = order.joint;
+  prop.surface = order.surface;
   waiting.erase(order.id);
   if (prop.body != 0 && !(body_of_fn && body_of_fn(prop.body))) {
     // The body is not in this game (yet): the prop comes when it does.

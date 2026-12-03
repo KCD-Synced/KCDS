@@ -82,6 +82,9 @@ if(KCD2S_BUILD_TESTS)
     SOURCES logging/tests/log_files_test.cpp logging/log_files.cpp)
   kcd2s_add_test(NAME runtime.cgf_proxies TARGET test_runtime_cgf_proxies
     SOURCES props/tests/cgf_proxies_test.cpp props/cgf_proxies.cpp)
+  # The surface type names an area wall's material takes (props).
+  kcd2s_add_test(NAME runtime.wall_materials TARGET test_runtime_wall_materials
+    SOURCES props/tests/wall_materials_test.cpp)
   # Where a gliding prop is along its glide or path (props).
   kcd2s_add_test(NAME runtime.glide_path TARGET test_runtime_glide_path
     SOURCES props/tests/glide_path_test.cpp props/glide_path.cpp LIBS kcd2s::integration)
@@ -1048,6 +1051,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE props/placed_props.cpp props/prop_physics.cpp
                                            props/model_collision.cpp props/cgf_proxies.cpp
                                            props/prop_ledges.cpp props/glide_path.cpp
+                                           props/wall_materials.cpp
                                            vfx/placed_effects.cpp
                                            vfx/local_effects.cpp)
   # The point lights the server and the client scripts place (lights).

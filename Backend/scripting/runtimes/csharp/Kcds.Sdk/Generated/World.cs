@@ -463,7 +463,7 @@ public partial class Area : JsObject
     /// <summary>
     /// Creates an area from a definition. (Server only.)
     /// </summary>
-    /// <param name="definition">`id`, required, unique, 1 to 128 characters; `name`; `type`, 'box', 'sphere' or 'shape'; `position`, the centre, and `rotation`; for a box, `min` and `max`, with each part of max above min; for a sphere, `radius`; for a shape, `points`, 3 to 256 in the XY plane, and `height`, where 0 means no floor or ceiling; `labels`, up to 64; `metadata`, JSON up to 65536 characters; `enabled`, default true; `dimension`, or null for all; `collision`, invisible walls on the outline, default false, with `wallBottom` and `wallTop` for a box or shape, and `wallThickness`, 0.05 to 2 m, default 0.2.</param>
+    /// <param name="definition">`id`, required, unique, 1 to 128 characters; `name`; `type`, 'box', 'sphere' or 'shape'; `position`, the centre, and `rotation`; for a box, `min` and `max`, with each part of max above min; for a sphere, `radius`; for a shape, `points`, 3 to 256 in the XY plane, and `height`, where 0 means no floor or ceiling; `labels`, up to 64; `metadata`, JSON up to 65536 characters; `enabled`, default true; `dimension`, or null for all; `collision`, invisible walls on the outline, default false, with `wallBottom` and `wallTop` for a box or shape, and `wallThickness`, 0.05 to 2 m, default 0.2, and `wallSurface`, what they are made of (see wallSurface), default 'default'.</param>
     /// <returns>Area</returns>
     public static Kcds.World.Area Create(object? definition = null) => Sdk.Call<Kcds.World.Area>("world", "Area", "create", Sdk.Optional(definition));
 
@@ -629,6 +629,19 @@ public partial class Area : JsObject
     {
         get => GetMember<double>("wallThickness");
         set => SetMember("wallThickness", value);
+    }
+
+    /// <summary>
+    /// What the invisible walls are made of, for footsteps, landings and hits on them: 'default',
+    /// 'wood', 'stone', 'soil', 'grass', 'gravel', 'mud', 'road', 'metal', 'fabric', 'thatch',
+    /// 'plaster' or 'water'. Default 'default', which sounds like plain ground. You can assign it on
+    /// script areas, and set it in the definition as `wallSurface`. Another name throws a TypeError,
+    /// and so do level areas. (Server only.)
+    /// </summary>
+    public string WallSurface
+    {
+        get => GetMember<string>("wallSurface");
+        set => SetMember("wallSurface", value);
     }
 
     /// <summary>
