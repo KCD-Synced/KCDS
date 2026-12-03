@@ -49,6 +49,7 @@ HELPERS = ROOT / "Backend/scripting/runtimes/js/smart_objects/use_helpers.json"
 STATION_CLASSES = {"DiceInteractor": "dice", "AlchemyTable": "alchemy", "Smithery": "smithing"}
 FOOD_KINDS = {"foodProcessingType:drying": "drying", "foodProcessingType:smoking": "smoking"}
 DICE_SEATS = ("seat1_SO", "seat2_SO")
+BUILT_TYPES = ("Entity", "GeomEntity", "ParticleEntity", "EntityArchetype", "TagPoint")
 # What an alchemy table's prefab with its kettle half round has so (kettle_half_round), and the
 # turn about the upright that puts them back (w, x, y, z).
 HALF_TURNED = {
@@ -62,13 +63,14 @@ HALF_ROUND = (0.0, 0.0, 0.0, 1.0)
 
 def built(objects):
     """The objects the game builds as entities, in the order it builds them: the template's
-    entities, geometry entities (the alchemy table's kettle halter) and tag points as listed,
-    without its PrefabPorts (a bench's 8, the dice table's 28)."""
+    entities, geometry entities (the alchemy table's kettle halter), particle entities (a smithy's
+    fire), entity archetypes and tag points as listed, without its PrefabPorts (a bench's 8, the
+    dice table's 28). Its nested prefabs are not built (Client/runtime/smart_objects/
+    nested_prefabs.hpp)."""
     return [
         item
         for item in objects
-        if item.get("Type") in ("Entity", "GeomEntity", "TagPoint")
-        and item.get("EntityClass") != "PrefabPort"
+        if item.get("Type") in BUILT_TYPES and item.get("EntityClass") != "PrefabPort"
     ]
 
 
