@@ -35,6 +35,9 @@ struct Natives {
   void* start_alchemy = nullptr;
   // The game's services (its player module at + 296), for a placed table's start.
   std::function<void*()> services;
+  // Whether the local player's alchemy minigame runs (the game's own use of the table may have
+  // opened it for the same press).
+  std::function<bool()> alchemy_running;
   Logger log = nullptr;
   // Whether another player works at the station standing there.
   std::function<bool(const float position[3])> smithy_taken;

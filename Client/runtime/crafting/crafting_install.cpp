@@ -248,6 +248,7 @@ void install_crafting(const kcds::runtime::props::Natives& natives) {
     return kcds::runtime::crafting::alchemy::table_taken(position);
   };
   permits.services = [] { return get_services ? get_services() : nullptr; };
+  permits.alchemy_running = [] { return kcds::runtime::crafting::alchemy::own_running(); };
   permits.log = log;
   kcds::runtime::crafting::permits::install(permits);
 

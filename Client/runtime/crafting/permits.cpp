@@ -227,10 +227,30 @@ void* call_target(void* code, std::size_t offset) {
   return const_cast<std::uint8_t*>(bytes + 5 + relative);
 }
 
+// Whether the local player's alchemy minigame runs.
+bool alchemy_open() {
+  return natives.alchemy_running && natives.alchemy_running();
+}
+
+// Whether an alchemy start of the game's own (the table's use) waits for the server.
+bool alchemy_asked() {
+  for (const auto& one : asked) {
+    if (one.craft == wire::CraftKind::Alchemy && !one.placed_table) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The local player's alchemy minigame started at the table, as StartAlchemy does it.
 bool open_table_now(std::uint32_t table) {
   void* services = natives.services ? natives.services() : nullptr;
   if (!services || !user_minigame || !start_at_table || local_id == 0) {
+    return false;
+  }
+  // The game's own use of the table opened it for the same press already.
+  if (alchemy_open()) {
+    log_line("CRAFTING placed table %u is open already", table);
     return false;
   }
   void* module =
@@ -270,6 +290,11 @@ void start_placed_table() {
     position = std::exchange(placed_asked, std::nullopt);
   }
   if (!position) {
+    return;
+  }
+  // Where the game offers the table's use (in front of it), the same press started it already.
+  if (alchemy_open() || alchemy_asked()) {
+    log_line("CRAFTING placed table: the game's own use opens it");
     return;
   }
   void* table = placed_table_near(*position);
