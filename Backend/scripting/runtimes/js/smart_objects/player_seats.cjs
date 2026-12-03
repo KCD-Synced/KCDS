@@ -70,6 +70,11 @@ class PlayerSeats {
         if (this.host.objectUses.taken.has(seat.key)) {
           continue;
         }
+        // A work place (an alchemy table's, a smithy's) is the game's own to run: the press opens
+        // its crafting there, and seating the player at it would only play the walk-in.
+        if (this.helpers[seat.helperClass]?.category === 'Work') {
+          continue;
+        }
         const far = Math.hypot(seat.seatAt.x - at.x, seat.seatAt.y - at.y);
         if (far <= REACH && (best === null || far < best.far)) {
           best = { object, seat, far };
