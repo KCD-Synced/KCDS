@@ -575,3 +575,28 @@ test('getting on again soon: the first climb timer does not settle the new climb
   assert.equal(ops('cartSettled').length, settledBefore + 1);
   assert.equal(ops('animation').at(-1).fragment, 'WagonIdle');
 });
+
+test('a seated player drinks over the seat pose and stays seated; let out, both stop', async (t) => {
+  const { f, a, ops, finish, Cart } = await setup(t);
+  const cart = Cart.spawn();
+  cart.seatPlayer(a, 'rightBack');
+  f.host.carts.atStart(a, cart.id);
+  finish(a);
+  const animations = () => ops('animation').map((m) => [m.kind, m.fragment || m.clip]);
+  assert.deepEqual(animations().at(-1), ['play', 'WagonIdle']);
+  const pose = f.host.playerAnimations.stateOf(a).current;
+  // An upperBody animation plays over the seat's pose; when it ends the player still sits.
+  a.playAnimation('CampWineDrink', { upperBody: true });
+  finish(a);
+  assert.equal(f.host.playerAnimations.stateOf(a).current, pose);
+  assert.equal(cart.seatOf(a), 'rightBack');
+  // A looping one is playing when a script lets them out: it stops, then the pose.
+  a.playAnimation('CampWineDrink', { upperBody: true, loop: true });
+  const before = animations().length;
+  cart.unseatPlayer(a);
+  assert.deepEqual(animations().slice(before), [
+    ['stop', undefined],
+    ['stop', undefined],
+  ]);
+  assert.equal(f.host.playerAnimations.stateOf(a).current, null);
+});

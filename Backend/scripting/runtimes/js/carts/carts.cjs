@@ -1003,7 +1003,12 @@ class Carts {
     const request = this.sitting.get(player.id);
     this.sitting.delete(player.id);
     if (!request || !this.host.connectedPlayer(player)) return;
-    if (this.host.playerAnimations.stateOf(player).current === request) {
+    const state = this.host.playerAnimations.stateOf(player);
+    // An upperBody animation over the sitting pose stops first, then the pose.
+    if (state.under === request) {
+      player.stopAnimation();
+    }
+    if (state.current === request) {
       player.stopAnimation();
     }
   }

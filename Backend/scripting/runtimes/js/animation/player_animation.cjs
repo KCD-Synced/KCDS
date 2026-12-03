@@ -463,6 +463,18 @@ function playOrder(fragment, options) {
   return order;
 }
 
+// A looping pose of a fragment still playing (a cart seat's sitting): an upperBody request plays
+// over it and it is held under that request.
+function holdsPose(request) {
+  return (
+    request?.kind === 'play' &&
+    !request.ended &&
+    request.order.loop === true &&
+    request.order.fragment !== '' &&
+    request.order.upperBody !== true
+  );
+}
+
 // Whether stopAnimation asks for the stand-up; throws for any other option.
 function stopsWithStandUp(options) {
   if (options !== undefined && !isObject(options)) {
@@ -493,8 +505,11 @@ class PlayerAnimations {
       // talking: the style the mouth moves in, null while it does not; talkingStyleGiven: that
       // style came with setSpeaking rather than from setTalkingStyle; talkStyle: the player's own
       // style for setSpeaking without one.
+      // under: the looping pose an upperBody request plays over (a cart seat's sitting), which is
+      // `current` again once that request ends or is stopped.
       state = {
         current: null,
+        under: null,
         awaiting: null,
         face: null,
         talking: null,
@@ -521,15 +536,35 @@ class PlayerAnimations {
       return this.playAt(player, order, options);
     }
     const state = this.stateOf(player);
-    const previous = state.current;
     const request = { id: this.nextRequest++, kind: 'play', order, ended: false };
+    this.replace(player, state, request);
+    return true;
+  }
+
+  // The request becomes the player's: sent, and the one before it replaced. An upperBody request
+  // plays over a looping pose (a cart seat's sitting) and the pose is held under it; one after it
+  // replaces only it, any other request the pose too.
+  replace(player, state, request, lit = true) {
+    const previous = state.current;
+    const upperBody = request.order.upperBody === true;
+    const overPose = upperBody && holdsPose(previous);
+    const held = overPose || upperBody ? null : state.under;
+    if (overPose) {
+      state.under = previous;
+    } else if (held) {
+      state.under = null;
+    }
     state.current = request;
     this.sendPlay(player, request);
-    this.light(player, request);
+    if (lit) {
+      this.light(player, request);
+    }
     // The new request is in place before the old one's end is raised, so a handler that chains the
     // next animation from it replaces this one in turn.
-    this.retire(player, state, previous, 'replaced');
-    return true;
+    if (!overPose) {
+      this.retire(player, state, previous, 'replaced');
+    }
+    this.retire(player, state, held, 'replaced');
   }
 
   // The request's lit props burn: a flame (Vfx) and a light (Light) on the joint the
@@ -573,6 +608,22 @@ class PlayerAnimations {
       return false;
     }
     const state = this.stateOf(player);
+    // Over a held pose only the upperBody request stops, and the pose is the player's again (the
+    // player stays seated); a second stop ends the pose.
+    if (state.under) {
+      const overlay = state.current;
+      state.current = state.under;
+      state.under = null;
+      this.host.bridge.send({
+        op: 'animation',
+        id: player.id,
+        kind: 'stop',
+        request: 0,
+        standUp: false,
+      });
+      this.retire(player, state, overlay, 'stopped');
+      return true;
+    }
     const previous = state.current;
     // There is a stance to stand up from only while an animation of the script's is the state.
     const standing = standUp && previous?.kind === 'play';
@@ -686,11 +737,8 @@ class PlayerAnimations {
   // A checked order becomes the player's request: sent, and the one before it replaced.
   start(player, order) {
     const state = this.stateOf(player);
-    const previous = state.current;
     const request = { id: this.nextRequest++, kind: 'play', order, ended: false };
-    state.current = request;
-    this.sendPlay(player, request);
-    this.retire(player, state, previous, 'replaced');
+    this.replace(player, state, request, false);
   }
 
   // The running request of the player's that a change applies to, else null.
@@ -809,6 +857,12 @@ class PlayerAnimations {
       return;
     }
     request.ended = true;
+    // A held pose is the player's again as the upperBody request over it ends: the player's game
+    // goes back to it by itself.
+    if (state.under) {
+      state.current = state.under;
+      state.under = null;
+    }
     // The server's own follow-up (carts/carts.cjs: a seat's idle after its climb), before the
     // resources hear of the end.
     request.onEnd?.(reason);
@@ -1001,6 +1055,10 @@ class PlayerAnimations {
       // The stand-up belonged to the body that is gone.
       state.current = null;
     } else if (request) {
+      // A held pose first, so the new body plays the upperBody request over it again.
+      if (state.under) {
+        this.sendPlay(player, state.under, state.under.ended);
+      }
       this.sendPlay(player, request, request.ended);
     }
   }
@@ -1009,6 +1067,7 @@ class PlayerAnimations {
   left(player) {
     this.departed.add(player);
     this.douse(this.states.get(player.id)?.current);
+    this.douse(this.states.get(player.id)?.under);
     this.states.delete(player.id);
   }
 }
