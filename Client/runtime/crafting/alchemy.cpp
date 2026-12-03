@@ -462,6 +462,39 @@ void watch(void* table) {
   log_line("ALCHEMY own table %u: %zu things", own_table, watched.size());
 }
 
+// How near the table's origin the minigame leaves the recipe book of a table whose model has no
+// place for it (metres).
+constexpr float kBookAtOrigin = 0.05f;
+
+// The recipe book of the player's table, which the minigame puts at the table's origin when the
+// table's model has no place for it (the plain alchemyTable prefab's, inside its stove), goes back
+// to where it lay before the player used the table.
+void keep_own_book() {
+  if (own_table == 0) {
+    return;
+  }
+  for (const Watched& one : watched) {
+    if (one.thing.key.rfind("recipesbook", 0) != 0) {
+      continue;
+    }
+    void* book = entity::by_id(one.thing.id);
+    if (!book) {
+      continue;
+    }
+    float at[3] = {};
+    entity::world_position(book, at);
+    if (distance(at, own_table_position) > kBookAtOrigin) {
+      continue;
+    }
+    float position[3] = {};
+    float rotation[4] = {};
+    pose_math::compose(own_table_position, own_table_rotation, one.position, one.rotation, position,
+                       rotation);
+    entity::place_in_world(book, position, rotation);
+    log_line("ALCHEMY own table %u: its recipe book back on its stand", own_table);
+  }
+}
+
 // Notes the table the player comes near (looked for once a second); forgets it once the player
 // is away from every table.
 // The level's tables are found once (walking every entity is too dear for once a second) and
@@ -1433,6 +1466,7 @@ std::string own_field(void* actor, void* body, double now) {
     minigame = nullptr;
     end_session();
     note_nearby(body);
+    keep_own_book();
     return {};
   }
   const std::uint32_t table_id = read<std::uint32_t>(minigame, kStation);
