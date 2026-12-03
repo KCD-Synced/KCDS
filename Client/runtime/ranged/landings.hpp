@@ -47,6 +47,11 @@ void expect_landing(bool local, const std::array<std::uint8_t, 16>& ammo, const 
 // An entity of the pickable class was made. Any thread.
 void pickable_spawned(std::uint32_t entity);
 
+// Whether an item the game puts into the world now is a shot's projectile coming to lie: its class
+// is the ammunition of a shot in flight on this client (the local player's or a replayed one).
+// Such an item gets its pickable, which this module then reports and takes out of the world.
+bool lands_as_shot(const void* item);
+
 // Looks at the pickables made since the last call that are old enough: a shot's is taken out of
 // the world, and the local player's own is kept for take_landings. Call every frame.
 void tick_landings();

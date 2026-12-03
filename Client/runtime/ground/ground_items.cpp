@@ -344,7 +344,8 @@ bool own_item(void* item) {
 
 void __fastcall place_in_world(void* item, void* holder, int flags) {
   const bool previous = placing_runtime_item;
-  placing_runtime_item = item && !own_item(item);
+  const bool landing = item && natives.lands_as_shot && natives.lands_as_shot(item);
+  placing_runtime_item = item && !own_item(item) && !landing;
   original_place(item, holder, flags);
   placing_runtime_item = previous;
 }

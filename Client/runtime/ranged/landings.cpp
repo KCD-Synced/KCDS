@@ -215,6 +215,20 @@ void expect_landing(bool local, const std::array<std::uint8_t, 16>& ammo, const 
   }
 }
 
+bool lands_as_shot(const void* item) {
+  const void* item_class = item ? at<const void*>(item, kItemClass) : nullptr;
+  if (!item_class) {
+    return false;
+  }
+  const auto ammo = at<std::array<std::uint8_t, 16>>(item_class, kClassGuid);
+  for (const Flight& flight : flights) {
+    if (flight.ammo == ammo) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void pickable_spawned(std::uint32_t entity) {
   std::lock_guard<std::mutex> lock(waiting_mutex);
   if (waiting.size() < kMaxWaiting) {

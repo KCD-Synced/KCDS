@@ -103,3 +103,33 @@ KCD2S_TEST(ranged_landings, an_arrow_without_a_moving_body_is_reported_stuck) {
   KCD2S_CHECK(!landed[0].stuck);
   KCD2S_CHECK(removed == 3);
 }
+
+KCD2S_TEST(ranged_landings, only_the_ammunition_of_a_shot_in_flight_lands_as_a_shot) {
+  arrow_class.guid = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+  arrow_item.item_class = &arrow_class;
+  ItemClass bolt_class;
+  bolt_class.guid = {16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+  Item bolt_item;
+  bolt_item.item_class = &bolt_class;
+  reset_landings();
+
+  // Nothing in flight: an item put into the world is not a shot's.
+  KCD2S_CHECK(!lands_as_shot(&arrow_item));
+  KCD2S_CHECK(!lands_as_shot(nullptr));
+
+  // An arrow in flight: an arrow's item coming into the world is its projectile; a bolt's is not.
+  const float origin[3] = {0, 20, 2};
+  expect_landing(true, arrow_class.guid, origin);
+  KCD2S_CHECK(lands_as_shot(&arrow_item));
+  KCD2S_CHECK(!lands_as_shot(&bolt_item));
+
+  // A replayed shot of another player lands the same way.
+  reset_landings();
+  expect_landing(false, bolt_class.guid, origin);
+  KCD2S_CHECK(lands_as_shot(&bolt_item));
+
+  // An item without a class is none.
+  Item bare;
+  KCD2S_CHECK(!lands_as_shot(&bare));
+  reset_landings();
+}
