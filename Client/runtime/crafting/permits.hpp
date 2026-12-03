@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "kcd2s/integration/crafting.hpp"
+#include "kcd2s/sdk/value.hpp"
 
 namespace kcds::runtime::crafting::permits {
 
@@ -32,6 +33,8 @@ struct Natives {
   void* start_minigame = nullptr;
   void* start_smithing = nullptr;
   void* start_alchemy = nullptr;
+  // The game's services (its player module at + 296), for a placed table's start.
+  std::function<void*()> services;
   Logger log = nullptr;
   // Whether another player works at the station standing there.
   std::function<bool(const float position[3])> smithy_taken;
@@ -43,6 +46,16 @@ void install(const Natives& natives);
 // Every frame: the local player's entity id, and whether the client is in a server's world (the
 // starts go through the server only then).
 void set_local(std::uint32_t local_entity_id, bool online);
+
+// An alchemy table a script placed (SmartObject.spawn): the game builds it whole but offers no use
+// on it, so the player's press near it comes here. The local player opens the table standing
+// within reach of `position` as the game's StartAlchemy does, asked of the server first as any
+// start. Any thread; done on the next frame.
+void open_placed_table(const float position[3]);
+
+// A client script's { op: 'openPlacedTable', position: { x, y, z } } (the built-in placed seats
+// module, at the server's word): open_placed_table there. False for any other message.
+bool handle_runtime_message(const kcd2s::sdk::Value& message);
 
 // The asks to send since the last call.
 std::vector<kcd2s::integration::CraftReport> take_asks();

@@ -84,15 +84,49 @@ class PlayerSeats {
     return best;
   }
 
-  // The player sits on (or lies on) the nearest placed seat. False when none is near and free, or
-  // they sit already.
+  // The nearest alchemy table a script placed within REACH of the player, in their dimension: its
+  // station row (SmartObject placedStations), or null.
+  nearestTable(player) {
+    const at = player.position;
+    if (!at) {
+      return null;
+    }
+    let best = null;
+    let bestFar = REACH;
+    for (const station of this.host.smartObjects.placedStations('alchemy')) {
+      if (station.dimension !== player.dimension) {
+        continue;
+      }
+      const far = Math.hypot(station.position.x - at.x, station.position.y - at.y);
+      if (far <= bestFar) {
+        best = station;
+        bestFar = far;
+      }
+    }
+    return best;
+  }
+
+  // The player sits on (or lies on) the nearest placed seat. Near no seat but a placed alchemy
+  // table, their game is told to open it (the game offers no use on a table a script built; it
+  // asks the server first, as at the level's own). False when nothing is near and free, or they
+  // sit already.
   use(player) {
     if (this.using.has(player) || player.knockedOut) {
       return false;
     }
     const found = this.nearest(player);
     if (!found) {
-      return false;
+      const table = this.nearestTable(player);
+      if (!table) {
+        return false;
+      }
+      const { x, y, z } = table.position;
+      this.host.emitToPlayerClient(player.id, EVENT, {
+        op: 'work',
+        kind: 'alchemy',
+        position: { x, y, z },
+      });
+      return true;
     }
     const { object, seat } = found;
     const helper = this.helpers[seat.helperClass];
