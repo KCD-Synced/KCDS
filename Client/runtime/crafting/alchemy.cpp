@@ -1466,8 +1466,9 @@ std::string own_field(void* actor, void* body, double now) {
     }
     minigame = nullptr;
     end_session();
-    note_nearby(body);
+    // Before note_nearby, which forgets a table it does not know (one a script placed).
     keep_own_book();
+    note_nearby(body);
     return {};
   }
   const std::uint32_t table_id = read<std::uint32_t>(minigame, kStation);
