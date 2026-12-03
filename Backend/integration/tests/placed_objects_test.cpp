@@ -269,8 +269,9 @@ KCD2S_TEST(placed_objects, prop_refuses_bad_orders) {
   KCD2S_CHECK(!decode_prop({kPropTag, 9, 1}, decoded));
   KCD2S_CHECK(!decode_prop({kPropTag, std::uint8_t(PropKind::Destroy), 0}, decoded));
   KCD2S_CHECK(!decode_prop({kVfxTag, 1, 1}, decoded));
+  // Cut into the mass (the body, joint and surface after it are one byte each).
   auto cut = encode_prop(sample_prop());
-  cut.resize(cut.size() - 3);
+  cut.resize(cut.size() - 4);
   KCD2S_CHECK(!decode_prop(cut, decoded));
 }
 
