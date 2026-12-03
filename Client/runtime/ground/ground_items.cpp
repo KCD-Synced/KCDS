@@ -125,6 +125,9 @@ ScriptOnUsed original_on_used = nullptr;
 // The pickable entities made (level_item_spawned), for the sweeps.
 std::mutex level_mutex;
 std::unordered_set<std::uint32_t> level_entities;
+// The entities a script's prefab build made (entity_spawned): never the level's items nor a
+// pile's look.
+std::unordered_set<std::uint32_t> placed_entities;
 std::mutex pickups_mutex;
 std::vector<std::uint32_t> pickups;
 DropUnits original_drop = nullptr;
@@ -1006,9 +1009,18 @@ static void sweep_removed_props(bool rules_changed) {
       pile_looks[cell];
     }
     const std::vector<std::array<float, 3>> stations = station_places();
+    std::unordered_set<std::uint32_t> placed;
+    {
+      std::lock_guard<std::mutex> lock(level_mutex);
+      placed = placed_entities;
+    }
     entity::each_entity([&](void* each) {
       const std::uint32_t id = entity::id_of(each);
-      if (items.count(id)) {
+      if (items.count(id) || placed.count(id)) {
+        return;
+      }
+      // What a script placed (a prop, a prefab's holder: kcds_ names) is no look of the level's.
+      if (entity::name_of(each, 5) == "kcds_") {
         return;
       }
       // A pile's look stands still: a body (a player, an NPC, a horse) passing it, and a
@@ -1071,6 +1083,15 @@ static void sweep_removed_props(bool rules_changed) {
 void level_item_spawned(std::uint32_t entity) {
   std::lock_guard<std::mutex> lock(level_mutex);
   level_entities.insert(entity);
+}
+
+void entity_spawned(std::uint32_t entity, bool placed) {
+  std::lock_guard<std::mutex> lock(level_mutex);
+  if (placed) {
+    placed_entities.insert(entity);
+  } else {
+    placed_entities.erase(entity);
+  }
 }
 
 void sweep_world() {

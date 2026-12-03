@@ -9,6 +9,7 @@
 #include "../inventory/kettles.hpp"
 #include "../npcs/npc_body.hpp"
 #include "../npcs/npc_suppression.hpp"
+#include "../prefabs/game_prefabs.hpp"
 #include "../ranged/landings.hpp"
 #include "MinHook.h"
 #include "motion_capture.hpp"
@@ -134,10 +135,20 @@ void* __fastcall hooked_spawn(void* system, void* params, bool initialize) {
   void* entity = original_spawn(system, params, initialize);
   // The level's own people, when they live in this world (issue 016): kept by their level GUID.
   kcds::runtime::npcs::level_person_spawned(params, entity);
+  // What a script's prefab build makes (a pot's ladle, the cups on a table) is the prefab's.
+  const bool placed = kcds::runtime::prefabs::building();
+  if (entity) {
+    kcds::runtime::ground::entity_spawned(
+        *reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(entity) + 12), placed);
+  }
   // The level's own items: every pickable entity, for the sweeps of items others took.
   if (entity && kcds::runtime::npcs::spawn_class_is(params, "PickableItem")) {
     const auto id = *reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(entity) + 12);
-    kcds::runtime::ground::level_item_spawned(id);
+    if (placed) {
+      log("GROUND item %u of a placed prefab: kept as the prefab's", id);
+    } else {
+      kcds::runtime::ground::level_item_spawned(id);
+    }
     // A projectile that landed is a pickable too.
     kcds::runtime::ranged::pickable_spawned(id);
   }

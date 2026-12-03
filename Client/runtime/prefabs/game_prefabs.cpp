@@ -143,6 +143,8 @@ FindTemplate find_template = nullptr;
 std::uint8_t** game_global = nullptr;
 // How many prefabs spawn built (builds()).
 std::uint64_t built_count = 0;
+// While spawn builds a prefab (building()): the entities the game makes then are the prefab's.
+int building_depth = 0;
 // The prefabs each template held, taken out of it before it was first built (the game's builder
 // refuses a template that holds another prefab); by template GUID.
 std::map<std::string, std::vector<Nested>> nested_of;
@@ -707,7 +709,9 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
 
 bool spawn(const std::string& name, const std::string& guid, const float position[3],
            const float rotation[4], bool doors) {
+  ++building_depth;
   const bool built = spawn_at(name, guid, position, rotation, 0, doors);
+  --building_depth;
   if (built) {
     ++built_count;
   }
@@ -716,6 +720,10 @@ bool spawn(const std::string& name, const std::string& guid, const float positio
 
 std::uint64_t builds() {
   return built_count;
+}
+
+bool building() {
+  return building_depth > 0;
 }
 
 void remove(const std::string& name) {
