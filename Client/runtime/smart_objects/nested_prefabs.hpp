@@ -4,12 +4,12 @@
 // compiles its template from the template's XML (its "Objects" node at + 24 of the library's
 // record): entities, entity archetypes, brushes and decals; at an object of Type "Prefab" (a prefab
 // placed inside it: alchemyTable_wip's candles, smithy_workshop_base's chest) the compile gives up
-// and the prefab is built with nothing at all. The compile is hooked: a template's nested prefabs
-// are taken out of its XML before it compiles (once, as a compiled template is kept), so the rest
-// of it is built as the game builds any other prefab.
+// and the prefab is built with nothing at all. The compile is hooked: a template with nested
+// prefabs compiles from a stand-in of its "Objects" node that lists every other object (the
+// template's XML is read only), so the rest of it is built as the game builds any other prefab.
 //
-// The XML node's calls (IXmlNode): slot 4 Release, 33 getAttr(key), 40 removeChild(ref),
-// 44 getChildCount, 45 getChild(out ref, index).
+// The XML node's calls (IXmlNode): slot 3 AddRef, 4 Release, 33 getAttr(key), 44 getChildCount,
+// 45 getChild(out ref, index); the compile makes no other call on the "Objects" node.
 //
 // Engine thread.
 #pragma once
