@@ -41,8 +41,11 @@ const Model* model_of(std::int64_t prop) {
 // Where the document sits: 1:1 where the game's own inventory reading puts it (C_Reading
 // and its spawn callback), attached to the reader's entity, not to a joint, at
 // (0, 0.2, 1.35), turned 45 degrees down about x (the quaternion sin/cos of -pi/8); the reader's
-// own document entity reads the same local transform. One read from the inventory, without
-// the take-out and put-away, is in this placement.
+// own document entity reads the same local transform. That is where the hands are in the standing
+// reading; seated (reading_bench_inv_loop, reading_table_inv_loop) they are half a metre lower, so
+// a replica's document there hung above the seated body. A replica holds every document in its
+// right hand instead (kHandPlacement, the same place in the standing reading pose), so it follows
+// the body's reading clip, standing or seated.
 //
 // A document taken out and put away is in the right hand the whole time (the RightHand joint; the
 // RightHandSlot joint stays at the back of the right hip until the grab, so the book there was
@@ -61,7 +64,6 @@ struct Placement {
   float ay;
   float az;
 };
-const Placement kReadingPlacement{nullptr, 0, 0.2f, 1.35f, -0.785398f, 0, 0};
 // Measured in the reading loop: the RightHand joint at (2.547, 1.020, -0.852) rad and
 // 12.5 cm from the reading placement; this offset puts the document there.
 const Placement kHandPlacement{"RightHand", -0.0357f, 0.0986f, 0.0673f, 2.3406f, 1.1222f, -0.3489f};
@@ -350,7 +352,7 @@ void observe(std::uint32_t player, std::int64_t value) {
     if (value & kAnimated) {
       take_out(player, *model);
     } else {
-      place(player, *model, kReadingPlacement, kReadingClip);
+      place(player, *model, kHandPlacement, kReadingClip);
       play(player, kReadingClip, true);
     }
     shown[player] = value;
