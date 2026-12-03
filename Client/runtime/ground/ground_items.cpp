@@ -160,10 +160,19 @@ std::unordered_set<std::uint32_t> removed_hidden;
 // bowls_lentil_4.cgf, stayed with its items hidden), drawn again once the place is no longer
 // listed. Only an entity within kPileReach of an item the place took, at the pile's own place: the
 // table, rack or bench under the item stays.
+// Kept per place of a hidden item (its cell of kPileReach, pile_cell): the looks found there. A
+// place is looked at once while items lie hidden in it, however often its items' entities come
+// and go.
+std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> pile_looks;
 std::unordered_set<std::uint32_t> removed_props;
 constexpr float kPileReach = 0.15f;
+// New places are looked at together, at most this often unless the rules changed: a look walks
+// every entity of the level.
+constexpr auto kPileLookPeriod = std::chrono::seconds(10);
+std::chrono::steady_clock::time_point piles_looked_at;
 // The crafting stations' places as last looked for (station_places), and when.
 std::vector<std::array<float, 3>> known_stations;
+bool stations_looked = false;
 std::chrono::steady_clock::time_point stations_looked_at;
 std::chrono::steady_clock::time_point swept_at;
 bool sweep_due = false;
@@ -836,7 +845,9 @@ void reset_world() {
   hidden_level_items.clear();
   removed_hidden.clear();
   removed_props.clear();
+  pile_looks.clear();
   known_stations.clear();
+  stations_looked = false;
   taken_keys.clear();
   taken_classes.clear();
   held_pickups.clear();
@@ -883,16 +894,18 @@ bool in_removed_area(const float position[3], const std::string& item) {
 constexpr const char* kStationClasses[] = {"Smithery", "AlchemyTable"};
 constexpr float kStationReach = 4.0f;
 
-// Looked for again only this often: finding them walks every entity of the level (twice), too much
-// for every sweep. Stations stand where the level put them.
-constexpr auto kStationsLookAgain = std::chrono::seconds(30);
+// Looked for again only this often: finding them walks every entity of the level (twice), 10 ms
+// and more. Stations stand where the level put them. A level without any is not looked at again
+// on every sweep either.
+constexpr auto kStationsLookAgain = std::chrono::minutes(5);
 
 std::vector<std::array<float, 3>> station_places() {
   namespace entity = kcds::runtime::props::entity;
   const auto now = std::chrono::steady_clock::now();
-  if (!known_stations.empty() && now - stations_looked_at < kStationsLookAgain) {
+  if (stations_looked && now - stations_looked_at < kStationsLookAgain) {
     return known_stations;
   }
+  stations_looked = true;
   stations_looked_at = now;
   std::vector<std::array<float, 3>> places;
   for (const char* station_class : kStationClasses) {
@@ -931,11 +944,25 @@ bool hangs_on_something(std::uint32_t id) {
   return parent && !kcds::runtime::props::entity::is_of_class(parent, "ItemSlot");
 }
 
+// The cell of kPileReach a place lies in, packed: 21 bits a coordinate.
+std::uint64_t pile_cell(int x, int y, int z) {
+  constexpr std::int64_t kBias = std::int64_t(1) << 20;
+  constexpr std::uint64_t kMask = (std::uint64_t(1) << 21) - 1;
+  return (std::uint64_t(x + kBias) & kMask) | ((std::uint64_t(y + kBias) & kMask) << 21) |
+         ((std::uint64_t(z + kBias) & kMask) << 42);
+}
+
+std::array<int, 3> pile_cell_of(const float position[3]) {
+  return {int(std::floor(position[0] / kPileReach)), int(std::floor(position[1] / kPileReach)),
+          int(std::floor(position[2] / kPileReach))};
+}
+
 // The pile looks of the places a script took the level's items from: hidden, and drawn again once
-// their items are back.
-static void sweep_removed_props() {
+// their items are back. A place is looked at when an item is first hidden there (one walk of the
+// level's entities for all new places, the places kept in cells so each entity is compared with
+// the few near it), and its looks shown again once no hidden item lies there.
+static void sweep_removed_props(bool rules_changed) {
   namespace entity = kcds::runtime::props::entity;
-  std::vector<std::array<float, 3>> taken;
   std::unordered_set<std::uint32_t> items(removed_hidden.begin(), removed_hidden.end());
   // With the level's items off (World.setLevelItemsEnabled), their piles' looks go too.
   if (level_items_off) {
@@ -945,21 +972,39 @@ static void sweep_removed_props() {
       }
     }
   }
+  // The hidden items' places, by cell.
+  std::unordered_map<std::uint64_t, std::vector<std::array<float, 3>>> places;
   for (const std::uint32_t id : items) {
     std::array<float, 3> at{};
     if (natives.entity_position && natives.entity_position(id, at.data())) {
-      taken.push_back(at);
+      const std::array<int, 3> cell = pile_cell_of(at.data());
+      places[pile_cell(cell[0], cell[1], cell[2])].push_back(at);
     }
   }
-  // The looks lie still where the level put them: looked for again only when the removed items
-  // changed. Walking every entity of the level each sweep took 5 to 11 ms, a hitch every 2 s.
-  static std::unordered_set<std::uint32_t> looked_for;
-  if (items == looked_for) {
-    return;
+  // A place no hidden item lies in any more: its looks are drawn again.
+  bool changed = false;
+  for (auto it = pile_looks.begin(); it != pile_looks.end();) {
+    if (places.count(it->first)) {
+      ++it;
+      continue;
+    }
+    it = pile_looks.erase(it);
+    changed = true;
   }
-  looked_for = items;
-  std::unordered_set<std::uint32_t> now;
-  if (!taken.empty()) {
+  // The places not looked at yet. The game makes a level item's entity anew now and then at the
+  // same place: such a place was looked at already.
+  std::unordered_map<std::uint64_t, std::vector<std::array<float, 3>>> fresh;
+  for (const auto& [cell, at] : places) {
+    if (!pile_looks.count(cell)) {
+      fresh.emplace(cell, at);
+    }
+  }
+  const auto now = std::chrono::steady_clock::now();
+  if (!fresh.empty() && (rules_changed || now - piles_looked_at >= kPileLookPeriod)) {
+    piles_looked_at = now;
+    for (const auto& [cell, at] : fresh) {
+      pile_looks[cell];
+    }
     const std::vector<std::array<float, 3>> stations = station_places();
     entity::each_entity([&](void* each) {
       const std::uint32_t id = entity::id_of(each);
@@ -976,31 +1021,51 @@ static void sweep_removed_props() {
       if (near_station(stations, position)) {
         return;
       }
-      for (const auto& at : taken) {
-        const float dx = position[0] - at[0];
-        const float dy = position[1] - at[1];
-        const float dz = position[2] - at[2];
-        if (dx * dx + dy * dy + dz * dz <= kPileReach * kPileReach) {
-          now.insert(id);
-          return;
+      // An item within kPileReach lies in this cell or one next to it.
+      const std::array<int, 3> cell = pile_cell_of(position);
+      for (int dx = -1; dx <= 1; ++dx) {
+        for (int dy = -1; dy <= 1; ++dy) {
+          for (int dz = -1; dz <= 1; ++dz) {
+            const auto found = fresh.find(pile_cell(cell[0] + dx, cell[1] + dy, cell[2] + dz));
+            if (found == fresh.end()) {
+              continue;
+            }
+            for (const auto& at : found->second) {
+              const float ax = position[0] - at[0];
+              const float ay = position[1] - at[1];
+              const float az = position[2] - at[2];
+              if (ax * ax + ay * ay + az * az <= kPileReach * kPileReach) {
+                pile_looks[found->first].push_back(id);
+                return;
+              }
+            }
+          }
         }
       }
     });
+    changed = true;
   }
-  for (const std::uint32_t id : now) {
+  if (!changed) {
+    return;
+  }
+  std::unordered_set<std::uint32_t> hidden_now;
+  for (const auto& [cell, looks] : pile_looks) {
+    hidden_now.insert(looks.begin(), looks.end());
+  }
+  for (const std::uint32_t id : hidden_now) {
     if (!removed_props.count(id)) {
       natives.hide_entity(id, true);
     }
   }
   for (const std::uint32_t id : removed_props) {
-    if (!now.count(id)) {
+    if (!hidden_now.count(id)) {
       natives.hide_entity(id, false);
     }
   }
-  if (now != removed_props && log_line) {
-    log_line("GROUND pile looks hidden with removed items: %zu", now.size());
+  if (hidden_now != removed_props && log_line) {
+    log_line("GROUND pile looks hidden with removed items: %zu", hidden_now.size());
   }
-  removed_props = std::move(now);
+  removed_props = std::move(hidden_now);
 }
 
 void level_item_spawned(std::uint32_t entity) {
@@ -1011,10 +1076,12 @@ void level_item_spawned(std::uint32_t entity) {
 void sweep_world() {
   const auto now = std::chrono::steady_clock::now();
   const bool nothing = taken_keys.empty() && !level_items_off && hidden_level_items.empty() &&
-                       removed_areas.empty() && removed_hidden.empty() && removed_props.empty();
+                       removed_areas.empty() && removed_hidden.empty() && removed_props.empty() &&
+                       pile_looks.empty();
   if (!installed || nothing || (!sweep_due && now - swept_at < kSweepPeriod)) {
     return;
   }
+  const bool rules_changed = sweep_due;
   sweep_due = false;
   swept_at = now;
   std::vector<std::uint32_t> entities;
@@ -1031,6 +1098,7 @@ void sweep_world() {
     if (!natives.entity_position || !natives.entity_position(entity, position)) {
       forget.push_back(entity);  // the entity went (its part of the level unloaded)
       hidden_level_items.erase(entity);
+      removed_hidden.erase(entity);
       continue;
     }
     // A crafting station's own tools stay as the level has them, whatever the switch or a
@@ -1118,7 +1186,7 @@ void sweep_world() {
       level_entities.erase(entity);
     }
   }
-  sweep_removed_props();
+  sweep_removed_props(rules_changed);
   if ((gone || back) && log_line) {
     log_line("GROUND level items: %u gone from this world, %u back", gone, back);
   }
