@@ -468,7 +468,8 @@ constexpr float kBookAtOrigin = 0.05f;
 
 // The recipe book of the player's table, which the minigame puts at the table's origin when the
 // table's model has no place for it (the plain alchemyTable prefab's, inside its stove), goes back
-// to where it lay before the player used the table, while the player brews and after.
+// to where it lay before the player used the table, once the player is out of the minigame (while
+// it runs, the minigame puts it there again every frame).
 void keep_own_book() {
   if (own_table == 0) {
     return;
@@ -1477,7 +1478,6 @@ std::string own_field(void* actor, void* body, double now) {
   if (own_table != table_id) {
     watch(table);
   }
-  keep_own_book();
   wire::StationAction action;
   action.kind = wire::kStationKindAlchemy;
   std::memcpy(action.station.data(), own_table_position, sizeof(own_table_position));
