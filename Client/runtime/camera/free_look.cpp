@@ -72,6 +72,15 @@ bool controls_held = false;
 bool seat_view = false;
 Pose placed;
 std::optional<POINT> pointer_rest;
+// A look a game screen covered (the map, the inventory) comes back as it was when the screen
+// closes: its field of view, and its view's turn from the body and pitch. The game's own view
+// right after the map was narrower (the driver's view came back zoomed in).
+struct Covered {
+  double fov = 60;
+  double turn = 0;
+  double pitch = 0;
+};
+std::optional<Covered> covered_look;
 
 template <class Fn>
 Fn slot(void* object, std::size_t offset) {
@@ -170,14 +179,23 @@ void place_behind(const float feet[3], const double forward[3]) {
 }
 
 void keep(void* local_entity, bool wanted, bool in_world, bool hold_controls, bool behind,
-          bool paused) {
+          bool paused, bool covered) {
   if (paused && in_world) {
     return;
   }
   const bool running = view.active();
   if (!wanted || !in_world || !local_entity) {
+    if (running && covered && in_world) {
+      covered_look = Covered{game_fov, turn(body_yaw, yaw), pitch};
+      stop("a game screen covers the world");
+      return;
+    }
     if (running) {
       stop(!in_world ? "the world went" : "the request ended");
+    }
+    // A look that ends while covered does not come back.
+    if (!covered || !in_world) {
+      covered_look.reset();
     }
     return;
   }
@@ -205,6 +223,12 @@ void keep(void* local_entity, bool wanted, bool in_world, bool hold_controls, bo
     if (own_limits && !behind) {
       yaw = body_yaw;
       pitch = (up_limit - down_limit) / 2;
+    }
+    if (covered_look) {
+      game_fov = covered_look->fov;
+      yaw = body_yaw + covered_look->turn;
+      pitch = covered_look->pitch;
+      covered_look.reset();
     }
     if (log_line) {
       log_line("FREE LOOK begins: body heading %.1f, view %.1f %.1f", body_yaw, yaw, pitch);
@@ -310,6 +334,7 @@ bool target(float out[3]) {
 }
 
 void reset() {
+  covered_look.reset();
   if (view.active()) {
     view = AnchorView(kAnchorName);
     set_controls_held(false);

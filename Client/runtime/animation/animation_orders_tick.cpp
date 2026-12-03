@@ -124,9 +124,9 @@ void tick_animation_orders(const Frame& frame) {
   // meanwhile: the map stayed on its loading screen while a seat's look held the camera. The look
   // begins again when the screen closes.
   const bool screen_over_world = kcds::runtime::native_ui::world_covered_by_screen();
-  kcds::runtime::camera::free_look::keep(local_entity,
-                                         (held_look || seat_look) && !screen_over_world, true,
-                                         held_look, behind, camera_taken);
+  kcds::runtime::camera::free_look::keep(
+      local_entity, (held_look || seat_look) && !screen_over_world, true, held_look, behind,
+      camera_taken, screen_over_world && (held_look || seat_look));
   // A request without gravity keeps the body where the script put it.
   kcds::runtime::animation::no_gravity::keep(local_entity,
                                              kcds::runtime::player_animation::no_gravity_running());
