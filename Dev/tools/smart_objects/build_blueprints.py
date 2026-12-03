@@ -37,6 +37,7 @@ stand in the prefab's frame and their turn.
 
 import argparse
 import json
+import math
 import re
 import xml.etree.ElementTree as ElementTree
 import zipfile
@@ -48,16 +49,26 @@ HELPERS = ROOT / "Backend/scripting/runtimes/js/smart_objects/use_helpers.json"
 STATION_CLASSES = {"DiceInteractor": "dice", "AlchemyTable": "alchemy", "Smithery": "smithing"}
 FOOD_KINDS = {"foodProcessingType:drying": "drying", "foodProcessingType:smoking": "smoking"}
 DICE_SEATS = ("seat1_SO", "seat2_SO")
+# What an alchemy table's prefab with its kettle half round has so (kettle_half_round), and the
+# turn about the upright that puts them back (w, x, y, z).
+HALF_TURNED = {
+    "alchemy_kettle_halter1",
+    "AlchemyItem_alchemy_pot",
+    "AlchemyItem_special2",
+    "AlchemyItem_special3",
+}
+HALF_ROUND = (0.0, 0.0, 0.0, 1.0)
 
 
 def built(objects):
     """The objects the game builds as entities, in the order it builds them: the template's
-    entities and tag points as listed, without its PrefabPorts (a bench's 8, the
-    dice table's 28)."""
+    entities, geometry entities (the alchemy table's kettle halter) and tag points as listed,
+    without its PrefabPorts (a bench's 8, the dice table's 28)."""
     return [
         item
         for item in objects
-        if item.get("Type") in ("Entity", "TagPoint") and item.get("EntityClass") != "PrefabPort"
+        if item.get("Type") in ("Entity", "GeomEntity", "TagPoint")
+        and item.get("EntityClass") != "PrefabPort"
     ]
 
 
@@ -123,15 +134,42 @@ def brush_parented(item, by_id):
     return False
 
 
-def corrections_of(objects):
-    """[place, [x, y, z], [x, y, z, w]] of each built entity with a brush among its parents: where
-    it stands in the prefab's frame and its turn, which the client gives it as it is built."""
+def kettle_half_round(objects):
+    """Whether an alchemy table's prefab has its kettle half round from its table: the game's
+    alchemyTable file stands its kettle halter, its pot and two of its ingredient places as if the
+    table faced the other way, the pot above nothing and the hearth's pot surface (a brush) on the
+    other side of the table, as alchemyTable_wip and the levels' copies of the table do not."""
+    by_name = {item.get("Name", ""): item for item in objects}
+    pot = by_name.get("AlchemyItem_alchemy_pot")
+    surface = by_name.get("alchemy_pot_surface_1")
+    if pot is None or surface is None:
+        return False
     by_id = {item.get("Id", ""): item for item in objects}
+    pot_at = frame_of(pot, by_id)[0]
+    surface_at = frame_of(surface, by_id)[0]
+    above = math.hypot(pot_at[0] - surface_at[0], pot_at[1] - surface_at[1])
+    opposite = math.hypot(pot_at[0] + surface_at[0], pot_at[1] + surface_at[1])
+    return opposite < above
+
+
+def corrections_of(objects):
+    """[place, [x, y, z], [x, y, z, w]] of each built entity with a brush among its parents, or of
+    an alchemy table's kettle half round from it (kettle_half_round): where it stands in the
+    prefab's frame and its turn, which the client gives it as it is built. The kettle's are turned
+    half round about the table's upright (the table stands at the prefab's origin)."""
+    by_id = {item.get("Id", ""): item for item in objects}
+    kettle_turned = kettle_half_round(objects)
     rows = []
     for place, item in enumerate(built(objects)):
-        if brush_parented(item, by_id):
-            at, (w, x, y, z) = frame_of(item, by_id)
-            rows.append([place, rounded(at), rounded([x, y, z, w])])
+        turned = kettle_turned and item.get("Name") in HALF_TURNED
+        if not brush_parented(item, by_id) and not turned:
+            continue
+        at, turn = frame_of(item, by_id)
+        if turned:
+            at = [-at[0], -at[1], at[2]]
+            turn = multiply(HALF_ROUND, turn)
+        w, x, y, z = turn
+        rows.append([place, rounded(at), rounded([x, y, z, w])])
     return rows
 
 
