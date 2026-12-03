@@ -1,5 +1,8 @@
 #include "permits.hpp"
 
+// Before windows.h, whose min and max macros its std::min would meet.
+#include "kcd2s/integration/script_channel.hpp"
+
 #include <windows.h>
 
 #include <array>
@@ -11,7 +14,6 @@
 #include <utility>
 
 #include "../props/prop_entity.hpp"
-#include "kcd2s/integration/script_channel.hpp"
 #include "MinHook.h"
 
 namespace kcds::runtime::crafting::permits {
@@ -246,14 +248,15 @@ bool open_table_now(std::uint32_t table) {
 // The game's alchemy table entity nearest `position` within reach, or null.
 void* placed_table_near(const std::array<float, 3>& position) {
   void* nearest = nullptr;
-  float nearest_far = kPlacedTableReach;
+  float nearest_distance = kPlacedTableReach;
   entity::each_of_class(kAlchemyTableClass, [&](void* table) {
     float at[3] = {};
     entity::world_position(table, at);
-    const float far = std::hypot(at[0] - position[0], at[1] - position[1], at[2] - position[2]);
-    if (far <= nearest_far) {
+    const float distance =
+        std::hypot(at[0] - position[0], at[1] - position[1], at[2] - position[2]);
+    if (distance <= nearest_distance) {
       nearest = table;
-      nearest_far = far;
+      nearest_distance = distance;
     }
   });
   return nearest;
