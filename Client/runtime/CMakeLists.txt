@@ -947,7 +947,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # The level's graves, dug out and filled in step with the server (graves).
   target_sources(kcd2s-game-client PRIVATE graves/graves.cpp)
   # The smart objects scripts place, the game's prefabs built natively (smart_objects).
-  target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp)
+  target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp
+                                             smart_objects/nested_prefabs.cpp)
   # The server's level edits: level entities and brushes hidden or moved (level).
   target_sources(kcd2s-game-client PRIVATE level/level_edits.cpp level/story_layers.cpp
                                            level/layer_catalog.cpp level/model_parts.cpp)

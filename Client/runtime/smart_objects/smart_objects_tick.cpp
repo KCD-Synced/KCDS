@@ -8,6 +8,7 @@
 
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
+#include "nested_prefabs.hpp"
 #include "placed_smart_objects.hpp"
 
 namespace kcds::game_client {
@@ -22,6 +23,11 @@ constexpr const char* kSpawnPrefabBinding =
     "C9 48 8D 54 24 30 49 8B D8 E8 ?? ?? ?? ?? 84 C0 74 42 48 8B 0D ?? ?? ?? ?? 8B D3 48 8B 01 "
     "FF 50 70 48 85 C0 74 2E 48 8B 0D ?? ?? ?? ?? 48 8D 54 24 30 8A 84 24 88 00 00 00 44 8B C3 "
     "44 8B 8C 24 80 00 00 00 88 44 24 20 48 8B 89 50 01 00 00 E8";
+// A prefab template compiled from its XML for the runtime build (compiled, library record), which
+// gives up at a nested prefab (nested_prefabs.hpp).
+constexpr const char* kCompileTemplate =
+    "48 8B C4 55 53 56 57 41 56 41 57 48 8D A8 B8 FE FF FF 48 81 EC 18 02 00 00 0F 29 78 B8 48 8B "
+    "DA 44 0F 29 48 A8 4C 8B F1 44 0F 29 50 98 48 83 C2 10 44 0F 29 58 88 48 83 C1 48";
 // A prefab instance taken down: its child instances, entities and brushes.
 constexpr const char* kClearInstance =
     "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 48 8B 59 70 48 8B "
@@ -42,6 +48,9 @@ void install_once(void* entity_system) {
   natives.entity_system = entity_system;
   log("SMARTOBJECT %s",
       kcds::runtime::smart_objects::install(natives, log) ? "installed" : "unavailable");
+  const bool nested = kcds::runtime::smart_objects::nested_prefabs::install(
+      resolve_unique("PrefabTemplateCompile", kCompileTemplate), log);
+  log("SMARTOBJECT nested prefabs %s", nested ? "left out of runtime builds" : "unhandled");
 }
 
 }  // namespace
