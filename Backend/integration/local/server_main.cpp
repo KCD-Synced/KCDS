@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "config/blocked_scripts.hpp"
 #include "config/levels.hpp"
 #include "config/server_json.hpp"
 #include "kcd2s/wire/packet.hpp"
@@ -174,6 +175,15 @@ int main(int argc, char** argv) {
       std::cout << "WORLD the Kingdom Come: Deliverance map: players need that game on Steam"
                 << std::endl;
     }
+    // The game's own scripts kept from starting in every player's game (server.json
+    // blockedScripts).
+    std::string scripts_problem;
+    if (!kcd2s::local::config::blocked_scripts(
+            environment_value("KCDS_SERVER_BLOCKED_SCRIPTS").value_or(""), config.blocked_scripts,
+            scripts_problem)) {
+      std::cerr << scripts_problem << std::endl;
+      return 2;
+    }
     kcd2s::local::Host host(ip.c_str(), static_cast<unsigned short>(port), config, settings);
     host.set_maps(maps);
     host.start_receive_thread();
@@ -189,6 +199,9 @@ int main(int argc, char** argv) {
               << " levelPeople=" << (config.level_people ? "on" : "off")
               << " horseTownLimit=" << (config.horse_town_limit ? "on" : "off") << " revision=1"
               << std::endl;
+    for (const std::string& path : config.blocked_scripts) {
+      std::cout << "WORLD the game's scripts " << path << " do not start" << std::endl;
+    }
     // The resource host: Node.js, its main.cjs and the resources folder; none without all three.
     const std::string node =
         settings_file::first_of(start.node, environment_value("KCDS_NODE"), from_file.node, "");

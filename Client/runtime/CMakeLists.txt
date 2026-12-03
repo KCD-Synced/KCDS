@@ -11,6 +11,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/horse_riders_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.ranged_landings TARGET test_runtime_ranged_landings
     SOURCES ranged/tests/landings_test.cpp ranged/landings.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.campaign_script_blocks TARGET test_runtime_campaign_script_blocks
+    SOURCES campaign/tests/script_blocks_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
@@ -667,6 +669,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            inventory/inventory_install.cpp
                                            appearance/appearance_install.cpp
                                            ground/ground_install.cpp hud/notices_install.cpp
+                                           campaign/campaign_scripts.cpp
                                            carry/body_carry_install.cpp
                                            replicas/replica_guards_install.cpp
                                            ranged/aim_install.cpp

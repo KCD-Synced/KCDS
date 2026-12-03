@@ -65,6 +65,7 @@ inline constexpr FileSetting kFileSettings[] = {
     {"npcHouses", "KCDS_SERVER_NPC_HOUSES", SettingKind::Switch},
     {"beehiveHoney", "KCDS_SERVER_BEEHIVE_HONEY", SettingKind::Switch},
     {"horseTownLimit", "KCDS_SERVER_HORSE_TOWN_LIMIT", SettingKind::Switch},
+    {"blockedScripts", "KCDS_SERVER_BLOCKED_SCRIPTS", SettingKind::List},
     {"adminPort", "KCDS_ADMIN_PORT", SettingKind::Number},
     {"adminBind", "KCDS_ADMIN_BIND", SettingKind::Text},
     {"adminPassword", "KCDS_ADMIN_PASSWORD", SettingKind::Text},
