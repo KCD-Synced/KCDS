@@ -3805,7 +3805,10 @@ public partial class LevelEdit : JsObject
     /// stands at that place go together. A layer edit switches one of the level's story layers, the
     /// state a place is in (a yard before or after a siege, a forge broken or rebuilt): `hidden` turns
     /// it off, otherwise it is on. It needs no `at`, moves nothing and takes no `model`; restoring it
-    /// gives the layer back as the level has it. On the Kingdom Come: Deliverance map the layers start
+    /// gives the layer back as the level has it. A layer edit that reaches a joining player while their
+    /// loading screen preloads the level's textures is switched for them as soon as the preload ends
+    /// (since 1.2.6: switched during it, it kept the loading screen up for about 50 s); entity, brush
+    /// and collider edits never hold up loading. On the Kingdom Come: Deliverance map the layers start
     /// as a new game of that game has them (farms not burnt, Talmberk's fort as it was, the Vranik camp
     /// in its first state, Pribyslavitz in ruins); a farm burnt is its layer state1 on and state0 off.
     /// There a layer edit switches all of the layer: its buildings and plants (with their collision)
@@ -3842,7 +3845,8 @@ public partial class LevelEdit : JsObject
 
     /// <summary>
     /// Whether the object is hidden, or for a layer edit whether the layer is off. You can assign to
-    /// it. (Server only.)
+    /// it. A hidden entity is only not drawn: it stays in the level, so the game's scripts still use it
+    /// (a quest's trigger area still fires, its cutscene holder still plays). (Server only.)
     /// </summary>
     public bool Hidden
     {
