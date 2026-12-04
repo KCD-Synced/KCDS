@@ -149,6 +149,72 @@ test("upperBody plays the fragment's clip on the upper body only", async () => {
   assert.throws(() => owner.playAnimation('CampWineDrink', { upperBody: 'yes' }), TypeError);
 });
 
+test('upperBody plays over a looping pose, which the player keeps after it', async () => {
+  const { host, output } = hostWith();
+  await host.startAll();
+  const p = player(host, 1);
+  const states = host.playerAnimations;
+  // A seat's sitting (a cart's), then a drink over it: the pose is not replaced.
+  p.playAnimation('WagonIdle', { tags: 'cart+player+rightBack', loop: true, lockMovement: true });
+  const pose = states.stateOf(p).current;
+  p.playAnimation('CampWineDrink', { upperBody: true });
+  assert.deepEqual(ends(output), []);
+  assert.equal(states.stateOf(p).under, pose);
+  // The drink ends: the pose is the player's again, nothing more is sent.
+  const sent = orders(output).length;
+  report(host, 1, 2, 'finished');
+  assert.deepEqual(ends(output), ['1  finished']);
+  assert.equal(states.stateOf(p).current, pose);
+  assert.equal(states.stateOf(p).under, null);
+  assert.equal(orders(output).length, sent);
+  // A looping one over it, then another: only the first is replaced.
+  p.playAnimation('CampWineDrink', { upperBody: true, loop: true });
+  p.playAnimation('BehaviorDrinkBarrelSmallSpigot', { upperBody: true, tags: 'stealth' });
+  assert.deepEqual(ends(output), ['1  finished', '1  replaced']);
+  assert.equal(states.stateOf(p).under, pose);
+  // A stop ends it alone (no stand-up), and a second stop the pose.
+  assert.equal(p.stopAnimation({ standUp: true }), true);
+  assert.deepEqual(lastOrder(output), {
+    op: 'animation',
+    id: 1,
+    kind: 'stop',
+    request: 0,
+    standUp: false,
+  });
+  assert.deepEqual(ends(output), ['1  finished', '1  replaced', '1  stopped']);
+  assert.equal(states.stateOf(p).current, pose);
+  p.stopAnimation();
+  assert.deepEqual(ends(output), [
+    '1  finished',
+    '1  replaced',
+    '1  stopped',
+    '1 WagonIdle stopped',
+  ]);
+});
+
+test('a whole-body animation replaces an upperBody one and the pose under it', async () => {
+  const { host, output } = hostWith();
+  await host.startAll();
+  const p = player(host, 1);
+  p.playAnimation('WagonIdle', { tags: 'cart+player+rightBack', loop: true });
+  p.playAnimation('CampWineDrink', { upperBody: true, loop: true });
+  p.playAnimation('Wave');
+  assert.deepEqual(ends(output), ['1  replaced', '1 WagonIdle replaced']);
+  assert.equal(host.playerAnimations.stateOf(p).under, null);
+  // Over a one-shot (no pose), an upperBody animation replaces it as before.
+  p.playAnimation('CampWineDrink', { upperBody: true });
+  assert.deepEqual(ends(output), ['1  replaced', '1 WagonIdle replaced', '1 Wave replaced']);
+  // A new body gets the pose first, then the request over it.
+  p.playAnimation('WagonIdle', { tags: 'cart+player+rightBack', loop: true });
+  p.playAnimation('CampWineDrink', { upperBody: true, loop: true });
+  output.length = 0;
+  host.playerAnimations.arrived(p);
+  assert.deepEqual(
+    orders(output).map((e) => e.fragment || e.clip),
+    ['WagonIdle', 'camp_wine_drink_stand_drink'],
+  );
+});
+
 test('gravity: false keeps the body where the script puts it', async () => {
   const { host, output } = hostWith();
   await host.startAll();
