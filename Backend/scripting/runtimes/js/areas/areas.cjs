@@ -43,7 +43,14 @@ const { doorsOfArea } = require('./area_doors.cjs');
 const { AreaKeys } = require('./area_keys.cjs');
 const { loadLevelAreas } = require('./level_areas.cjs');
 const { onMap } = require('../maps/server_maps.cjs');
-const { wallPieces, thicknessOf, DEFAULT_THICKNESS } = require('./area_walls.cjs');
+const {
+  wallPieces,
+  thicknessOf,
+  surfaceOf,
+  surfaceType,
+  DEFAULT_THICKNESS,
+  DEFAULT_SURFACE,
+} = require('./area_walls.cjs');
 
 const areaState = Symbol('kcds.areaState');
 // How far a body must have moved from where it was last checked to be checked again.
@@ -209,6 +216,14 @@ class Areas {
       set wallThickness(value) {
         registry.requireScript(this, 'wallThickness');
         registry.setCollision(this[areaState], { thickness: thicknessOf(value) });
+      }
+      get wallSurface() {
+        const state = this[areaState];
+        return state.wallSurface ?? DEFAULT_SURFACE;
+      }
+      set wallSurface(value) {
+        registry.requireScript(this, 'wallSurface');
+        registry.setCollision(this[areaState], { surface: surfaceOf(value) });
       }
       get enabled() {
         return registry.readable(this) && this[areaState].enabled;
@@ -628,6 +643,7 @@ class Areas {
       floor: this.flagOf(definition.wallBottom, 'wallBottom'),
       ceiling: this.flagOf(definition.wallTop, 'wallTop'),
       thickness: thicknessOf(definition.wallThickness),
+      surface: surfaceOf(definition.wallSurface),
     };
     if (options.collision) {
       wallPieces(geometry, options);
@@ -641,6 +657,7 @@ class Areas {
       floor: state.wallBottom,
       ceiling: state.wallTop,
       thickness: state.wallThickness,
+      surface: state.wallSurface,
     };
   }
 
@@ -651,6 +668,7 @@ class Areas {
       floor: change.floor ?? state.wallBottom,
       ceiling: change.ceiling ?? state.wallTop,
       thickness: change.thickness ?? state.wallThickness,
+      surface: change.surface ?? state.wallSurface,
     };
     if (next.collision) {
       wallPieces(state.geometry, next);
@@ -659,6 +677,7 @@ class Areas {
     state.wallBottom = next.floor;
     state.wallTop = next.ceiling;
     state.wallThickness = next.thickness;
+    state.wallSurface = next.surface;
     this.buildWalls(state);
   }
 
@@ -673,8 +692,9 @@ class Areas {
       return;
     }
     const world = state.dimension ?? EVERY_WORLD;
+    const surface = surfaceType(state.wallSurface);
     for (const piece of wallPieces(state.geometry, this.wallOptions(state))) {
-      state.walls.push(props.spawnWall(piece, world));
+      state.walls.push(props.spawnWall(piece, world, surface));
     }
   }
 
@@ -722,6 +742,7 @@ class Areas {
       wallBottom: collision.floor,
       wallTop: collision.ceiling,
       wallThickness: collision.thickness,
+      wallSurface: collision.surface,
       walls: [],
     };
     this.nextHandle += 1;
@@ -805,6 +826,7 @@ class Areas {
       definition.wallBottom = state.wallBottom;
       definition.wallTop = state.wallTop;
       definition.wallThickness = state.wallThickness;
+      definition.wallSurface = state.wallSurface;
     }
     definition.enabled = state.enabled;
     return definition;

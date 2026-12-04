@@ -61,11 +61,13 @@ void* spawn(const std::string& name, const float position[3], const char* model,
 // Spawns a BasicEntity of that name at the world position showing the mesh: a static mesh (.cgf)
 // as LoadGeometry does, a character (.cdf or .chr) as LoadCharacter, with the material (none: the
 // mesh's own), without physics; null when it could not (a mesh this game cannot load included).
+// Without `cast_shadows` it casts no shadow.
 void* spawn_mesh(const std::string& name, const float position[3], const std::string& model,
-                 const std::string& material);
+                 const std::string& material, bool cast_shadows = true);
 
 // Spawns the same entity as spawn_mesh, but leaves its physics to physicalize.
-void* spawn_solid_mesh(const std::string& name, const float position[3], const std::string& model);
+void* spawn_solid_mesh(const std::string& name, const float position[3], const std::string& model,
+                       bool cast_shadows = true);
 
 // The scale of an entity's mesh (x, y, z), as SetScale; set it before physicalize.
 void set_scale(void* entity, const float scale[3]);

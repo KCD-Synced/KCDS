@@ -340,9 +340,10 @@ bool spawn_params(void* system, const std::string& name, const char* entity_clas
 
 // An entity of the class that casts the sun's shadow (ENTITY_FLAG_CASTSHADOW in its spawn flags,
 // as the level's own objects have it): without it a roof let the sun through onto what stood
-// under it.
+// under it. Without `cast_shadows` it casts none, from the sun or any light: each light that
+// casts shadows draws every caster near it again.
 void* spawn_shadow_caster(const std::string& name, const char* entity_class,
-                          const float position[3]) {
+                          const float position[3], bool cast_shadows = true) {
   void* system = entities();
   alignas(16) std::uint8_t params[kSpawnParamsSize];
   if (!spawn_params(system, name, entity_class, position, params)) {
@@ -350,14 +351,18 @@ void* spawn_shadow_caster(const std::string& name, const char* entity_class,
   }
   std::uint32_t flags = 0;
   std::memcpy(&flags, params + kSpawnFlags, sizeof(flags));
-  flags |= kCastShadowFlag;
+  if (cast_shadows) {
+    flags |= kCastShadowFlag;
+  } else {
+    flags &= ~kCastShadowFlag;
+  }
   std::memcpy(params + kSpawnFlags, &flags, sizeof(flags));
   return at_offset<SpawnEntity>(system, kSpawnEntity)(system, params, true);
 }
 
 // Spawns a BasicEntity showing the mesh with its physics as the game made it.
 void* spawn_mesh_entity(const std::string& name, const float position[3], const std::string& model,
-                        const std::string& material) {
+                        const std::string& material, bool cast_shadows = true) {
   const std::size_t dot = model.rfind('.');
   const std::string extension = dot == std::string::npos ? std::string() : model.substr(dot + 1);
   const bool character =
@@ -366,7 +371,7 @@ void* spawn_mesh_entity(const std::string& name, const float position[3], const 
   if (!character && !mesh) {
     return nullptr;
   }
-  void* prop = spawn_shadow_caster(name, kPropClass, position);
+  void* prop = spawn_shadow_caster(name, kPropClass, position, cast_shadows);
   if (!prop) {
     return nullptr;
   }
@@ -387,16 +392,17 @@ void* spawn_mesh_entity(const std::string& name, const float position[3], const 
 }  // namespace
 
 void* spawn_mesh(const std::string& name, const float position[3], const std::string& model,
-                 const std::string& material) {
-  void* prop = spawn_mesh_entity(name, position, model, material);
+                 const std::string& material, bool cast_shadows) {
+  void* prop = spawn_mesh_entity(name, position, model, material, cast_shadows);
   if (prop) {
     physics_off(prop);
   }
   return prop;
 }
 
-void* spawn_solid_mesh(const std::string& name, const float position[3], const std::string& model) {
-  return spawn_mesh_entity(name, position, model, std::string());
+void* spawn_solid_mesh(const std::string& name, const float position[3], const std::string& model,
+                       bool cast_shadows) {
+  return spawn_mesh_entity(name, position, model, std::string(), cast_shadows);
 }
 
 void set_scale(void* entity, const float scale[3]) {

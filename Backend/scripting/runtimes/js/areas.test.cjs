@@ -606,3 +606,41 @@ test('a catalog entry that cannot be an area is left out', () => {
     0,
   );
 });
+
+test('collision walls are made of the wallSurface asked for', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcds-areas-'));
+  const sent = [];
+  const host = new ResourceHost(root, {
+    entityIds: { first: 4097, count: 2048 },
+    send: (message) => sent.push(message),
+    log: () => {},
+  });
+  await host.startAll();
+  const { Area } = host.api;
+  const walls = () => sent.filter((m) => m.op === 'propSpawn' && m.physics === 'wall');
+  const box = (id, more) => ({
+    id,
+    type: 'box',
+    position: { x: 0, y: 0, z: 0 },
+    min: { x: -1, y: -1, z: 0 },
+    max: { x: 1, y: 1, z: 2 },
+    collision: true,
+    wallBottom: true,
+    ...more,
+  });
+  const plain = Area.create(box('plain'));
+  assert.equal(plain.wallSurface, 'default');
+  assert.ok(walls().length > 0);
+  assert.ok(walls().every((m) => m.surface === 'mat_default'));
+  sent.length = 0;
+  const lid = Area.create(box('lid', { wallSurface: 'wood' }));
+  assert.equal(lid.wallSurface, 'wood');
+  assert.ok(walls().length > 0 && walls().every((m) => m.surface === 'mat_wood'));
+  assert.equal(lid.toJSON().wallSurface, 'wood');
+  sent.length = 0;
+  lid.wallSurface = 'stone';
+  assert.ok(walls().length > 0 && walls().every((m) => m.surface === 'mat_rock'));
+  assert.throws(() => Area.create(box('bad', { wallSurface: 'lava' })), TypeError);
+  assert.throws(() => (lid.wallSurface = 'mat_wood'), TypeError);
+  assert.equal(lid.wallSurface, 'stone');
+});

@@ -589,17 +589,16 @@ bool install(const Natives& given, Logger logger) {
   return true;
 }
 
-// Typed text as page markup: one paragraph per line, the markup characters escaped.
+// Typed text as page markup: one paragraph, its lines broken with <br/> as a text read back is
+// (a paragraph per line stood further apart than the lines of the same text read), the markup
+// characters escaped.
 std::string written_markup(const std::string& text) {
-  std::string out;
+  std::string out = "<paragraph>";
   std::string line;
-  auto flush = [&]() {
-    out += "<paragraph>" + line + "</paragraph>";
-    line.clear();
-  };
   for (char character : text) {
     if (character == '\n') {
-      flush();
+      out += line + "<br/>";
+      line.clear();
     } else if (character == '<') {
       line += "&lt;";
     } else if (character == '>') {
@@ -610,7 +609,7 @@ std::string written_markup(const std::string& text) {
       line += character;
     }
   }
-  flush();
+  out += line + "</paragraph>";
   return out;
 }
 
@@ -623,7 +622,8 @@ void relayout_pages() {
 
 // How long the writing caret is shown, then hidden (ms), as a text field's caret blinks.
 constexpr ULONGLONG kCaretBlinkMs = 530;
-constexpr const char* kCaret = "|";
+// The books' fonts have no "|" (it drew nothing); "_" they draw.
+constexpr const char* kCaret = "_";
 
 // The page written on with the text typed so far, and the caret after it when `caret`: the game's
 // reading draws no caret of its own, so the player sees where the next letter goes.

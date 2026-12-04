@@ -45,6 +45,40 @@ async function started() {
   return { host, output, SmartObject, player, orders, told, finish, press };
 }
 
+test('a press near a placed alchemy table opens it in the player game, not a seat', async () => {
+  const { host, SmartObject, player, orders, press } = await started();
+  const told = [];
+  host.emitToPlayerClient = (id, name, payload) => told.push({ id, name, payload });
+  const table = SmartObject.spawn({
+    blueprint: 'profession/apothecary/alchemyTable',
+    position: [5, 1, 0],
+  });
+  const before = orders().length;
+  // The game's use key also sends the seat keys; at a work place none of them seats the player,
+  // and their game is told to open the table where its station stands.
+  assert.equal(press('use_bed_sit'), true);
+  assert.equal(orders().length, before);
+  assert.deepEqual(told, [
+    {
+      id: 7,
+      name: 'kcds:seat',
+      payload: { op: 'work', kind: 'alchemy', position: { x: 5, y: 1, z: 0 } },
+    },
+  ]);
+  // Out of reach, nothing.
+  player.position = { x: 9, y: 1, z: 0 };
+  told.length = 0;
+  press('use_bed_sit');
+  assert.deepEqual(told, []);
+  assert.equal(host.playerSeats.using.has(player), false);
+  assert.deepEqual(
+    host.objectUses.places(table).map((place) => place.free),
+    [true],
+  );
+  // An NPC still works there (Npc.useObject takes every place).
+  assert.equal(host.objectUses.places(table)[0].category, 'Work');
+});
+
 test('a press of the seat key near a placed bench seats the player with the game fragments', async () => {
   const { host, SmartObject, player, orders, finish, press } = await started();
   const bench = SmartObject.spawn({ blueprint: 'Bench/bench_2places_low', position: [5, 0, 0] });

@@ -82,6 +82,8 @@ std::intptr_t __fastcall fire(void* owners, void* shooter, int kind, float* dire
   }
   firing = Shot{};
   firing.ammo = at<std::array<std::uint8_t, 16>>(ammunition_class, kClassGuid);
+  // Its type, read while the item is surely there (the shot may take the last unit).
+  const void* ammunition_type = at<const void*>(ammunition, 0);
   firing.speed = speed;
   firing.kind = std::uint8_t(kind);
   firing_local = true;
@@ -93,7 +95,7 @@ std::intptr_t __fastcall fire(void* owners, void* shooter, int kind, float* dire
     shots.push_back(firing);
   }
   if (launched) {
-    expect_landing(true, firing.ammo, firing.position);
+    expect_landing(true, firing.ammo, firing.position, ammunition_type);
     if (log_line) {
       // DIAG: where the local player's projectile leaves and points.
       log_line("SHOT local launch pos=(%.2f %.2f %.2f) dir=(%.3f %.3f %.3f) speed=%.1f kind=%d",
@@ -194,6 +196,8 @@ bool replay(void* actor, void* entity, const Shot& shot) {
     }
     return false;
   }
+  // Its type, read before the shot takes it.
+  const void* ammunition_type = at<const void*>(ammunition, 0);
   float position[3];
   float direction[3];
   std::memcpy(position, shot.position, sizeof(position));
@@ -215,7 +219,7 @@ bool replay(void* actor, void* entity, const Shot& shot) {
       at<void*>(expansion, kExpansionWeapon) == weapon) {
     reinterpret_cast<Released>(natives.released)(expansion);
   }
-  expect_landing(false, shot.ammo, shot.position);
+  expect_landing(false, shot.ammo, shot.position, ammunition_type);
   return true;
 }
 

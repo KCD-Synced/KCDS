@@ -5780,3 +5780,128 @@ test('the editor draws what the game did not take again, at most once a second',
   editor.repaintLost();
   assert.equal(refreshed, 2);
 });
+
+test("Props' All folder lists every folder's items with their folder, so a search finds the game doors", () => {
+  const { editor } = setup();
+  editor.api.propMeshes = () => [
+    'objects/manmade/common_fixtures/doors/lvl1_door_a_static.cgf',
+    'objects/manmade/common_furniture/barrels/barrel_a.cgf',
+    'objects/characters/assets/doors/lvl1_door_a_left.cdf',
+    'objects/characters/assets/doors/lvl1_door_a_right.cdf',
+  ];
+  editor.open();
+  editor.useMode('props');
+  // The column starts with All, then the mode's ten folders: none is cut off.
+  const view = editor.dockView();
+  assert.equal(view.folders.length, 11);
+  assert.equal(view.folders[0].label, 'All');
+  assert.equal(view.folders[9].label, 'Game doors');
+  // All counts every folder's items (Yours starts with the texture makers).
+  const each = view.folders.slice(1).reduce((sum, folder) => sum + Number(folder.count), 0);
+  assert.equal(view.folders[0].count, String(each));
+  // A row of the column is a folder: Game doors is the tenth row.
+  editor.pressFolderRow(9);
+  assert.equal(editor.folder, 'game_doors');
+  assert.deepEqual(
+    editor.items().map((item) => item.name),
+    ['lvl1_door_a_left', 'lvl1_door_a_right'],
+  );
+  // The mode's name in the path (allFolders) shows All, whose search looks through every folder.
+  editor.pressFolder(-1);
+  editor.contentQuery = 'lvl1_door_a';
+  const found = editor.items();
+  assert.deepEqual(
+    found.map((item) => [item.name, item.meta]),
+    [
+      ['lvl1_door_a_static', 'Prop · Fixtures and lights'],
+      ['lvl1_door_a_left', 'Prop · Game doors'],
+      ['lvl1_door_a_right', 'Prop · Game doors'],
+    ],
+  );
+  assert.equal(editor.dockView().search, 'lvl1_door_a');
+  editor.contentQuery = '';
+  assert.equal(editor.dockView().search, 'Search all of Props');
+  assert.equal(editor.dockView().folder, 0);
+  // A door found there is armed as from its own folder.
+  editor.pressTile(2);
+  assert.equal(editor.armed.name, 'objects/characters/assets/doors/lvl1_door_a_left.cdf');
+});
+
+test("the dock's folder column scrolls when it is shorter than its folders, by wheel and bar", () => {
+  const { Shell, DOCK } = require('../../../../Client/resources/architect/shell.cjs');
+  const { LAYOUT } = require('../../../../Client/resources/architect/theme.cjs');
+  const pointer = { x: 0, y: 0 };
+  const clip = () => ({
+    set() {},
+    draw: () => true,
+    on() {},
+    get: (name) => {
+      if (name === '_xmouse') {
+        return pointer.x;
+      }
+      return name === '_ymouse' ? pointer.y : 0;
+    },
+    createClip: () => clip(),
+  });
+  const pressed = [];
+  const handlers = new Proxy(
+    {
+      folder: (row) => pressed.push(['folder', row]),
+      allFolders: () => pressed.push(['all']),
+    },
+    { get: (target, name) => target[name] ?? (() => {}) },
+  );
+  const shell = new Shell({ createClip: clip }, handlers, {}, () => {});
+  shell.build();
+  const fit = Math.floor((LAYOUT.dock.height - DOCK.folders - 6) / DOCK.folderRow);
+  const folders = Array.from({ length: fit + 3 }, (_, index) => ({
+    label: `Folder ${index}`,
+    count: '1',
+  }));
+  const dock = {
+    tab: 0,
+    tabs: ['Content', 'History', 'Issues'],
+    folders,
+    folder: 0,
+    crumb: 'Props   ›   All',
+    crumbWidth: 100,
+    crumbModeWidth: 50,
+    chip: 'All 1',
+    search: 'Search all of Props',
+    query: false,
+    typing: false,
+    pager: ['<<', '1 / 1', '>>'],
+    tiles: [],
+    tile: -1,
+    history: [],
+  };
+  shell.runs = [];
+  shell.pictures = [];
+  shell.renderDock(dock);
+  assert.equal(shell.folderTotal, fit + 3);
+  const rowY = (row) => DOCK.folders + row * DOCK.folderRow + 5;
+  shell.pressDock(40, rowY(fit - 1));
+  assert.deepEqual(pressed.at(-1), ['folder', fit - 1]);
+  // The wheel over the column (toward you) scrolls it down to its last rows.
+  pointer.x = 40;
+  pointer.y = rowY(2);
+  shell.lastView = { dock };
+  shell.render = function render(view) {
+    this.runs = [];
+    this.renderDock(view.dock);
+  };
+  assert.equal(shell.wheel(-10), true);
+  assert.equal(shell.folderFrom, 3);
+  shell.pressDock(40, rowY(fit - 1));
+  assert.deepEqual(pressed.at(-1), ['folder', fit + 2]);
+  // The bar's upper part pages back up.
+  shell.pressDock(DOCK.nav - 5, DOCK.folders + 2);
+  assert.equal(shell.folderFrom, 0);
+  // A folder chosen out of sight is scrolled into it.
+  shell.renderDock({ ...dock, folder: fit + 2 });
+  assert.equal(shell.folderFrom, 3);
+  // The mode's name in the path shows All.
+  const { tiles } = DOCK;
+  shell.pressDock(tiles.x + 10, DOCK.top + 10);
+  assert.deepEqual(pressed.at(-1), ['all']);
+});

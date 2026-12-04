@@ -3,6 +3,8 @@ option(KCD2S_BUILD_GAME_CLIENT "Build native experimental multiplayer adapter" O
 if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.material_capacity TARGET test_runtime_material_capacity
     SOURCES characters/tests/material_capacity_test.cpp)
+  kcd2s_add_test(NAME runtime.interior_rooms TARGET test_runtime_interior_rooms
+    SOURCES prefabs/tests/interior_rooms_test.cpp prefabs/interior_rooms.cpp)
   kcd2s_add_test(NAME runtime.feature_capacity TARGET test_runtime_feature_capacity
     SOURCES characters/tests/feature_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.pipeline_metrics TARGET test_runtime_pipeline_metrics
@@ -11,6 +13,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/horse_riders_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.ranged_landings TARGET test_runtime_ranged_landings
     SOURCES ranged/tests/landings_test.cpp ranged/landings.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.stash_lock_view TARGET test_runtime_stash_lock_view
+    SOURCES stash/tests/lock_view_test.cpp)
+  kcd2s_add_test(NAME runtime.campaign_script_blocks TARGET test_runtime_campaign_script_blocks
+    SOURCES campaign/tests/script_blocks_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
@@ -82,9 +88,14 @@ if(KCD2S_BUILD_TESTS)
     SOURCES logging/tests/log_files_test.cpp logging/log_files.cpp)
   kcd2s_add_test(NAME runtime.cgf_proxies TARGET test_runtime_cgf_proxies
     SOURCES props/tests/cgf_proxies_test.cpp props/cgf_proxies.cpp)
+  # The surface type names an area wall's material takes (props).
+  kcd2s_add_test(NAME runtime.wall_materials TARGET test_runtime_wall_materials
+    SOURCES props/tests/wall_materials_test.cpp)
   # Where a gliding prop is along its glide or path (props).
   kcd2s_add_test(NAME runtime.glide_path TARGET test_runtime_glide_path
     SOURCES props/tests/glide_path_test.cpp props/glide_path.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.props_shadow_model TARGET test_runtime_props_shadow_model
+    SOURCES props/tests/shadow_model_test.cpp)
   kcd2s_add_test(NAME runtime.layer_catalog TARGET test_runtime_layer_catalog
     SOURCES level/tests/layer_catalog_test.cpp level/layer_catalog.cpp)
   kcd2s_add_test(NAME runtime.zip_read TARGET test_runtime_zip_read
@@ -143,6 +154,8 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.local_body TARGET test_runtime_local_body
     SOURCES local_player/local_body_test.cpp local_player/local_body.cpp
     LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.smart_object_floors TARGET test_runtime_smart_object_floors
+    SOURCES smart_objects/floor_reach_test.cpp)
   kcd2s_add_test(NAME runtime.max_column_movie TARGET test_runtime_max_column_movie
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
@@ -524,6 +537,9 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            testing/navmesh_probe.cpp
                                            testing/terrain_probe.cpp testing/dialog_cancel.cpp
                                            prefabs/game_prefabs.cpp prefabs/local_prefabs.cpp
+                                           prefabs/prefab_links.cpp
+                                           prefabs/prefab_interiors.cpp
+                                           prefabs/interior_rooms.cpp
                                            terrain/terrain_edits.cpp terrain/terrain_ops.cpp
                                            vegetation/local_vegetation.cpp
                                            collision/local_collision.cpp
@@ -619,7 +635,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            combat/combat_identity.cpp combat/defence.cpp
                                            combat/combat_input.cpp combat/melee_contacts.cpp
                                            combat/targetable.cpp combat/takedowns.cpp
-                                           combat/women_targets.cpp
+                                           combat/women_targets.cpp combat/sync_partner_guard.cpp
                                            combat/held_hits.cpp combat/held_harm.cpp
                                            combat/native_actions.cpp
                                            combat/attack_factory.cpp
@@ -667,6 +683,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            inventory/inventory_install.cpp
                                            appearance/appearance_install.cpp
                                            ground/ground_install.cpp hud/notices_install.cpp
+                                           campaign/campaign_scripts.cpp
                                            carry/body_carry_install.cpp
                                            replicas/replica_guards_install.cpp
                                            ranged/aim_install.cpp
@@ -947,7 +964,9 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # The level's graves, dug out and filled in step with the server (graves).
   target_sources(kcd2s-game-client PRIVATE graves/graves.cpp)
   # The smart objects scripts place, the game's prefabs built natively (smart_objects).
-  target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp)
+  target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp
+                                           smart_objects/floor_reach.cpp
+                                           smart_objects/nested_prefabs.cpp)
   # The server's level edits: level entities and brushes hidden or moved (level).
   target_sources(kcd2s-game-client PRIVATE level/level_edits.cpp level/story_layers.cpp
                                            level/layer_catalog.cpp level/model_parts.cpp)
@@ -1002,6 +1021,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            inventory/item_overrides.cpp inventory/equipped_weight.cpp
                                            inventory/max_column.cpp inventory/row_names.cpp
                                            inventory/worn_item_aging.cpp
+                                           inventory/no_player_inventory.cpp
                                            inventory/max_column_movie.cpp
                                            inventory/inventory_use.cpp inventory/quickslots.cpp
                                            inventory/item_actions.cpp
@@ -1022,7 +1042,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # The quests the server writes into the journal (quests).
   target_sources(kcd2s-game-client PRIVATE quests/quests.cpp quests/journal.cpp)
   target_sources(kcd2s-game-client PRIVATE crafting/recipe_tables.cpp)
-  target_sources(kcd2s-game-client PRIVATE crafting/workpiece_guard.cpp)
+  target_sources(kcd2s-game-client PRIVATE crafting/workpiece_guard.cpp crafting/book_slot.cpp)
   # A server's own table patches (perks, a mod's items and clothing), read with the game's
   # tables at its next start (startup_tables).
   target_sources(kcd2s-game-client PRIVATE startup_tables/startup_tables.cpp
@@ -1048,6 +1068,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE props/placed_props.cpp props/prop_physics.cpp
                                            props/model_collision.cpp props/cgf_proxies.cpp
                                            props/prop_ledges.cpp props/glide_path.cpp
+                                           props/wall_materials.cpp
                                            vfx/placed_effects.cpp
                                            vfx/local_effects.cpp)
   # The point lights the server and the client scripts place (lights).

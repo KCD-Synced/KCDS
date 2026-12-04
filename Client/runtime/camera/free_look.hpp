@@ -38,9 +38,10 @@ void install(const FreeLookNatives& natives, Logger logger);
 // with the body when the body is turned, as it is by a moving cart. behind: the third person's view
 // of a seated player, turning all the way round the body, not stopped by the cart, and kept above
 // the ground. paused: another camera lies over this one (a scripted shot, NoClip) and comes back
-// to it when it ends; nothing changes until then.
+// to it when it ends; nothing changes until then. covered: a game screen lies over the world (the
+// map, the inventory); a look it ends comes back after it with the field of view and turn it had.
 void keep(void* local_entity, bool wanted, bool in_world, bool hold_controls = true,
-          bool behind = false, bool paused = false);
+          bool behind = false, bool paused = false, bool covered = false);
 
 bool active();
 

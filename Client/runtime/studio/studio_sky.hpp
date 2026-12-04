@@ -3,7 +3,7 @@
 // clock stopped at the hour, the game's weather preset held, its rain strength).
 //
 //   { op: 'studioSky', hour, preset, rain }   from the editor: hour 0 to 24, the game's preset
-//                                             name ('cloudless_sunny', 'overcast_rain', ...),
+//                                             name ('cloudless_sunny', 'foggy_storm', ...),
 //                                             rain 0 to 1
 //
 // handle_runtime_message: any thread; tick: engine thread.

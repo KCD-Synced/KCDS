@@ -22,6 +22,7 @@
 #include "defence.hpp"
 #include "held_hits.hpp"
 #include "hit_feedback.hpp"
+#include "sync_partner_guard.hpp"
 #include "women_targets.hpp"
 #include "melee_contacts.hpp"
 #include "native_actions.hpp"
@@ -563,6 +564,8 @@ DWORD install_combat_input_hooks(const StartupTargets& targets) {
   // Women players are lock-on targets (combat/women_targets.hpp); without it the lock-on only
   // leaves them out, as before.
   install_women_targets();
+  // A synced action whose partner is gone ends instead of crashing (combat/sync_partner_guard.hpp).
+  install_sync_partner_guard();
   return 0;
 }
 

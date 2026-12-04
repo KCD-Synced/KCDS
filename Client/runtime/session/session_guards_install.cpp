@@ -14,6 +14,7 @@
 #include "../hud/character_stats/character_stats.hpp"
 #include "../hud/monologue.hpp"
 #include "../hud/story_cutscenes.hpp"
+#include "../inventory/no_player_inventory.hpp"
 #include "../inventory/worn_item_aging.hpp"
 #include "../replicas/replica_removal.hpp"
 #include "MinHook.h"
@@ -93,6 +94,15 @@ void install_session_guards() {
                        "73 E8 0F 57 C0 49 89 7B E0 33 DB 4D 89 63"),
         log);
     log("INVENTORY worn-item aging %s", guarded ? "guarded" : "unguarded");
+  }
+  // An actor's inventory getter, guarded against no actor (a quest item taken with no player).
+  {
+    const bool guarded = kcds::runtime::inventory::no_player_inventory::install(
+        resolve_unique("ActorInventory",
+                       "48 83 EC 28 48 8B 89 68 06 00 00 33 C0 48 85 C9 74 09 48 8B 01 FF 90 20 "
+                       "04 00 00 48 83 C4 28 C3"),
+        log);
+    log("INVENTORY quest items with no player %s", guarded ? "guarded" : "unguarded");
   }
   // Optional: without it, restore_local_ui() still rebinds after a remote removal.
   auto client_player_unbind = resolve_unique(

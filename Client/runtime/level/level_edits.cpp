@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "MinHook.h"
+#include "../branding/loading_tail.hpp"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
 #include "../terrain/merged_grass.hpp"
@@ -332,6 +333,8 @@ struct LayerEdit {
   ULONGLONG next_try = 0;
 };
 std::map<std::uint32_t, LayerEdit> layer_edits;
+// Whether the hold of the layer edits during the loading screen's preload was logged.
+bool layers_held = false;
 
 // Where the level had the objects (not vegetation) the edits hid or moved: their smart objects are
 // not to be used (blocks_smart_object). Rebuilt when the edits change; read on any thread.
@@ -1679,6 +1682,18 @@ void apply_colliders(ULONGLONG now) {
 }
 
 void apply_layers(ULONGLONG now) {
+  // A layer switched while the game's loading screen preloads the level's textures keeps that
+  // screen up for about 50 s; the switch waits until the preload is over.
+  if (kcds::runtime::branding::loading_tail::preloading()) {
+    const bool waiting = std::any_of(layer_edits.begin(), layer_edits.end(),
+                                     [](const auto& entry) { return !entry.second.applied; });
+    if (!layers_held && waiting && log_line) {
+      layers_held = true;
+      log_line("LEVEL layer edits held until the loading screen's preload ends");
+    }
+    return;
+  }
+  layers_held = false;
   for (auto& [id, edit] : layer_edits) {
     if (edit.applied || now < edit.next_try) {
       continue;

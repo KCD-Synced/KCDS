@@ -324,20 +324,32 @@ function physicsFieldsOf(kind) {
 }
 
 // The studio's sky (studio/studio_sky.hpp: { op: 'studioSky', hour, preset, rain }): the game's
-// weather presets the studio offers.
+// weather presets the studio offers, by the names the game's weather knows (a name it does not know
+// leaves the sky as it was).
 const WEATHERS = Object.freeze([
   { preset: 'cloudless_sunny', label: 'Clear' },
-  { preset: 'overcast_rain', label: 'Overcast, rain' },
-  { preset: 'storm', label: 'Storm' },
+  { preset: 'semicloudy_clear', label: 'Some clouds' },
+  { preset: 'cloudy_no_rain', label: 'Overcast' },
+  { preset: 'foggy_no_rain', label: 'Fog' },
+  { preset: 'cloudy_frequent_showers', label: 'Showers' },
+  { preset: 'foggy_storm', label: 'Storm, rain' },
+  { preset: 'storm_no_rain', label: 'Storm, dry' },
 ]);
+
+// Names the studio once offered that the game's weather does not know, and the presets meant.
+const RENAMED_WEATHERS = Object.freeze({
+  overcast_rain: 'cloudy_frequent_showers',
+  storm: 'foggy_storm',
+});
 
 function skyOf(given) {
   const hour = Number(given?.hour);
   const rain = Number(given?.rain);
-  const known = WEATHERS.some((one) => one.preset === given?.preset);
+  const preset = RENAMED_WEATHERS[given?.preset] ?? given?.preset;
+  const known = WEATHERS.some((one) => one.preset === preset);
   return {
     hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 12,
-    preset: known ? given.preset : WEATHERS[0].preset,
+    preset: known ? preset : WEATHERS[0].preset,
     rain: Number.isFinite(rain) ? Math.min(1, Math.max(0, Math.round(rain * 10) / 10)) : 0,
   };
 }

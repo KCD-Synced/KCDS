@@ -306,6 +306,18 @@ const STORY = Object.freeze({
   level: { x: 1424, width: 140 },
 });
 const FOLDER_ROWS = 8;
+// The folder column's scroll bar at its right edge.
+const FOLDER_BAR = Object.freeze({ width: 6, gap: 4 });
+
+// How many folder rows the dock's left column shows at its height now (at least one).
+function folderRowsFit() {
+  return Math.max(1, Math.floor((LAYOUT.dock.height - DOCK.folders - 6) / DOCK.folderRow));
+}
+
+// The first folder row shown, kept so the last rows fill the column.
+function folderStart(from, total) {
+  return Math.max(0, Math.min(from, total - folderRowsFit()));
+}
 // The most drawing commands one NativeUI draw call takes (1024), less the clear, and the commands
 // a shape starts with (where a long drawing may be cut).
 const DRAW_PART = 1000;
@@ -457,6 +469,11 @@ class Shell {
     this.customDock = false;
     // The first Details row shown (scrolled with the footer's buttons and the mouse wheel).
     this.detailFrom = 0;
+    // The first folder row shown in the dock's left column (scrolled with the wheel and its bar),
+    // how many folders there are and which one was chosen last drawn.
+    this.folderFrom = 0;
+    this.folderTotal = 0;
+    this.folderChosen = -1;
     // What each panel draws now, and the text sent last, so only changes are sent.
     this.shown = new Map();
     // A drawing or a panel's place the game did not take (it answers nothing while it is busy,
@@ -926,6 +943,27 @@ class Shell {
     this.handlers.detail(this.detailFrom + row, side);
   }
 
+  // The folder scroll bar's thumb: its top (dock y) and height.
+  folderThumb() {
+    const fit = folderRowsFit();
+    const total = Math.max(1, this.folderTotal);
+    const track = fit * DOCK.folderRow;
+    const size = Math.max(20, Math.round((track * Math.min(fit, total)) / total));
+    const travel = track - size;
+    const at = DOCK.folders + Math.round((travel * this.folderFrom) / Math.max(1, total - fit));
+    return { at, size };
+  }
+
+  // Scrolls the dock's folder rows by `step` rows and draws them again.
+  scrollFolders(step) {
+    const before = this.folderFrom;
+    this.folderFrom = folderStart(this.folderFrom + step, this.folderTotal);
+    if (this.folderFrom !== before && this.lastView) {
+      this.render(this.lastView);
+    }
+    return this.folderFrom !== before;
+  }
+
   // Scrolls the Details rows by `step` rows and draws them again.
   scrollDetails(step) {
     const total = this.detailTotal ?? 0;
@@ -969,9 +1007,22 @@ class Shell {
       if (this.dockTab >= 3) {
         return;
       }
+      if (py < DOCK.folders) {
+        return;
+      }
+      const fit = folderRowsFit();
+      if (this.folderTotal > fit && px >= DOCK.nav - FOLDER_BAR.width - FOLDER_BAR.gap * 2) {
+        // The scroll bar: a press above its thumb goes up a page, below it down a page.
+        const thumb = this.folderThumb();
+        const step = py < thumb.at ? -fit : fit;
+        if (py < thumb.at || py >= thumb.at + thumb.size) {
+          this.scrollFolders(step);
+        }
+        return;
+      }
       const row = Math.floor((py - DOCK.folders) / DOCK.folderRow);
-      if (py >= DOCK.folders && row < FOLDER_ROWS) {
-        handlers.folder(row);
+      if (row < fit && this.folderFrom + row < this.folderTotal) {
+        handlers.folder(this.folderFrom + row);
       }
       return;
     }
@@ -988,8 +1039,12 @@ class Shell {
       return;
     }
     if (py < DOCK.tiles.y - 4) {
-      const { search, pager } = dockPlaces();
-      if (px >= search.x && px < search.x + search.width) {
+      const { search, pager, tiles: start } = dockPlaces();
+      const crumbMode = this.crumbModeWidth ?? 0;
+      if (px >= start.x && px < start.x + crumbMode && py >= DOCK.top) {
+        // The mode's name in the path: every folder of the mode at once.
+        handlers.allFolders?.();
+      } else if (px >= search.x && px < search.x + search.width) {
         handlers.contentSearch();
       } else if (px >= pager.x && px < pager.x + 120) {
         handlers.page(-1);
@@ -1450,6 +1505,19 @@ class Shell {
       const step = Math.sign(notches) * Math.max(1, Math.round(Math.abs(notches)));
       return notches !== 0 && this.scrollMapList(-step);
     }
+    // Over the dock's folder column: its folders scroll when they are more than it shows.
+    const inDock = this.dockPointer();
+    const overFolders =
+      inDock &&
+      !this.customDock &&
+      !dockFolded() &&
+      inDock.x >= 0 &&
+      inDock.x < DOCK.nav &&
+      inDock.y >= DOCK.folders &&
+      inDock.y < LAYOUT.dock.height;
+    if (overFolders && notches !== 0 && this.folderTotal > folderRowsFit()) {
+      return this.scrollFolders(-Math.sign(notches) * Math.max(1, Math.round(Math.abs(notches))));
+    }
     const pointer = this.detailsPointer();
     const area = LAYOUT.details;
     const over =
@@ -1640,22 +1708,46 @@ class Shell {
         bold: true,
       });
     }
-    if (dock.tab < 3 && dock.folder >= 0) {
-      const y = DOCK.folders + dock.folder * DOCK.folderRow;
-      commands.push(...box(0, y, DOCK.nav, DOCK.folderRow, COLORS.chosen));
+    // The folders, as many as the column's height shows from folderFrom on: a column too short
+    // for them all scrolls (wheel, scroll bar), and a newly chosen folder is scrolled into sight.
+    const folders = dock.tab < 3 ? dock.folders : [];
+    const fit = folderRowsFit();
+    this.folderTotal = folders.length;
+    if (dock.folder !== this.folderChosen) {
+      this.folderChosen = dock.folder;
+      if (dock.folder >= 0 && dock.folder < this.folderFrom) {
+        this.folderFrom = dock.folder;
+      } else if (dock.folder >= this.folderFrom + fit) {
+        this.folderFrom = dock.folder - fit + 1;
+      }
     }
-    (dock.tab < 3 ? dock.folders : []).forEach((folder, index) => {
-      const y = top + DOCK.folders + index * DOCK.folderRow;
+    this.folderFrom = folderStart(this.folderFrom, folders.length);
+    const scrolled = folders.length > fit;
+    const rowWidth = scrolled ? DOCK.nav - FOLDER_BAR.width - FOLDER_BAR.gap * 2 : DOCK.nav;
+    if (dock.tab < 3 && dock.folder >= this.folderFrom && dock.folder < this.folderFrom + fit) {
+      const y = DOCK.folders + (dock.folder - this.folderFrom) * DOCK.folderRow;
+      commands.push(...box(0, y, rowWidth, DOCK.folderRow, COLORS.chosen));
+    }
+    folders.slice(this.folderFrom, this.folderFrom + fit).forEach((folder, row) => {
+      const index = this.folderFrom + row;
+      const y = top + DOCK.folders + row * DOCK.folderRow;
       const chosen = index === dock.folder;
       this.text(left + 22, y, 170, DOCK.folderRow, folder.label, {
         color: chosen ? 0xffffff : COLORS.text,
       });
-      this.text(left + 170, y, 70, DOCK.folderRow, folder.count, {
+      this.text(left + rowWidth - 82, y, 70, DOCK.folderRow, folder.count, {
         size: TEXT.small,
         color: COLORS.faint,
         align: 'r',
       });
     });
+    if (scrolled) {
+      const x = DOCK.nav - FOLDER_BAR.width - FOLDER_BAR.gap;
+      const thumb = this.folderThumb();
+      commands.push(...box(x, DOCK.folders, FOLDER_BAR.width, fit * DOCK.folderRow, FIELD));
+      commands.push(...box(x, thumb.at, FOLDER_BAR.width, thumb.size, COLORS.border));
+    }
+    this.crumbModeWidth = content ? dock.crumbModeWidth ?? 0 : 0;
     if (content) {
       const searchLine = dock.typing ? COLORS.accent : COLORS.border;
       commands.push(

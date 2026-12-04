@@ -302,6 +302,28 @@ test('Prop.spawn builds a game prefab by its path or name, static and at its own
   assert.equal(output.filter((e) => e.op === 'propDestroy').at(-1).id, house.id);
 });
 
+test('Prop.spawn: a mesh with castShadows false casts no shadow', async () => {
+  const { host, output } = hostWith('');
+  await host.startAll();
+  const { Prop } = host.makeAPI();
+  const lastSpawn = () => output.filter((e) => e.op === 'propSpawn').at(-1);
+  const plain = Prop.spawn(BARREL, {}, {}, 1, 'none');
+  assert.equal(plain.castShadows, true);
+  assert.equal(lastSpawn().model, plain.model);
+  // The options in place of the physics name: the mark after the mesh's path.
+  const quiet = Prop.spawn(BARREL, {}, {}, 1, { physics: 'none', castShadows: false });
+  assert.equal(quiet.castShadows, false);
+  assert.equal(quiet.physics, 'none');
+  assert.equal(quiet.model, plain.model);
+  assert.equal(lastSpawn().model, `${plain.model};noshadow`);
+  // Without physics in them, static as the default; castShadows true is as without it.
+  const solid = Prop.spawn(BARREL, {}, {}, 1, { castShadows: true });
+  assert.equal(solid.physics, 'static');
+  assert.equal(lastSpawn().model, plain.model);
+  assert.throws(() => Prop.spawn(BARREL, {}, {}, 1, { castShadows: 'no' }), TypeError);
+  assert.throws(() => Prop.spawn(BARREL, {}, {}, 1, { physics: 'bouncy' }), RangeError);
+});
+
 test('Prop.spawn builds a game prefab without its doors when asked', async () => {
   const { host, output } = hostWith('');
   await host.startAll();
@@ -318,8 +340,8 @@ test('Prop.spawn builds a game prefab without its doors when asked', async () =>
     output.filter((e) => e.op === 'propSpawn').at(-1).model,
     'prefab:551ac3b8-8105-42b8-93c0-6541cf948ddf',
   );
-  // Options are for prefabs; a mesh takes its physics.
-  assert.throws(() => Prop.spawn(BARREL, {}, {}, 1, { doors: false }), RangeError);
+  // doors is a prefab's option; a mesh takes { physics, castShadows }.
+  assert.throws(() => Prop.spawn(BARREL, {}, {}, 1, { doors: false }), TypeError);
   assert.throws(
     () => Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', {}, {}, 1, { doors: 'no' }),
     TypeError,

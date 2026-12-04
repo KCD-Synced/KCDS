@@ -8,6 +8,7 @@
 #include <tuple>
 
 #include "../attach/player_attach.hpp"
+#include "../campaign/campaign_scripts.hpp"
 #include "../animation/animation_capture.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/upper_body.hpp"
@@ -320,6 +321,9 @@ void frame() {
   kcds::runtime::npcs::set_level_people(world.level_people);
   // Horses kept from galloping in towns, or not (server.json horseTownLimit).
   kcds::runtime::riding::town_gait::set_limited(world.horse_town_limit);
+  // The game's own scripts the server keeps from starting (server.json blockedScripts), before
+  // the level starts them.
+  kcds::runtime::campaign::set_blocked(world.blocked_scripts);
   // NPCs far from the player walk with their animation in every world (the camera observes).
   kcds::runtime::npcs::keep_camera_observer();
   // A stuck NPC's walk is not ended with a jump that only this game's camera did not see.

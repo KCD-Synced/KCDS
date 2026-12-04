@@ -13,6 +13,8 @@
 
 #include "../core/natives.hpp"
 #include "../props/prop_entity.hpp"
+#include "prefab_interiors.hpp"
+#include "prefab_links.hpp"
 
 // After windows.h.
 #include "MinHook.h"
@@ -143,6 +145,8 @@ FindTemplate find_template = nullptr;
 std::uint8_t** game_global = nullptr;
 // How many prefabs spawn built (builds()).
 std::uint64_t built_count = 0;
+// While spawn builds a prefab (building()): the entities the game makes then are the prefab's.
+int building_depth = 0;
 // The prefabs each template held, taken out of it before it was first built (the game's builder
 // refuses a template that holds another prefab); by template GUID.
 std::map<std::string, std::vector<Nested>> nested_of;
@@ -615,6 +619,19 @@ void spawn_nested(const std::string& name, const std::string& guid_text, const f
   }
 }
 
+// Takes down the nested prefabs built for a prefab (removed, or its own template failed to build).
+void remove_nested(const std::string& name) {
+  const auto inner = inner_names.find(name);
+  if (inner == inner_names.end()) {
+    return;
+  }
+  const std::vector<std::string> names = inner->second;
+  inner_names.erase(inner);
+  for (const std::string& inner_name : names) {
+    remove(inner_name);
+  }
+}
+
 }  // namespace
 
 bool install(Logger logger) {
@@ -641,6 +658,8 @@ bool install(Logger logger) {
   }
   const bool found = read_guid && spawner && game_global && delete_prefab && builder &&
                      find_runtime && registry && find_template;
+  links::install(logger);
+  interiors::install(logger);
   if (log_line) {
     log_line("PREFABS game prefabs %s", found ? "found" : "not found");
   }
@@ -670,10 +689,18 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   if (!prefab_manager || !builder || !read_guid(guid_text.c_str(), &guid)) {
     return false;
   }
-  hiding_nested = read_nested(guid_text, guid) || decal_templates.count(guid_text) != 0;
+  const bool has_nested = read_nested(guid_text, guid);
+  // The nested prefabs first: a city house's clip volumes are in them, and the engine gives a
+  // light, probe or fog volume to the clip volume it stands in when it registers; built after
+  // them, the house's own lights and probes lit its rooms as if they were outdoors.
+  if (has_nested) {
+    spawn_nested(name, guid_text, position, rotation, depth, doors);
+  }
+  hiding_nested = has_nested || decal_templates.count(guid_text) != 0;
   std::uint8_t* built = builder(prefab_manager, &guid);
   hiding_nested = false;
   if (!built) {
+    remove_nested(name);
     if (log_line) {
       log_line("PREFABS %s: template %s unknown or not buildable", name.c_str(), guid_text.c_str());
     }
@@ -681,9 +708,16 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   }
   const int fixed = fix_saturated_flags(built);
   name_entities(built, name);
+  // The links among its entities (a city house's AreaUnion and its rooms), before they start.
+  std::uint8_t* found_template = find_template(registry(), &guid);
+  void* objects =
+      found_template ? *reinterpret_cast<void**>(found_template + kTemplateObjects) : nullptr;
+  const int linked = links::add(built, objects);
+  interiors::add(name, objects, position, rotation);
   entity::remove(name);
   void* holder = entity::spawn_class_with(name, kPrefabClass, position, rotation, {});
   if (!holder) {
+    remove_nested(name);
     return false;
   }
   const std::uint32_t id = entity_id(holder);
@@ -693,12 +727,12 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   if (log_line) {
     log_line(
         "PREFABS %s: template %s built at %.1f %.1f %.1f turn %.2f %.2f %.2f %.2f (entity %u, "
-        "%d brushes solid, %d flags fixed)",
+        "%d brushes solid, %d flags fixed, %d links)",
         name.c_str(), guid_text.c_str(), position[0], position[1], position[2], rotation[0],
-        rotation[1], rotation[2], rotation[3], id, solid, fixed);
+        rotation[1], rotation[2], rotation[3], id, solid, fixed, linked);
   }
-  if (runtime) {
-    spawn_nested(name, guid_text, position, rotation, depth, doors);
+  if (!runtime) {
+    remove_nested(name);
   }
   return runtime != nullptr;
 }
@@ -707,7 +741,9 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
 
 bool spawn(const std::string& name, const std::string& guid, const float position[3],
            const float rotation[4], bool doors) {
+  ++building_depth;
   const bool built = spawn_at(name, guid, position, rotation, 0, doors);
+  --building_depth;
   if (built) {
     ++built_count;
   }
@@ -718,15 +754,13 @@ std::uint64_t builds() {
   return built_count;
 }
 
+bool building() {
+  return building_depth > 0;
+}
+
 void remove(const std::string& name) {
-  const auto inner = inner_names.find(name);
-  if (inner != inner_names.end()) {
-    const std::vector<std::string> names = inner->second;
-    inner_names.erase(inner);
-    for (const std::string& inner_name : names) {
-      remove(inner_name);
-    }
-  }
+  remove_nested(name);
+  interiors::remove(name);
   void* holder = entity::find(name);
   void* prefab_manager = manager();
   if (holder && prefab_manager && delete_prefab) {

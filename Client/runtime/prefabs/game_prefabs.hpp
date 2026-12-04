@@ -51,6 +51,10 @@ bool spawn(const std::string& name, const std::string& guid, const float positio
 // it stood can be looked for again when this grows.
 std::uint64_t builds();
 
+// Whether spawn is building a prefab right now: an entity the game makes meanwhile (a pot's
+// ladle, the cups on a table) belongs to the placed prefab, not to the level.
+bool building();
+
 // Takes away the prefab built as `name` and its entity; nothing when there is none.
 void remove(const std::string& name);
 

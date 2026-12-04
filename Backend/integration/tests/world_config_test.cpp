@@ -112,3 +112,47 @@ KCD2S_TEST(world_config, carries_whether_horses_are_kept_slow_in_towns) {
   KCD2S_CHECK(out.level_people);
   KCD2S_CHECK(out.reveal_map);
 }
+KCD2S_TEST(world_config, carries_the_blocked_scripts_after_the_map) {
+  WorldConfig c;
+  WorldConfig out;
+  // None: laid out as before, without the flag.
+  const auto plain = encode_world_config(c);
+  KCD2S_CHECK((plain[5] & kWorldBlockedScripts) == 0);
+  KCD2S_CHECK(plain.size() == 7 + c.map.size());
+  KCD2S_CHECK(decode_world_config(plain, out));
+  KCD2S_CHECK(out.blocked_scripts.empty());
+
+  c.map = "kutnohorsko";
+  c.blocked_scripts = {"kutnohorsko::tarasMura", "kutnohorsko::eventPlaces::ksta_tarasMura1"};
+  const auto encoded = encode_world_config(c);
+  KCD2S_CHECK((encoded[5] & kWorldBlockedScripts) != 0);
+  KCD2S_CHECK(decode_world_config(encoded, out));
+  KCD2S_CHECK(out.map == "kutnohorsko");
+  KCD2S_CHECK(out.blocked_scripts == c.blocked_scripts);
+
+  // Cut short, or with bytes left over, it is refused.
+  auto shorter = encoded;
+  shorter.pop_back();
+  KCD2S_CHECK(!decode_world_config(shorter, out));
+  auto longer = encoded;
+  longer.push_back('x');
+  KCD2S_CHECK(!decode_world_config(longer, out));
+  // The flag with no list after the map is refused too.
+  auto empty_list = plain;
+  empty_list[5] |= kWorldBlockedScripts;
+  KCD2S_CHECK(!decode_world_config(empty_list, out));
+}
+KCD2S_TEST(world_config, a_blocked_script_is_a_module_path) {
+  WorldConfig c;
+  c.blocked_scripts = {"kutnohorsko::tarasMura"};
+  KCD2S_CHECK(valid_world_config(c));
+  c.blocked_scripts = {"../Quests"};
+  KCD2S_CHECK(!valid_world_config(c));
+  KCD2S_CHECK(encode_world_config(c).empty());
+  c.blocked_scripts = {""};
+  KCD2S_CHECK(!valid_world_config(c));
+  c.blocked_scripts = {std::string(kLongestScriptPath + 1, 'a')};
+  KCD2S_CHECK(!valid_world_config(c));
+  c.blocked_scripts.assign(kMostBlockedScripts + 1, "a");
+  KCD2S_CHECK(!valid_world_config(c));
+}

@@ -17,6 +17,7 @@
 #include "../replicas/motion_capture.hpp"
 #include "../weapons/drawn_weapons.hpp"
 #include "alchemy.hpp"
+#include "book_slot.hpp"
 #include "emitters.hpp"
 #include "grinding.hpp"
 #include "hand_effects.hpp"
@@ -192,6 +193,16 @@ void install_crafting(const kcds::runtime::props::Natives& natives) {
   alchemy.log = log;
   log("ALCHEMY %s",
       kcds::runtime::crafting::alchemy::install(alchemy) ? "installed" : "unavailable");
+  // The minigame's placing of a table's thing at its helper: one the model lacks is skipped.
+  log("ALCHEMY book slot %s",
+      kcds::runtime::crafting::book_slot::install(
+          resolve_unique("AlchemyPlaceAtSlot",
+                         "48 8B C4 48 89 58 08 48 89 70 10 48 89 78 18 4C 89 70 20 55 48 8D 68 "
+                         "E8 48 81 EC 10 01 00 00 44 8B 05 ?? ?? ?? ?? 4C 8B F1 0F 29 70 E8 48 "
+                         "8B DA 0F 29 78 D8 44 0F 29 40 C8 44 0F 29 48 B8"),
+          log)
+          ? "installed"
+          : "unavailable");
   // The effects the alchemist's animation plays on a hand (the pouring stream): the mannequin
   // particle clip's vtable, from its factory (its lea), its OnEnter (slot 12) and OnExit (slot 4),
   // and CEffectAttachment's constructor by an effect's name.
@@ -247,6 +258,8 @@ void install_crafting(const kcds::runtime::props::Natives& natives) {
   permits.table_taken = [](const float position[3]) {
     return kcds::runtime::crafting::alchemy::table_taken(position);
   };
+  permits.services = [] { return get_services ? get_services() : nullptr; };
+  permits.alchemy_running = [] { return kcds::runtime::crafting::alchemy::own_running(); };
   permits.log = log;
   kcds::runtime::crafting::permits::install(permits);
 

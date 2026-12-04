@@ -162,11 +162,31 @@ KCD2S_TEST(placed_objects, prop_on_a_body_round_trips) {
   PropOrder loose_joint = sample_prop();
   loose_joint.joint = "Bip01 Head";
   KCD2S_CHECK(encode_prop(loose_joint).empty());
-  // An order from a server before (no body, no joint) still reads.
+  // An order from a server before (no body, no joint, no surface) still reads, and one with a
+  // body but no surface.
   PropOrder plain = sample_prop();
   auto bytes = encode_prop(plain);
-  bytes.resize(bytes.size() - 2);
+  bytes.resize(bytes.size() - 3);
   KCD2S_CHECK(decode_prop(bytes, decoded) && decoded == plain);
+  bytes = encode_prop(plain);
+  bytes.resize(bytes.size() - 1);
+  KCD2S_CHECK(decode_prop(bytes, decoded) && decoded == plain);
+}
+
+// An area wall's surface type travels with its spawn; one too long or unprintable is refused.
+KCD2S_TEST(placed_objects, wall_surface_round_trips) {
+  PropOrder wall = sample_prop();
+  wall.physics = PropPhysics::Wall;
+  wall.surface = "mat_wood";
+  PropOrder decoded;
+  KCD2S_CHECK(decode_prop(encode_prop(wall), decoded));
+  KCD2S_CHECK(decoded == wall && decoded.surface == "mat_wood");
+  PropOrder long_name = wall;
+  long_name.surface = std::string(kMaxPropSurfaceBytes + 1, 'a');
+  KCD2S_CHECK(encode_prop(long_name).empty());
+  PropOrder unprintable = wall;
+  unprintable.surface = "mat\x01wood";
+  KCD2S_CHECK(encode_prop(unprintable).empty());
 }
 
 // A rigid prop's simulation: who simulates it, the pushes, and its reports.
@@ -249,8 +269,9 @@ KCD2S_TEST(placed_objects, prop_refuses_bad_orders) {
   KCD2S_CHECK(!decode_prop({kPropTag, 9, 1}, decoded));
   KCD2S_CHECK(!decode_prop({kPropTag, std::uint8_t(PropKind::Destroy), 0}, decoded));
   KCD2S_CHECK(!decode_prop({kVfxTag, 1, 1}, decoded));
+  // Cut into the mass (the body, joint and surface after it are one byte each).
   auto cut = encode_prop(sample_prop());
-  cut.resize(cut.size() - 3);
+  cut.resize(cut.size() - 4);
   KCD2S_CHECK(!decode_prop(cut, decoded));
 }
 

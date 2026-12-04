@@ -3,6 +3,7 @@
 #include "../core/client_internal.hpp"
 #include "../core/log.hpp"
 #include "../npcs/native_npcs.hpp"
+#include "../prefabs/prefab_interiors.hpp"
 #include "../props/placed_props.hpp"
 #include "../props/prop_entity.hpp"
 #include "../riding/native_horses.hpp"
@@ -65,6 +66,8 @@ void tick_placed_objects() {
     kcds::runtime::props::placed::apply(order);
   }
   kcds::runtime::props::placed::frame(local::clock_seconds());
+  // The local player in a placed building's rooms has the game's "interior" context.
+  kcds::runtime::prefabs::interiors::frame();
   for (const auto& order : effects) {
     kcds::runtime::vfx::placed::apply(order);
   }

@@ -100,15 +100,35 @@ function prefabOf(name) {
 }
 
 // What a client is sent for a prop's model: a prefab by its template's GUID, ";nodoors" after it
-// for one built without the doors it holds.
-function wireModel(model, doors = true) {
+// for one built without the doors it holds; a mesh by its path, ";noshadow" after it for one that
+// casts no shadow.
+function wireModel(model, doors = true, castShadows = true) {
   if (!isPrefab(model)) {
-    return model;
+    return castShadows ? model : `${model}${NO_SHADOW}`;
   }
   const guid = resolvePrefab(model.slice(PREFAB.length)).guid;
   return `${PREFAB}${guid}${doors ? '' : NO_DOORS}`;
 }
 const NO_DOORS = ';nodoors';
+
+// After a mesh's path: it casts no shadow.
+const NO_SHADOW = ';noshadow';
+
+// A mesh's options in place of its physics ({ physics, castShadows }), or null for a physics name.
+function meshOptionsOf(physics) {
+  if (physics === null || typeof physics !== 'object' || Array.isArray(physics)) {
+    return null;
+  }
+  for (const key of Object.keys(physics)) {
+    if (key !== 'physics' && key !== 'castShadows') {
+      throw new TypeError(`unknown prop option ${key}`);
+    }
+  }
+  if (physics.castShadows !== undefined && typeof physics.castShadows !== 'boolean') {
+    throw new TypeError('A prop option castShadows is true or false');
+  }
+  return { physics: physics.physics ?? 'static', castShadows: physics.castShadows !== false };
+}
 
 // A prefab's options in place of its physics ({ doors }): whether it holds its doors.
 function prefabOptionsOf(physics) {
@@ -620,7 +640,11 @@ class Props {
     const size = scaleOf(scale);
     // A prefab takes its options ({ doors }) in place of its physics, which is static.
     const prefabOptions = isPrefab(mesh) ? prefabOptionsOf(physics) : null;
-    const collision = prefabOptions ? 'static' : physicsOf(physics);
+    // A mesh takes { physics, castShadows } in place of its physics name.
+    const meshOptions = isPrefab(mesh) ? null : meshOptionsOf(physics);
+    const collision = prefabOptions
+      ? 'static'
+      : physicsOf(meshOptions ? meshOptions.physics : physics);
     if (isPrefab(mesh)) {
       checkPrefab(collision, size, body);
     }
@@ -644,6 +668,11 @@ class Props {
     Object.defineProperty(prop, 'hangJoint', { value: joint });
     // A prefab built without the doors it holds.
     Object.defineProperty(prop, 'prefabDoors', { value: prefabOptions?.doors !== false });
+    // Whether the mesh casts shadows (castShadows: false for clutter under lights that cast them).
+    Object.defineProperty(prop, 'castShadows', {
+      value: meshOptions?.castShadows !== false,
+      enumerable: true,
+    });
     // The changeable state: assigned through the setters.
     prop.at = { x: at.x, y: at.y, z: at.z };
     prop.facing = { x: facing.x, y: facing.y, z: facing.z, w: facing.w };
@@ -673,7 +702,7 @@ class Props {
     return {
       op: 'propSpawn',
       id: prop.id,
-      model: wireModel(prop.model, prop.prefabDoors),
+      model: wireModel(prop.model, prop.prefabDoors, prop.castShadows),
       position: prop.at,
       rotation: prop.facing,
       scale: { ...prop.size },
@@ -822,7 +851,8 @@ class Props {
 
   // Shows a piece of an area's walls ({ center, half, rotation: { w, x, y, z } }) in a virtual
   // world; returns its id.
-  spawnWall(piece, dimension) {
+  // `surface` is the game's surface type the piece is made of (mat_default when left out).
+  spawnWall(piece, dimension, surface = 'mat_default') {
     const { center, half, rotation: q } = piece;
     // The cube stands on its bottom face: its origin is the centre less the turned half height.
     const up = {
@@ -843,6 +873,7 @@ class Props {
       rotation: { x: q.x, y: q.y, z: q.z, w: q.w },
       scale: { x: half.x, y: half.y, z: half.z },
       physics: 'wall',
+      surface,
       dimension,
     };
     this.walls.set(id, message);

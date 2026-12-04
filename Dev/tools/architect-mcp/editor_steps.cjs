@@ -198,13 +198,26 @@ const TOOLS = Object.freeze([
     name: 'studio_sky',
     description:
       'The studio’s sky: hour (0 to 23, the clock stands still there; 12 at first), preset ' +
-      '(the game’s weather: "cloudless_sunny", "overcast_rain", "storm") and rain (0 to 1). ' +
+      '(the game’s weather: "cloudless_sunny", "semicloudy_clear", "cloudy_no_rain", ' +
+      '"foggy_no_rain", "cloudy_frequent_showers", "foggy_storm", "storm_no_rain") and rain ' +
+      '(0 to 1). ' +
       'Without arguments it answers the sky now.',
     inputSchema: {
       type: 'object',
       properties: {
         hour: { type: 'integer', minimum: 0, maximum: 23 },
-        preset: { type: 'string', enum: ['cloudless_sunny', 'overcast_rain', 'storm'] },
+        preset: {
+          type: 'string',
+          enum: [
+            'cloudless_sunny',
+            'semicloudy_clear',
+            'cloudy_no_rain',
+            'foggy_no_rain',
+            'cloudy_frequent_showers',
+            'foggy_storm',
+            'storm_no_rain',
+          ],
+        },
         rain: { type: 'number', minimum: 0, maximum: 1 },
       },
       additionalProperties: false,

@@ -35,6 +35,7 @@
 #include "../dialogue/dialogue_list.hpp"
 #include "../doors/doors.hpp"
 #include "../graves/graves.hpp"
+#include "../smart_objects/floor_reach.hpp"
 #include "../smart_objects/placed_smart_objects.hpp"
 #include "../gates/gates.hpp"
 #include "../gizmos/gizmos.hpp"
@@ -62,6 +63,8 @@
 #include "../props/held_props.hpp"
 #include "../props/placed_props.hpp"
 #include "../prefabs/local_prefabs.hpp"
+#include "../prefabs/prefab_interiors.hpp"
+#include "../world/interior.hpp"
 #include "../collision/local_collision.hpp"
 #include "../architect/level_doors.hpp"
 #include "../architect/level_sounds.hpp"
@@ -192,9 +195,12 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::doors::reset();
   kcds::runtime::graves::reset();
   kcds::runtime::smart_objects::reset();
+  kcds::runtime::smart_objects::floors::reset();
   // The server's props and effects are gone with the level; it sends them again.
   kcds::runtime::props::placed::reset();
   kcds::runtime::prefabs::local::reset();
+  kcds::runtime::prefabs::interiors::reset();
+  kcds::runtime::world::interior::reset();
   kcds::runtime::collision::local::reset();
   kcds::runtime::props::local::reset();
   kcds::runtime::architect::level_doors::reset();

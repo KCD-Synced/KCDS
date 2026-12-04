@@ -76,6 +76,8 @@ inline constexpr std::size_t kMaxVfxJointBytes = 64;
 // A prop on a body: its joint's name at most this long, at most this far from it.
 inline constexpr std::size_t kMaxPropJointBytes = 64;
 inline constexpr float kMaxPropOffset = 5.0f;
+// A wall's surface type name (mat_wood) at most this long.
+inline constexpr std::size_t kMaxPropSurfaceBytes = 48;
 // A move's glide (Prop.glideTo): at most this long, its arc at most this high.
 inline constexpr std::uint32_t kMaxPropGlideMs = 10000;
 inline constexpr float kMaxPropGlideArc = 5.0f;
@@ -156,6 +158,8 @@ struct PropOrder {
   // Spawn: the body it hangs on (a network id, 0 for none) and the joint of it ("" for the body),
   std::uint32_t body = 0;
   std::string joint;
+  // Spawn of a wall: the game's surface type it is made of ("" for the default).
+  std::string surface;
   // Move: glide there over this many ms (0 at once) on an arc this many metres high.
   std::uint32_t glide_ms = 0;
   float glide_arc = 0.0f;
@@ -171,8 +175,9 @@ struct PropOrder {
            a.dimension == b.dimension && a.mass == b.mass && a.simulate == b.simulate &&
            a.push == b.push && a.linear == b.linear && a.angular == b.angular &&
            a.has_point == b.has_point && a.point == b.point && a.body == b.body &&
-           a.joint == b.joint && a.glide_ms == b.glide_ms && a.glide_arc == b.glide_arc &&
-           a.glide_ease == b.glide_ease && a.glide_spin == b.glide_spin && a.path == b.path;
+           a.joint == b.joint && a.surface == b.surface && a.glide_ms == b.glide_ms &&
+           a.glide_arc == b.glide_arc && a.glide_ease == b.glide_ease &&
+           a.glide_spin == b.glide_spin && a.path == b.path;
   }
 };
 
@@ -427,6 +432,10 @@ inline std::vector<std::uint8_t> encode_prop(const PropOrder& order) {
       write_float(w, order.mass);
       w.write_varuint(order.body);
       write_text(w, order.joint);
+      if (!order.surface.empty() && !printable(order.surface, kMaxPropSurfaceBytes)) {
+        return {};
+      }
+      write_text(w, order.surface);
       break;
     case PropKind::Update:
       if (!finite(order.scale) || !valid_mass(order.mass)) {
@@ -522,6 +531,13 @@ inline bool decode_prop(const std::vector<std::uint8_t>& p, PropOrder& order) {
           return false;
         }
         decoded.body = std::uint32_t(body);
+        // An order from a server before ends here: no surface.
+        if (r.bits_remaining() >= 8 && !read_text(r, kMaxPropSurfaceBytes, decoded.surface)) {
+          return false;
+        }
+        if (!decoded.surface.empty() && !printable(decoded.surface, kMaxPropSurfaceBytes)) {
+          return false;
+        }
       }
       if (!valid_hanging(decoded)) {
         return false;

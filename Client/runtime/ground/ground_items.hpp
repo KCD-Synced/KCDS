@@ -76,6 +76,10 @@ struct Natives {
   // spawns its pickable at once (the level's own items stream in through another path), hooked:
   // while it runs for an item that is not one of this module's stacks, its pickable is refused.
   void* place_in_world = nullptr;
+  // Whether an item put into the world is a shot's projectile coming to lie (ranged/landings.hpp):
+  // its pickable is let through, for the landing to report. An arrow's own item goes into the
+  // world this way when it lands, and refused, it vanished where it hit.
+  bool (*lands_as_shot)(const void* item) = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);
@@ -112,6 +116,12 @@ void world_taken(bool full, const std::vector<std::string>& keys);
 // An entity of the pickable class (PickableItem) was made: the level's item it lays is looked at by
 // the sweeps. Any thread.
 void level_item_spawned(std::uint32_t entity);
+
+// Any entity was made; `placed` when a script's prefab was being built then (prefabs::building):
+// its pickables are not the level's items and it is never a pile's look, so the level items
+// switch and the removed places leave it alone. An id the engine gives again to another entity
+// is the level's again. Any thread.
+void entity_spawned(std::uint32_t entity, bool placed);
 
 // The server turned the level's own items off (every one goes out of this world, now and as the
 // level streams more in, and the game's pick-up of one is refused) or on again, when they come

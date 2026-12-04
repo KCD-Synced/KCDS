@@ -264,6 +264,14 @@ test('a placed station joins Dice.tables, Crafting.stations and SmartObject.stat
   assert.equal(listed.find((entry) => entry.id === alchemy.stationKey).smartObject, alchemy);
   assert.equal(listed.find((entry) => entry.id === table.stationKey).kind, 'dice');
   assert.ok(!api.SmartObject.stations(4).some((entry) => entry.id === elsewhere.stationKey));
+  // A player's game asks to open the placed table: allowed, and while they work there another
+  // player of the same world is refused.
+  const at = { x: 50, y: 60, z: 70 };
+  const other = report(8, { position: at });
+  assert.equal(host.crafting.ask(player, { request: 1, kind: 'alchemy', station: at }, 0), true);
+  host.crafting.begin(player, 'alchemy', at, 0);
+  assert.equal(host.crafting.ask(other, { request: 2, kind: 'alchemy', station: at }, 0), false);
+  host.crafting.end(player, 'cancelled');
   // Taken down, it is listed nowhere.
   table.destroy();
   alchemy.destroy();

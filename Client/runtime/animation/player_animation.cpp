@@ -300,6 +300,10 @@ struct Running {
   std::uint64_t clips_at_queue = 0;
 };
 std::optional<Running> running;
+// The looping pose an upper-body request plays over (a cart seat's sitting): its action goes on
+// under the request's clip, which plays on a layer of its own, and it is the running request
+// again once that one ends or is stopped.
+std::optional<Running> under;
 // The clips the local body started, on any layer but the look's (note_local_clip_start).
 std::atomic<std::uint64_t> local_clip_starts{0};
 // A fragment's action installed this long without starting a clip plays nothing: the body stood in
@@ -986,22 +990,59 @@ bool retry_clip(Running& request, float seconds) {
   return true;
 }
 
-// Ends the running request at once, without a report (the server raises stopped or replaced).
-void end_running() {
-  if (!running) {
+// Ends a request at once, without a report (the server raises stopped or replaced).
+void end_request(std::optional<Running>& request) {
+  if (!request) {
     return;
   }
-  stop_clip(*running);
-  drop_next_pass(*running, true);
-  if (running->action) {
-    const int status = field<int>(running->action, kActionStatus);
+  stop_clip(*request);
+  drop_next_pass(*request, true);
+  if (request->action) {
+    const int status = field<int>(request->action, kActionStatus);
     if (status != kStatusNone && status != kStatusFinished) {
-      reinterpret_cast<Stop>(natives.stop)(running->action);
+      reinterpret_cast<Stop>(natives.stop)(request->action);
     }
-    release_action(*running);
+    release_action(*request);
   }
-  clear_global_tags(*running);
-  running.reset();
+  clear_global_tags(*request);
+  request.reset();
+}
+
+void end_running() {
+  end_request(running);
+}
+
+// A looping pose of a fragment (a seat's sitting), which an upper-body request plays over.
+bool holds_pose(const Running& request) {
+  return request.action && request.order.loop && !request.order.fragment.empty() &&
+         !request.order.upper_body && request.exit == AnimationExit::None;
+}
+
+// A request's global tags set again: the request over it cleared those they shared as it ended.
+void set_tags_again(const Running& request) {
+  auto* context = static_cast<std::uint8_t*>(context_of(request.controller));
+  if (!context) {
+    return;
+  }
+  for (const int id : request.global_tags) {
+    reinterpret_cast<SetGlobalTag>(natives.set_global_tag)(context + kContextTagState, id, true);
+  }
+}
+
+// The pose held under an upper-body request is the running request again: its tags and its hold
+// on the player's movement are as it set them.
+void restore_under() {
+  if (!under) {
+    return;
+  }
+  running = std::move(under);
+  under.reset();
+  set_tags_again(*running);
+  lock_movement(running->order.lock_movement);
+  if (natives.log) {
+    natives.log("ANIMATION request=%llu plays on alone again",
+                static_cast<unsigned long long>(running->order.request));
+  }
 }
 
 // The talking the server asked for: its style ("" while not talking), the clip's id and the
@@ -1192,6 +1233,13 @@ void play(void* controller, const AnimationOrder& order, std::vector<AnimationEn
 }
 
 void stop(void* controller, const AnimationOrder& order, std::vector<AnimationEnd>& ends) {
+  // Over a held pose a stop ends the upper-body request only: the player stays seated (the
+  // server stops again for the pose).
+  if (under) {
+    end_running();
+    restore_under();
+    return;
+  }
   const std::string stance = running ? running->order.tags : std::string();
   end_running();
   lock_movement(false);
@@ -1273,8 +1321,31 @@ void take(void* controller, const AnimationOrder& order, std::vector<AnimationEn
         return;
       }
     }
-    end_running();
+    // An upper-body request plays over a looping pose (a cart seat's sitting) and the pose goes
+    // on under it; one after it replaces only it. Any other request replaces both.
+    const bool over_pose = order.upper_body && running && holds_pose(*running);
+    if (over_pose) {
+      end_request(under);
+      under = std::move(running);
+      running.reset();
+      if (natives.log) {
+        natives.log("ANIMATION request=%llu plays over the pose of request=%llu",
+                    static_cast<unsigned long long>(order.request),
+                    static_cast<unsigned long long>(under->order.request));
+      }
+    } else {
+      end_running();
+      if (!order.upper_body) {
+        end_request(under);
+      } else if (under) {
+        set_tags_again(*under);
+      }
+    }
     play(controller, order, ends);
+    // The held pose keeps its hold on the player's movement (a passenger's seat).
+    if (under) {
+      lock_movement(under->order.lock_movement || order.lock_movement);
+    }
   } else {
     stop(controller, order, ends);
   }
@@ -1418,6 +1489,11 @@ std::unordered_map<std::uint32_t, Running> bodies;
 // A one-shot that ended by itself frees the player: its lockMovement and lockRotation go. A
 // request that leaves the body in a stance (sitting, lying) keeps them until it is stopped, as
 // its stance does.
+namespace {
+void keep_action(std::optional<Running>& request, void* controller,
+                 std::vector<AnimationEnd>& ends);
+}  // namespace
+
 static void free_after_end(Running& request) {
   if (request.order.loop || exit_of(request.order.tags) != AnimationExit::None) {
     return;
@@ -1449,60 +1525,77 @@ void frame(void* controller, std::vector<AnimationEnd>& ends) {
         ends.push_back({running->order.request, *clip_end, AnimationExit::None});
         free_after_end(*running);
       }
+      // The pose held under it plays on alone once it ended (a loop ends only by a refusal), as
+      // the server takes it.
+      if (under && (clip_refused || (clip_end && !running->order.loop))) {
+        end_running();
+        restore_under();
+      }
     }
   }
-  if (!running || !running->action) {
+  keep_action(running, controller, ends);
+  keep_action(under, controller, ends);
+}
+
+namespace {
+
+// Follows a request's action: a loop's next pass, a slave's place, and how it ended.
+void keep_action(std::optional<Running>& request, void* controller,
+                 std::vector<AnimationEnd>& ends) {
+  if (!request || !request->action) {
     return;
   }
-  if (running->controller != controller) {
+  if (request->controller != controller) {
     reset();
     return;
   }
-  const std::optional<AnimationReason> reason = judge(*running);
+  const std::optional<AnimationReason> reason = judge(*request);
   // A fragment with no clip for these tags on this body (a man's Picking with only "player"):
   // refused and ended as a stop ends it, so the body goes back to its idle instead of standing in
   // its bind pose until the script stops it.
-  const bool fragment_order = running->order.clip.empty() && !running->order.fragment.empty() &&
-                              running->exit == AnimationExit::None;
-  if (!reason && fragment_order && running->installed &&
-      local_clip_starts.load() == running->clips_at_queue &&
-      std::chrono::steady_clock::now() - running->installed_at > kNoClipGrace) {
+  const bool fragment_order = request->order.clip.empty() && !request->order.fragment.empty() &&
+                              request->exit == AnimationExit::None;
+  if (!reason && fragment_order && request->installed &&
+      local_clip_starts.load() == request->clips_at_queue &&
+      std::chrono::steady_clock::now() - request->installed_at > kNoClipGrace) {
     if (natives.log) {
       natives.log("ANIMATION request=%llu fragment %s [%s] started no clip: refused",
-                  static_cast<unsigned long long>(running->order.request),
-                  running->order.fragment.c_str(), running->order.tags.c_str());
+                  static_cast<unsigned long long>(request->order.request),
+                  request->order.fragment.c_str(), request->order.tags.c_str());
     }
     std::snprintf(end_detail_text, sizeof(end_detail_text), "the fragment started no clip");
-    ends.push_back({running->order.request, AnimationReason::Refused, AnimationExit::None});
-    end_running();
+    ends.push_back({request->order.request, AnimationReason::Refused, AnimationExit::None});
+    end_request(request);
     lock_movement(false);
     return;
   }
   if (!reason) {
-    align_slave(*running);
-    queue_next_pass(*running);
+    align_slave(*request);
+    queue_next_pass(*request);
     return;
   }
-  release_action(*running);
+  release_action(*request);
   // A loop goes on pass after pass, and after the game cut it short; it reports only a refusal.
-  if (running->order.loop && *reason != AnimationReason::Refused) {
-    if (take_next_pass(*running)) {
+  if (request->order.loop && *reason != AnimationReason::Refused) {
+    if (take_next_pass(*request)) {
       return;
     }
-    if (!queue_action(*running)) {
-      ends.push_back({running->order.request, AnimationReason::Refused, AnimationExit::None});
+    if (!queue_action(*request)) {
+      ends.push_back({request->order.request, AnimationReason::Refused, AnimationExit::None});
     }
     return;
   }
-  ends.push_back({running->order.request, *reason, running->exit});
-  free_after_end(*running);
+  ends.push_back({request->order.request, *reason, request->exit});
+  free_after_end(*request);
   // A stand-up's stance tags go once the player is up; a played request's stay until it is
   // stopped or replaced.
-  if (running->exit != AnimationExit::None) {
-    clear_global_tags(*running);
-    running.reset();
+  if (request->exit != AnimationExit::None) {
+    clear_global_tags(*request);
+    request.reset();
   }
 }
+
+}  // namespace
 
 const char* end_detail() {
   return end_detail_text;
@@ -1642,6 +1735,11 @@ void reset() {
     drop_next_pass(*running, false);
   }
   running.reset();
+  if (under) {
+    unwatch_action(under->action);
+    drop_next_pass(*under, false);
+  }
+  under.reset();
   if (face && face->action) {
     watched.erase(
         std::remove_if(watched.begin(), watched.end(),

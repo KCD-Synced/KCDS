@@ -380,7 +380,7 @@ public static class World
     /// Fades the sky to a weather preset over some game seconds, up to 21600, where 0 changes it at
     /// once. worldWeatherChange follows. (Server only.)
     /// </summary>
-    /// <param name="preset">The game's preset name, such as 'cloudless_sunny'.</param>
+    /// <param name="preset">The game's preset name: 'cloudless_sunny', 'semicloudy_clear', 'cloudy_no_rain', 'foggy_no_rain', 'cloudy_frequent_showers' (showers), 'foggy_storm' (a storm with rain) or 'storm_no_rain', and the variants 'cloudless_sunny_B', 'semicloudy_clear_B', 'cloudy_no_rain_B', 'cloudy_no_rain_C', 'cloudy_frequent_showers_B' and 'foggy_storm_B'. A name the game does not know leaves the sky as it was.</param>
     /// <param name="seconds">The fade's length in game seconds.</param>
     /// <returns>boolean</returns>
     public static bool SetWeather(object? preset, object? seconds) => Sdk.Call<bool>("world", "World", "setWeather", preset, seconds);
@@ -463,7 +463,7 @@ public partial class Area : JsObject
     /// <summary>
     /// Creates an area from a definition. (Server only.)
     /// </summary>
-    /// <param name="definition">`id`, required, unique, 1 to 128 characters; `name`; `type`, 'box', 'sphere' or 'shape'; `position`, the centre, and `rotation`; for a box, `min` and `max`, with each part of max above min; for a sphere, `radius`; for a shape, `points`, 3 to 256 in the XY plane, and `height`, where 0 means no floor or ceiling; `labels`, up to 64; `metadata`, JSON up to 65536 characters; `enabled`, default true; `dimension`, or null for all; `collision`, invisible walls on the outline, default false, with `wallBottom` and `wallTop` for a box or shape, and `wallThickness`, 0.05 to 2 m, default 0.2.</param>
+    /// <param name="definition">`id`, required, unique, 1 to 128 characters; `name`; `type`, 'box', 'sphere' or 'shape'; `position`, the centre, and `rotation`; for a box, `min` and `max`, with each part of max above min; for a sphere, `radius`; for a shape, `points`, 3 to 256 in the XY plane, and `height`, where 0 means no floor or ceiling; `labels`, up to 64; `metadata`, JSON up to 65536 characters; `enabled`, default true; `dimension`, or null for all; `collision`, invisible walls on the outline, default false, with `wallBottom` and `wallTop` for a box or shape, and `wallThickness`, 0.05 to 2 m, default 0.2, and `wallSurface`, what they are made of (see wallSurface), default 'default'.</param>
     /// <returns>Area</returns>
     public static Kcds.World.Area Create(object? definition = null) => Sdk.Call<Kcds.World.Area>("world", "Area", "create", Sdk.Optional(definition));
 
@@ -629,6 +629,19 @@ public partial class Area : JsObject
     {
         get => GetMember<double>("wallThickness");
         set => SetMember("wallThickness", value);
+    }
+
+    /// <summary>
+    /// What the invisible walls are made of, for footsteps, landings and hits on them: 'default',
+    /// 'wood', 'stone', 'soil', 'grass', 'gravel', 'mud', 'road', 'metal', 'fabric', 'thatch',
+    /// 'plaster' or 'water'. Default 'default', which sounds like plain ground. You can assign it on
+    /// script areas, and set it in the definition as `wallSurface`. Another name throws a TypeError,
+    /// and so do level areas. (Server only.)
+    /// </summary>
+    public string WallSurface
+    {
+        get => GetMember<string>("wallSurface");
+        set => SetMember("wallSurface", value);
     }
 
     /// <summary>
@@ -1279,7 +1292,7 @@ public partial class Prop : Kcds.Players.Entity
     /// <param name="position">Its location.</param>
     /// <param name="orientation">Optional: Euler degrees or a Quaternion. None by default.</param>
     /// <param name="scale">A number or Vector3, each part 0.01 to 100, default 1.</param>
-    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a prefab, optionally { doors: false } instead.</param>
+    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a mesh, optionally { physics, castShadows: false } instead: a mesh that casts no shadow, from the sun or any light, for small things under lights that cast shadows (each such light draws every caster near it again). For a prefab, optionally { doors: false } instead.</param>
     /// <param name="dimension">By default, the shared one.</param>
     /// <param name="map">Optional: one of World.maps, the first by default. Only the players on that map see it; an unknown map throws a TypeError.</param>
     /// <returns>Prop</returns>
@@ -1572,6 +1585,15 @@ public partial class Prop : Kcds.Players.Entity
     public string Model
     {
         get => GetMember<string>("model");
+    }
+
+    /// <summary>
+    /// Whether its mesh casts shadows: false when Prop.spawn was given { castShadows: false }. (Server
+    /// only.)
+    /// </summary>
+    public bool CastShadows
+    {
+        get => GetMember<bool>("castShadows");
     }
 
     /// <summary>
@@ -3198,7 +3220,10 @@ public partial class Stash : Kcds.Players.Entity
     }
 
     /// <summary>
-    /// Whether players can pick its lock. You can assign to it. (Server only.)
+    /// Whether players can pick its lock. You can assign to it. The game's lock-picking shows the lock
+    /// of a chest's animated model, so a container drawn as a plain static model (a wardrobe, a chest
+    /// of drawers, a cabinet) is never offered for picking, even with canBePicked true: it opens only
+    /// with its key (keyClass) or once a script unlocks it. (Server only.)
     /// </summary>
     public bool CanBePicked
     {
@@ -3805,7 +3830,10 @@ public partial class LevelEdit : JsObject
     /// stands at that place go together. A layer edit switches one of the level's story layers, the
     /// state a place is in (a yard before or after a siege, a forge broken or rebuilt): `hidden` turns
     /// it off, otherwise it is on. It needs no `at`, moves nothing and takes no `model`; restoring it
-    /// gives the layer back as the level has it. On the Kingdom Come: Deliverance map the layers start
+    /// gives the layer back as the level has it. A layer edit that reaches a joining player while their
+    /// loading screen preloads the level's textures is switched for them as soon as the preload ends
+    /// (since 1.2.6: switched during it, it kept the loading screen up for about 50 s); entity, brush
+    /// and collider edits never hold up loading. On the Kingdom Come: Deliverance map the layers start
     /// as a new game of that game has them (farms not burnt, Talmberk's fort as it was, the Vranik camp
     /// in its first state, Pribyslavitz in ruins); a farm burnt is its layer state1 on and state0 off.
     /// There a layer edit switches all of the layer: its buildings and plants (with their collision)
@@ -3842,7 +3870,8 @@ public partial class LevelEdit : JsObject
 
     /// <summary>
     /// Whether the object is hidden, or for a layer edit whether the layer is off. You can assign to
-    /// it. (Server only.)
+    /// it. A hidden entity is only not drawn: it stays in the level, so the game's scripts still use it
+    /// (a quest's trigger area still fires, its cutscene holder still plays). (Server only.)
     /// </summary>
     public bool Hidden
     {
@@ -4188,8 +4217,11 @@ public partial class SmartObject : Kcds.Players.Entity
     /// SmartObject.stations() with placed: true, and behave like level stations. Players sit on a
     /// placed seat and lie on a placed bed with the game's own key and animations, and stand up with
     /// the "Stand up" hint (U); a seat holds one body at a time, a player's or an NPC's
-    /// (Npc.useObject). Throws a TypeError for an unknown blueprint, a non-finite position or rotation,
-    /// a position over 16384 from the origin, or a name over 64 bytes. (Server only.)
+    /// (Npc.useObject). A player uses it only from its own floor: one that stands more than 2.2 m above
+    /// their feet or 1 m below them (a bed a storey up or down) gets no hint and their use key passes
+    /// over it to what is in front of them, such as a door. Throws a TypeError for an unknown
+    /// blueprint, a non-finite position or rotation, a position over 16384 from the origin, or a name
+    /// over 64 bytes. (Server only.)
     /// </summary>
     /// <param name="definition">{ blueprint, position, rotation?, name?, furniture? }. `furniture: false` builds only its use (sitting, lying, the stations' work) without the blueprint's own model, so it serves a model of your own placed there, such as a level bed copied with Prop.spawn. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.</param>
     /// <param name="dimension">Optional: by default, the global one.</param>
