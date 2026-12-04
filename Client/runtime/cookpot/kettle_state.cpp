@@ -51,6 +51,26 @@ bool tell_fire(void* fireplace, bool lit) {
   return sent;
 }
 
+bool tell_cooked(void* fireplace) {
+  if (!natives.send || !fireplace) {
+    return false;
+  }
+  std::uint64_t wuid = 0;
+  if (!natives.wuid_of(fireplace, wuid)) {
+    return false;
+  }
+  void* type_string = nullptr;
+  void* values_string = nullptr;
+  reinterpret_cast<MakeString>(natives.make_string)(&type_string, kStateMessage);
+  reinterpret_cast<MakeString>(natives.make_string)(&values_string,
+                                                    "state($enum:kettleState.full)");
+  const bool sent =
+      reinterpret_cast<Send>(natives.send)(nullptr, &wuid, &type_string, &values_string) != 0;
+  reinterpret_cast<FreeString>(natives.free_string)(&values_string);
+  reinterpret_cast<FreeString>(natives.free_string)(&type_string);
+  return sent;
+}
+
 bool tell(void* fireplace, std::uint8_t phase) {
   if (!natives.send || !fireplace) {
     return false;
