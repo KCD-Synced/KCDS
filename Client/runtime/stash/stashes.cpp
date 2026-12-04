@@ -15,6 +15,7 @@
 #include "../inventory/stock_projection.hpp"
 #include "../level/level_edits.hpp"
 #include "../props/prop_entity.hpp"
+#include "lock_view.hpp"
 #include "kcd2s/integration/level_edits.hpp"
 
 namespace kcds::runtime::stash {
@@ -47,6 +48,8 @@ constexpr std::size_t kModuleActorBinding = 16;
 constexpr std::size_t kInventoryIdentity = 232;
 // CEntity's id; an item's handle and units.
 constexpr std::size_t kEntityId = 12;
+// How much of a static mesh's file name is read, enough for its extension.
+constexpr std::size_t kMeshPathLength = 260;
 constexpr std::size_t kItemHandle = 0x30;
 constexpr std::size_t kItemAmount = 0x50;
 // The binding keeps the container whose screen is open at + 128 until the close callback.
@@ -153,6 +156,8 @@ struct State {
   bool own_fanciness_read = false;
   std::string own_fanciness;
   bool own_fanciness_override = false;
+  // Whether it was logged that its lock cannot be picked (a static mesh, lock_view.hpp).
+  bool unpickable_logged = false;
 };
 
 std::mutex reports_mutex;
@@ -589,7 +594,15 @@ bool put_lock(void* entity, const Lock& lock, State& state) {
   void* properties = table_value(script, "Properties");
   void* lock_properties = table_value(properties, "Lock");
   if (lock_properties) {
-    set_bool(lock_properties, "bCanLockPick", lock.canBePicked);
+    // A container drawn as a static mesh (a wardrobe) has no lock the minigame can show: it is not
+    // offered for picking, whatever the script allows.
+    const bool lock_shown = lock_can_be_shown(props::entity::mesh_file(entity, kMeshPathLength));
+    if (lock.canBePicked && !lock_shown && !state.unpickable_logged && log_line) {
+      log_line("STASH entity %u: a static mesh, its lock cannot be picked",
+               at<std::uint32_t>(entity, kEntityId));
+      state.unpickable_logged = true;
+    }
+    set_bool(lock_properties, "bCanLockPick", lock.canBePicked && lock_shown);
     set_text(lock_properties, "guidItemClassId", lock.key_class.c_str());
     // The lock-picking minigame reads the difficulty from here at its start (issue):
     // the script's, or the game's own again.

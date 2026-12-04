@@ -3211,7 +3211,10 @@ public partial class Stash : Kcds.Players.Entity
     }
 
     /// <summary>
-    /// Whether players can pick its lock. You can assign to it. (Server only.)
+    /// Whether players can pick its lock. You can assign to it. The game's lock-picking shows the lock
+    /// of a chest's animated model, so a container drawn as a plain static model (a wardrobe, a chest
+    /// of drawers, a cabinet) is never offered for picking, even with canBePicked true: it opens only
+    /// with its key (keyClass) or once a script unlocks it. (Server only.)
     /// </summary>
     public bool CanBePicked
     {

@@ -13,6 +13,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/horse_riders_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.ranged_landings TARGET test_runtime_ranged_landings
     SOURCES ranged/tests/landings_test.cpp ranged/landings.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.stash_lock_view TARGET test_runtime_stash_lock_view
+    SOURCES stash/tests/lock_view_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
