@@ -449,23 +449,38 @@ test('the scene’s sky: time of day round the clock, weather, rain; the project
     editor.pressDetail(hour, 1);
   }
   assert.equal(rows()[hour].value, '01:00', 'past midnight');
+  // The weathers are the game's own presets: clear, some clouds, overcast, fog, showers, storm.
   const weather = rows().findIndex((row) => row.label === 'Weather');
   editor.pressDetail(weather, 1);
+  assert.equal(skies().at(-1).preset, 'semicloudy_clear');
+  for (let step = 0; step < 4; step += 1) {
+    editor.pressDetail(weather, 1);
+  }
+  assert.equal(rows()[weather].value, 'Storm, rain');
   const rain = rows().findIndex((row) => row.label === 'Rain');
   editor.pressDetail(rain, 1);
   editor.pressDetail(rain, 1);
   assert.deepEqual(skies().at(-1), {
     op: 'studioSky',
     hour: 1,
-    preset: 'overcast_rain',
+    preset: 'foggy_storm',
     rain: 0.2,
   });
   assert.equal(rows()[rain].value, '20 %');
   assert.deepEqual(JSON.parse(saves().at(-1).data).sky, {
     hour: 1,
-    preset: 'overcast_rain',
+    preset: 'foggy_storm',
     rain: 0.2,
   });
+
+  // A project kept with a name the studio once offered and the game does not know opens with the
+  // preset that was meant.
+  const again = setup();
+  again.editor.shell = { render: () => {} };
+  again.editor.projectKept(
+    JSON.stringify({ version: 1, sky: { hour: 8, preset: 'overcast_rain', rain: 0 } }),
+  );
+  assert.equal(again.editor.sky.preset, 'cloudy_frequent_showers');
 });
 
 test('Static props lists your meshes; a tile shows one, Details removes it, the project keeps it', async () => {

@@ -380,7 +380,7 @@ public static class World
     /// Fades the sky to a weather preset over some game seconds, up to 21600, where 0 changes it at
     /// once. worldWeatherChange follows. (Server only.)
     /// </summary>
-    /// <param name="preset">The game's preset name, such as 'cloudless_sunny'.</param>
+    /// <param name="preset">The game's preset name: 'cloudless_sunny', 'semicloudy_clear', 'cloudy_no_rain', 'foggy_no_rain', 'cloudy_frequent_showers' (showers), 'foggy_storm' (a storm with rain) or 'storm_no_rain', and the variants 'cloudless_sunny_B', 'semicloudy_clear_B', 'cloudy_no_rain_B', 'cloudy_no_rain_C', 'cloudy_frequent_showers_B' and 'foggy_storm_B'. A name the game does not know leaves the sky as it was.</param>
     /// <param name="seconds">The fade's length in game seconds.</param>
     /// <returns>boolean</returns>
     public static bool SetWeather(object? preset, object? seconds) => Sdk.Call<bool>("world", "World", "setWeather", preset, seconds);
