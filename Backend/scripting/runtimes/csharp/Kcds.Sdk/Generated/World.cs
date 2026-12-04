@@ -1292,7 +1292,7 @@ public partial class Prop : Kcds.Players.Entity
     /// <param name="position">Its location.</param>
     /// <param name="orientation">Optional: Euler degrees or a Quaternion. None by default.</param>
     /// <param name="scale">A number or Vector3, each part 0.01 to 100, default 1.</param>
-    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a prefab, optionally { doors: false } instead.</param>
+    /// <param name="physics">'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a mesh, optionally { physics, castShadows: false } instead: a mesh that casts no shadow, from the sun or any light, for small things under lights that cast shadows (each such light draws every caster near it again). For a prefab, optionally { doors: false } instead.</param>
     /// <param name="dimension">By default, the shared one.</param>
     /// <param name="map">Optional: one of World.maps, the first by default. Only the players on that map see it; an unknown map throws a TypeError.</param>
     /// <returns>Prop</returns>
@@ -1585,6 +1585,15 @@ public partial class Prop : Kcds.Players.Entity
     public string Model
     {
         get => GetMember<string>("model");
+    }
+
+    /// <summary>
+    /// Whether its mesh casts shadows: false when Prop.spawn was given { castShadows: false }. (Server
+    /// only.)
+    /// </summary>
+    public bool CastShadows
+    {
+        get => GetMember<bool>("castShadows");
     }
 
     /// <summary>

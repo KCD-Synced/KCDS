@@ -11,6 +11,10 @@
       "type": "string",
       "summary": "The model it was spawned with."
     },
+    "castShadows": {
+      "type": "boolean",
+      "summary": "Whether its mesh casts shadows: false when Prop.spawn was given { castShadows: false }."
+    },
     "dimension": {
       "type": "number",
       "summary": "Its dimension."
@@ -59,12 +63,12 @@
         "position": "Its location.",
         "orientation": "Optional: Euler degrees or a Quaternion. None by default.",
         "scale": "A number or Vector3, each part 0.01 to 100, default 1.",
-        "physics": "'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a prefab, optionally { doors: false } instead.",
+        "physics": "'static' (default), 'rigid', which falls and can be pushed, or 'none'. For a mesh, optionally { physics, castShadows: false } instead: a mesh that casts no shadow, from the sun or any light, for small things under lights that cast shadows (each such light draws every caster near it again). For a prefab, optionally { doors: false } instead.",
         "dimension": "By default, the shared one.",
         "map": "Optional: one of World.maps, the first by default. Only the players on that map see it; an unknown map throws a TypeError."
       },
       "returns": "Prop",
-      "example": "const { Vector3 } = kcds.math;\n\nconst crate = kcds.world.Prop.spawn('crate_box_a', new Vector3(100, 200, 10), new Vector3(0, 0, 90), 1.5, 'static');\ncrate.physics = 'rigid';\n\n// One of the game's houses, solid, with its windows and roof.\nconst house = kcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(120, 200, 10), new Vector3(0, 0, 90));\nconsole.info(house.meshGroup);\n\n// The same house with open doorways, for doors of your own.\nkcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(140, 200, 10), new Vector3(0, 0, 90), 1, { doors: false });",
+      "example": "const { Vector3 } = kcds.math;\n\nconst crate = kcds.world.Prop.spawn('crate_box_a', new Vector3(100, 200, 10), new Vector3(0, 0, 90), 1.5, 'static');\ncrate.physics = 'rigid';\n\n// One of the game's houses, solid, with its windows and roof.\nconst house = kcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(120, 200, 10), new Vector3(0, 0, 90));\nconsole.info(house.meshGroup);\n\n// The same house with open doorways, for doors of your own.\nkcds.world.Prop.spawn('prefab:house_1s_4r_angled_a_dobesovicko', new Vector3(140, 200, 10), new Vector3(0, 0, 90), 1, { doors: false });\n\n// A basket on a shelf, solid, casting no shadow under the room's lamps.\nkcds.world.Prop.spawn('basket_b_apples', new Vector3(101, 201, 11), undefined, 1, { physics: 'static', castShadows: false });",
       "exampleLua": "local Vector3 = kcds.math.Vector3\n\nlocal crate = kcds.world.Prop.spawn(\"crate_box_a\", Vector3.new(100, 200, 10), Vector3.new(0, 0, 90), 1.5, \"static\")\ncrate.physics = \"rigid\"\n\n-- One of the game's houses, solid, with its windows and roof.\nlocal house = kcds.world.Prop.spawn(\"prefab:house_1s_4r_angled_a_dobesovicko\", Vector3.new(120, 200, 10), Vector3.new(0, 0, 90))\nprint(house.meshGroup)",
       "exampleCs": "var crate = Prop.Spawn(\"crate_box_a\", new Vector3(100, 200, 10), new Vector3(0, 0, 90), 1.5, \"static\");\ncrate.Physics = \"rigid\";\n\n// One of the game's houses, solid, with its windows and roof.\nvar house = Prop.Spawn(\"prefab:house_1s_4r_angled_a_dobesovicko\", new Vector3(120, 200, 10), new Vector3(0, 0, 90));\nLog.Info(house.MeshGroup);"
     },
