@@ -113,6 +113,12 @@ void world_taken(bool full, const std::vector<std::string>& keys);
 // the sweeps. Any thread.
 void level_item_spawned(std::uint32_t entity);
 
+// Any entity was made; `placed` when a script's prefab was being built then (prefabs::building):
+// its pickables are not the level's items and it is never a pile's look, so the level items
+// switch and the removed places leave it alone. An id the engine gives again to another entity
+// is the level's again. Any thread.
+void entity_spawned(std::uint32_t entity, bool placed);
+
 // The server turned the level's own items off (every one goes out of this world, now and as the
 // level streams more in, and the game's pick-up of one is refused) or on again, when they come
 // back.
