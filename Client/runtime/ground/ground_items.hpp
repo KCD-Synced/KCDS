@@ -76,6 +76,10 @@ struct Natives {
   // spawns its pickable at once (the level's own items stream in through another path), hooked:
   // while it runs for an item that is not one of this module's stacks, its pickable is refused.
   void* place_in_world = nullptr;
+  // Whether an item put into the world is a shot's projectile coming to lie (ranged/landings.hpp):
+  // its pickable is let through, for the landing to report. An arrow's own item goes into the
+  // world this way when it lands, and refused, it vanished where it hit.
+  bool (*lands_as_shot)(const void* item) = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);

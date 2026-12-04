@@ -41,6 +41,16 @@ struct Flight {
   std::array<std::uint8_t, 16> ammo{};
   float origin[3] = {};
   Clock::time_point at;
+  // The C++ type (vtable) of the ammunition item the shot took, when it was given: a projectile
+  // that comes to lie is an item of that type.
+  const void* item_type = nullptr;
+};
+
+// What lands_as_shot compares with, copied from the flights whenever they change: the game puts
+// items into the world on its worker threads too, and the flights belong to the frame.
+struct InFlight {
+  const void* item_type = nullptr;
+  std::array<std::uint8_t, 16> ammo{};
 };
 
 struct Waiting {
@@ -55,6 +65,8 @@ struct Waiting {
 LandingNatives natives;
 LandingLogger log_line = nullptr;
 std::deque<Flight> flights;
+std::mutex in_flight_mutex;
+std::vector<InFlight> in_flight;
 std::mutex waiting_mutex;
 std::vector<Waiting> waiting;
 std::vector<ShotLanded> landings;
@@ -119,6 +131,17 @@ void rotation_of(const float* matrix, float* rotation) {
   rotation[1] = y / length;
   rotation[2] = z / length;
   rotation[3] = w / length;
+}
+
+// Copies the typed flights for lands_as_shot; called after every change of the flights.
+void publish_flights() {
+  std::lock_guard<std::mutex> lock(in_flight_mutex);
+  in_flight.clear();
+  for (const Flight& flight : flights) {
+    if (flight.item_type) {
+      in_flight.push_back(InFlight{flight.item_type, flight.ammo});
+    }
+  }
 }
 
 // The shot in flight a pickable of this ammunition lying here belongs to (the oldest), or
@@ -203,16 +226,39 @@ bool install_landings(const LandingNatives& given, LandingLogger logger) {
   return natives.entity_transform && natives.level_item_of && natives.remove_entity;
 }
 
-void expect_landing(bool local, const std::array<std::uint8_t, 16>& ammo, const float* origin) {
+void expect_landing(bool local, const std::array<std::uint8_t, 16>& ammo, const float* origin,
+                    const void* ammunition_type) {
   Flight flight;
   flight.local = local;
   flight.ammo = ammo;
   std::memcpy(flight.origin, origin, sizeof(flight.origin));
   flight.at = Clock::now();
+  flight.item_type = ammunition_type;
   flights.push_back(flight);
   if (flights.size() > kMaxFlights) {
     flights.pop_front();
   }
+  publish_flights();
+}
+
+bool lands_as_shot(const void* object) {
+  if (!object) {
+    return false;
+  }
+  // The game places other objects than items the same way (the item slots that hold one): only
+  // an object of the ammunition item's own type is read as an item.
+  const void* type = at<const void*>(object, 0);
+  std::lock_guard<std::mutex> lock(in_flight_mutex);
+  for (const InFlight& flight : in_flight) {
+    if (type != flight.item_type) {
+      continue;
+    }
+    const void* item_class = at<const void*>(object, kItemClass);
+    if (item_class && at<std::array<std::uint8_t, 16>>(item_class, kClassGuid) == flight.ammo) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void pickable_spawned(std::uint32_t entity) {
@@ -227,8 +273,12 @@ void tick_landings() {
     return;
   }
   const auto now = Clock::now();
+  const std::size_t flying = flights.size();
   while (!flights.empty() && now - flights.front().at > kFlight) {
     flights.pop_front();
+  }
+  if (flights.size() != flying) {
+    publish_flights();
   }
   std::vector<Waiting> ready;
   {
@@ -247,10 +297,14 @@ void tick_landings() {
     }
   }
   std::vector<Waiting> again;
+  const std::size_t settling = flights.size();
   for (Waiting& pickable : ready) {
     if (!settle(pickable, now)) {
       again.push_back(pickable);
     }
+  }
+  if (flights.size() != settling) {
+    publish_flights();
   }
   if (!again.empty()) {
     std::lock_guard<std::mutex> lock(waiting_mutex);
@@ -264,6 +318,7 @@ std::vector<ShotLanded> take_landings() {
 
 void reset_landings() {
   flights.clear();
+  publish_flights();
   landings.clear();
   std::lock_guard<std::mutex> lock(waiting_mutex);
   waiting.clear();
