@@ -83,21 +83,31 @@ void multiply(const float a[4], const float b[4], float out[4]) {
   out[3] = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
 }
 
-// The world transform of an entity of the build the order corrects, written into its params.
-void correct(const SmartObjectOrder& order, std::uint32_t place, std::uint8_t* params) {
+// The world position and turn the order gives the entity at a place of its build; false when it
+// corrects none there.
+bool corrected(const SmartObjectOrder& order, std::uint32_t place, float at[3], float turn[4]) {
   for (const auto& correction : order.corrections) {
     if (correction.place != place) {
       continue;
     }
     float offset[3] = {};
     turn_vector(order.rotation, correction.at, offset);
-    const float at[3] = {order.position[0] + offset[0], order.position[1] + offset[1],
-                         order.position[2] + offset[2]};
-    float turn[4] = {};
+    for (int axis = 0; axis < 3; ++axis) {
+      at[axis] = order.position[axis] + offset[axis];
+    }
     multiply(order.rotation, correction.turn, turn);
+    return true;
+  }
+  return false;
+}
+
+// The world transform of an entity of the build the order corrects, written into its params.
+void correct(const SmartObjectOrder& order, std::uint32_t place, std::uint8_t* params) {
+  float at[3] = {};
+  float turn[4] = {};
+  if (corrected(order, place, at, turn)) {
     std::memcpy(params + kParamsPosition, at, sizeof(at));
     std::memcpy(params + kParamsRotation, turn, sizeof(turn));
-    return;
   }
 }
 
@@ -277,17 +287,31 @@ void place(const SmartObjectOrder& order) {
   if (instance && !order.furniture) {
     hidden = hide_brushes(instance);
   }
-  // The keys its entities have (entity slot 2), which every client should share.
+  // The keys its entities have (entity slot 2), which every client should share. A key is the
+  // entity's GUID, so it names the entity's place: a corrected entity the build placed again by
+  // its template (an entity without a parent, as the alchemy table's kettle) is put where the
+  // order says once more.
   std::string keys;
+  std::size_t moved = 0;
   if (instance && natives.entity_system) {
     using GetEntity = void*(__fastcall*)(void*, std::uint32_t);
     using EntityKey = std::uint64_t(__fastcall*)(void*);
     const auto* ids = read<const std::uint32_t*>(instance, kInstanceEntities);
     const std::size_t count = count_of(instance, kInstanceEntities, sizeof(std::uint32_t));
-    for (std::size_t i = 0; ids && i < count && i < 16; ++i) {
+    for (std::size_t i = 0; ids && i < count && i < 1024; ++i) {
       void* entity =
           (*static_cast<GetEntity**>(natives.entity_system))[14](natives.entity_system, ids[i]);
       const std::uint64_t key = entity ? (*static_cast<EntityKey**>(entity))[2](entity) : 0;
+      const auto place = std::uint32_t(key & 0xFFFF);
+      float at[3] = {};
+      float turn[4] = {};
+      if (key == smart_object_guid(order.id, place) && corrected(order, place, at, turn)) {
+        props::entity::place_in_world(entity, at, turn);
+        ++moved;
+      }
+      if (i >= 16) {
+        continue;
+      }
       char text[24] = {};
       std::snprintf(text, sizeof(text), "%s%llx", keys.empty() ? "" : ",",
                     static_cast<unsigned long long>(key));
@@ -297,10 +321,10 @@ void place(const SmartObjectOrder& order) {
   if (log_line) {
     log_line("SMARTOBJECT %u keys %s", order.id, keys.c_str());
     log_line(
-        "SMARTOBJECT %u placed at %.2f %.2f %.2f: anchor %u, %zu entities, %zu brushes (%zu "
-        "hidden)",
+        "SMARTOBJECT %u placed at %.2f %.2f %.2f: anchor %u, %zu entities (%zu corrected), %zu "
+        "brushes (%zu hidden)",
         order.id, order.position[0], order.position[1], order.position[2], anchor_id,
-        instance ? count_of(instance, kInstanceEntities, sizeof(std::uint32_t)) : 0,
+        instance ? count_of(instance, kInstanceEntities, sizeof(std::uint32_t)) : 0, moved,
         instance ? count_of(instance, kInstanceBrushes, sizeof(void*)) : 0, hidden);
   }
 }

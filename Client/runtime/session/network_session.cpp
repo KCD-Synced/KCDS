@@ -65,6 +65,7 @@
 #include "../audio/resource_audio.hpp"
 #include "../combat/targetable.hpp"
 #include "../seats/seat_collisions.hpp"
+#include "../crafting/permits.hpp"
 #include "../follow/follow.hpp"
 #include "../inventory/item_actions.hpp"
 #include "../weapons/weapon_set.hpp"
@@ -383,6 +384,7 @@ bool open_client(const std::string& address, const std::string& listing,
              kcds::runtime::weapons::set::handle_runtime_message(message) ||
              kcds::runtime::combat::targetable::handle_runtime_message(message) ||
              kcds::runtime::seats::collisions::handle_runtime_message(message) ||
+             kcds::runtime::crafting::permits::handle_runtime_message(message) ||
              kcds::runtime::physics::handle_local_world_message(message) ||
              kcds::runtime::props::local_previews::handle_runtime_message(message) ||
              kcds::runtime::prefabs::local::handle_runtime_message(message) ||

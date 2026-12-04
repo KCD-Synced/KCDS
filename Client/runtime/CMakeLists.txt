@@ -965,7 +965,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE graves/graves.cpp)
   # The smart objects scripts place, the game's prefabs built natively (smart_objects).
   target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp
-                                           smart_objects/floor_reach.cpp)
+                                           smart_objects/floor_reach.cpp
+                                           smart_objects/nested_prefabs.cpp)
   # The server's level edits: level entities and brushes hidden or moved (level).
   target_sources(kcd2s-game-client PRIVATE level/level_edits.cpp level/story_layers.cpp
                                            level/layer_catalog.cpp level/model_parts.cpp)
@@ -1040,7 +1041,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # The quests the server writes into the journal (quests).
   target_sources(kcd2s-game-client PRIVATE quests/quests.cpp quests/journal.cpp)
   target_sources(kcd2s-game-client PRIVATE crafting/recipe_tables.cpp)
-  target_sources(kcd2s-game-client PRIVATE crafting/workpiece_guard.cpp)
+  target_sources(kcd2s-game-client PRIVATE crafting/workpiece_guard.cpp crafting/book_slot.cpp)
   # A server's own table patches (perks, a mod's items and clothing), read with the game's
   # tables at its next start (startup_tables).
   target_sources(kcd2s-game-client PRIVATE startup_tables/startup_tables.cpp

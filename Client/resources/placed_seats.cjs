@@ -24,12 +24,16 @@ class ResourcePlacedSeats {
     }
   }
 
-  // A 'kcds:seat' message from the server: seated or stood.
+  // A 'kcds:seat' message from the server: seated or stood, or a placed alchemy table to open
+  // (the game client finds the table there and opens it as the game's own use does).
   receive(payload) {
     if (payload?.op === 'seated') {
       this.showStand();
     } else if (payload?.op === 'stood') {
       this.hideStand();
+    } else if (payload?.op === 'work' && payload.kind === 'alchemy' && payload.position) {
+      const { x, y, z } = payload.position;
+      this.send({ op: 'openPlacedTable', position: { x, y, z } });
     }
   }
 

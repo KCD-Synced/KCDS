@@ -297,7 +297,8 @@ class CraftingSessions {
     const stationKey = station ? station.id : '';
     let allowed = true;
     if (station) {
-      const held = this.occupancyOf(stationKey, dimension);
+      // A placed station (SmartObject.spawn) is held as the level's are.
+      const held = this.holdingOf(stationKey, dimension);
       allowed = !held.occupied || held.occupant.playerId === player.id;
       // A station a level edit took out of the world takes no new session.
       if (allowed && this.events.stationRemoved?.(stationKey, dimension)) {
@@ -980,10 +981,17 @@ class CraftingSessions {
     };
   }
 
+  // Crafting.occupancy: who holds one of the level's stations, null for an id it does not know.
   occupancyOf(stationKey, dimension, now = Date.now()) {
     if (!BY_ID.has(stationKey)) {
       return null;
     }
+    return this.holdingOf(stationKey, dimension, now);
+  }
+
+  // Who holds a station, the level's or one a script placed: { station, dimension, occupied,
+  // occupant }.
+  holdingOf(stationKey, dimension, now = Date.now()) {
     for (const [playerId, session] of this.sessions) {
       if (session.station !== stationKey || session.dimension !== dimension) {
         continue;
