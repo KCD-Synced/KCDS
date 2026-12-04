@@ -1134,6 +1134,8 @@ class Host {
     const double body = number(e, "body", 0);
     order.body = body >= 1 && body <= 4294967295.0 ? std::uint32_t(body) : 0;
     order.joint = text(e, "joint");
+    // An area wall's surface type.
+    order.surface = order.physics == integration::PropPhysics::Wall ? text(e, "surface") : "";
     // A move that glides (Prop.glideTo).
     const double glide = number(e, "ms", 0);
     if (kind == integration::PropKind::Move && glide >= 1 &&

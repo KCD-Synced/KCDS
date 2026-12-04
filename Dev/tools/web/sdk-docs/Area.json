@@ -17,7 +17,7 @@
     "create": {
       "summary": "Creates an area from a definition.",
       "params": {
-        "definition": "`id`, required, unique, 1 to 128 characters; `name`; `type`, 'box', 'sphere' or 'shape'; `position`, the centre, and `rotation`; for a box, `min` and `max`, with each part of max above min; for a sphere, `radius`; for a shape, `points`, 3 to 256 in the XY plane, and `height`, where 0 means no floor or ceiling; `labels`, up to 64; `metadata`, JSON up to 65536 characters; `enabled`, default true; `dimension`, or null for all; `collision`, invisible walls on the outline, default false, with `wallBottom` and `wallTop` for a box or shape, and `wallThickness`, 0.05 to 2 m, default 0.2."
+        "definition": "`id`, required, unique, 1 to 128 characters; `name`; `type`, 'box', 'sphere' or 'shape'; `position`, the centre, and `rotation`; for a box, `min` and `max`, with each part of max above min; for a sphere, `radius`; for a shape, `points`, 3 to 256 in the XY plane, and `height`, where 0 means no floor or ceiling; `labels`, up to 64; `metadata`, JSON up to 65536 characters; `enabled`, default true; `dimension`, or null for all; `collision`, invisible walls on the outline, default false, with `wallBottom` and `wallTop` for a box or shape, and `wallThickness`, 0.05 to 2 m, default 0.2, and `wallSurface`, what they are made of (see wallSurface), default 'default'."
       },
       "returns": "Area",
       "example": "const { Vector3 } = kcds.math;\n\nkcds.world.Area.create({\n  id: 'town-gate',\n  type: 'box',\n  position: new Vector3(100, 200, 10),\n  min: new Vector3(-5, -5, -2),\n  max: new Vector3(5, 5, 4),\n  labels: ['town'],\n});\n\nkcds.core.Events.on('areaEnter', (area, entity, matchingDimension) => {\n  if (area.id === 'town-gate' && matchingDimension) {\n    console.info(`entered: ${entity.id}`);\n  }\n});",
@@ -381,6 +381,17 @@
       "example": "area.wallThickness = 0.5;",
       "exampleLua": "area.wallThickness = 0.5",
       "exampleCs": "area.WallThickness = 0.5;",
+      "exampleCsGiven": {
+        "area": "Area"
+      }
+    },
+    "wallSurface": {
+      "summary": "What the invisible walls are made of, for footsteps, landings and hits on them: 'default', 'wood', 'stone', 'soil', 'grass', 'gravel', 'mud', 'road', 'metal', 'fabric', 'thatch', 'plaster' or 'water'. Default 'default', which sounds like plain ground. You can assign it on script areas, and set it in the definition as `wallSurface`. Another name throws a TypeError, and so do level areas.",
+      "type": "string",
+      "since": "1.2.6",
+      "example": "area.wallSurface = 'wood';",
+      "exampleLua": "area.wallSurface = 'wood'",
+      "exampleCs": "area.WallSurface = \"wood\";",
       "exampleCsGiven": {
         "area": "Area"
       }

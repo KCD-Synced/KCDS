@@ -31,6 +31,40 @@ const MAX_PIECES = 1024;
 // Sphere panels overlap their neighbours by this share, so the shell has no gaps.
 const OVERLAP = 1.1;
 
+// What the walls are made of for the game (its surface types, Libs/MaterialEffects): the sound of
+// steps and landings on them, and what hits on them show. Walls without one sounded like water.
+const SURFACES = {
+  default: 'mat_default',
+  wood: 'mat_wood',
+  stone: 'mat_rock',
+  soil: 'mat_soil',
+  grass: 'mat_grass',
+  gravel: 'mat_gravel',
+  mud: 'mat_mud',
+  road: 'mat_road',
+  metal: 'mat_metal',
+  fabric: 'mat_fabric',
+  thatch: 'mat_thatch',
+  plaster: 'mat_plaster',
+  water: 'mat_water',
+};
+const DEFAULT_SURFACE = 'default';
+
+function surfaceOf(value) {
+  if (value === undefined) {
+    return DEFAULT_SURFACE;
+  }
+  if (typeof value !== 'string' || !Object.hasOwn(SURFACES, value)) {
+    throw new TypeError(`Area wallSurface takes one of ${Object.keys(SURFACES).join(', ')}`);
+  }
+  return value;
+}
+
+// The game's surface type of a wallSurface name.
+function surfaceType(name) {
+  return SURFACES[name] ?? SURFACES[DEFAULT_SURFACE];
+}
+
 function thicknessOf(value) {
   if (value === undefined) {
     return DEFAULT_THICKNESS;
@@ -324,4 +358,11 @@ function wallPieces(geometry, options) {
   return pieces;
 }
 
-module.exports = { wallPieces, thicknessOf, DEFAULT_THICKNESS };
+module.exports = {
+  wallPieces,
+  thicknessOf,
+  surfaceOf,
+  surfaceType,
+  DEFAULT_THICKNESS,
+  DEFAULT_SURFACE,
+};

@@ -822,7 +822,8 @@ class Props {
 
   // Shows a piece of an area's walls ({ center, half, rotation: { w, x, y, z } }) in a virtual
   // world; returns its id.
-  spawnWall(piece, dimension) {
+  // `surface` is the game's surface type the piece is made of (mat_default when left out).
+  spawnWall(piece, dimension, surface = 'mat_default') {
     const { center, half, rotation: q } = piece;
     // The cube stands on its bottom face: its origin is the centre less the turned half height.
     const up = {
@@ -843,6 +844,7 @@ class Props {
       rotation: { x: q.x, y: q.y, z: q.z, w: q.w },
       scale: { x: half.x, y: half.y, z: half.z },
       physics: 'wall',
+      surface,
       dimension,
     };
     this.walls.set(id, message);
