@@ -635,7 +635,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            combat/combat_identity.cpp combat/defence.cpp
                                            combat/combat_input.cpp combat/melee_contacts.cpp
                                            combat/targetable.cpp combat/takedowns.cpp
-                                           combat/women_targets.cpp
+                                           combat/women_targets.cpp combat/sync_partner_guard.cpp
                                            combat/held_hits.cpp combat/held_harm.cpp
                                            combat/native_actions.cpp
                                            combat/attack_factory.cpp
@@ -1021,6 +1021,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            inventory/item_overrides.cpp inventory/equipped_weight.cpp
                                            inventory/max_column.cpp inventory/row_names.cpp
                                            inventory/worn_item_aging.cpp
+                                           inventory/no_player_inventory.cpp
                                            inventory/max_column_movie.cpp
                                            inventory/inventory_use.cpp inventory/quickslots.cpp
                                            inventory/item_actions.cpp
