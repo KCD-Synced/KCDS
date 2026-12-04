@@ -16,6 +16,7 @@
 #include "animation/animation_targets.hpp"
 #include "animation/player_animation_install.hpp"
 #include "beds/stay_in_bed.hpp"
+#include "campaign/campaign_scripts.hpp"
 #include "body_state/body_state_install.hpp"
 #include "book/book_install.hpp"
 #include "branding/runtime_branding.hpp"
@@ -219,6 +220,15 @@ DWORD WINAPI initialize_adapter() {
   install_audio();
   install_follow();
   install_dress_cover();
+  // The game's script modules as a server world starts them.
+  log("CAMPAIGN scripts %s",
+      kcds::runtime::campaign::install(
+          resolve_unique("ActivateScriptModule",
+                         "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B 0D ?? ?? ?? ?? 48 85 C9 74 "
+                         "13 48 8B 01 48 8D 15 ?? ?? ?? ?? 41 B8 1E 02 00 00 FF 50 60 48 8B CB E8"),
+          log)
+          ? "installed"
+          : "unavailable");
   if (install_native_chat(targets) != 0)
     return 1;
   if (install_animation_layer_hooks(targets) != 0)
