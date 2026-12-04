@@ -145,6 +145,8 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.local_body TARGET test_runtime_local_body
     SOURCES local_player/local_body_test.cpp local_player/local_body.cpp
     LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.smart_object_floors TARGET test_runtime_smart_object_floors
+    SOURCES smart_objects/floor_reach_test.cpp)
   kcd2s_add_test(NAME runtime.max_column_movie TARGET test_runtime_max_column_movie
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
@@ -952,7 +954,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # The level's graves, dug out and filled in step with the server (graves).
   target_sources(kcd2s-game-client PRIVATE graves/graves.cpp)
   # The smart objects scripts place, the game's prefabs built natively (smart_objects).
-  target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp)
+  target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp
+                                           smart_objects/floor_reach.cpp)
   # The server's level edits: level entities and brushes hidden or moved (level).
   target_sources(kcd2s-game-client PRIVATE level/level_edits.cpp level/story_layers.cpp
                                            level/layer_catalog.cpp level/model_parts.cpp)

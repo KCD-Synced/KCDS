@@ -42,6 +42,9 @@ struct Natives {
 // The EntityGuid of the entity at `place` of the build of smart object `id`.
 std::uint64_t smart_object_guid(std::uint32_t id, std::uint32_t place);
 
+// Whether an EntityGuid is one smart_object_guid gives (an entity of a placed smart object).
+bool placed_guid(std::uint64_t guid);
+
 // False when a native is missing; smart objects are then not built.
 bool install(const Natives& natives, Logger logger);
 

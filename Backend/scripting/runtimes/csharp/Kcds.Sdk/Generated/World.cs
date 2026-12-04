@@ -4188,8 +4188,11 @@ public partial class SmartObject : Kcds.Players.Entity
     /// SmartObject.stations() with placed: true, and behave like level stations. Players sit on a
     /// placed seat and lie on a placed bed with the game's own key and animations, and stand up with
     /// the "Stand up" hint (U); a seat holds one body at a time, a player's or an NPC's
-    /// (Npc.useObject). Throws a TypeError for an unknown blueprint, a non-finite position or rotation,
-    /// a position over 16384 from the origin, or a name over 64 bytes. (Server only.)
+    /// (Npc.useObject). A player uses it only from its own floor: one that stands more than 2.2 m above
+    /// their feet or 1 m below them (a bed a storey up or down) gets no hint and their use key passes
+    /// over it to what is in front of them, such as a door. Throws a TypeError for an unknown
+    /// blueprint, a non-finite position or rotation, a position over 16384 from the origin, or a name
+    /// over 64 bytes. (Server only.)
     /// </summary>
     /// <param name="definition">{ blueprint, position, rotation?, name?, furniture? }. `furniture: false` builds only its use (sitting, lying, the stations' work) without the blueprint's own model, so it serves a model of your own placed there, such as a level bed copied with Prop.spawn. `blueprint` is a name from SmartObject.blueprints(), in any case, such as 'Bench/bench_2places_low', 'Bed/bed_low', 'Table/table_dice' or 'profession/apothecary/alchemyTable_wip'. `position` is the prefab's origin, as the level places it, a Vector3 or [x, y, z]. `rotation` is a Quaternion, { x, y, z, w } or [x, y, z, w], none by default. `name` is the value of smartObject.name, empty by default.</param>
     /// <param name="dimension">Optional: by default, the global one.</param>
