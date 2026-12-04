@@ -127,6 +127,29 @@ void install_world_clock() {
   interior.make_string = resolve_unique("InteriorMakeString", kInteriorCheck, 60, 64);
   interior.has_context = resolve_unique("InteriorHasContext", kInteriorCheck, 76, 80);
   interior.free_string = resolve_unique("InteriorFreeString", kInteriorCheck, 89, 93);
+  // The context's id: has_context's first call (the E8 at + 23, after its prologue and the
+  // lea rdx / mov rbx, rcx).
+  if (interior.has_context) {
+    const auto* check = static_cast<const std::uint8_t*>(interior.has_context);
+    constexpr std::uint8_t kHasContextStart[] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x54,
+                                                 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48,
+                                                 0x8D, 0x54, 0x24, 0x40, 0x48, 0x8B, 0xD9, 0xE8};
+    if (std::memcmp(check, kHasContextStart, sizeof(kHasContextStart)) == 0) {
+      std::int32_t offset = 0;
+      std::memcpy(&offset, check + sizeof(kHasContextStart), sizeof(offset));
+      interior.context_id =
+          const_cast<std::uint8_t*>(check + sizeof(kHasContextStart) + 4 + offset);
+    }
+  }
+  // A key's counted hold of a context: its add and its take-away.
+  interior.add_context = resolve_unique(
+      "ContextHoldAdd",
+      "48 8B C4 48 89 58 08 44 89 40 18 48 89 50 10 57 48 83 EC 40 48 8B D9 4C 8D 40 10 48 81 C1 "
+      "80 01 00 00 48 8D 50 E8 41 8A F9 E8");
+  interior.remove_context = resolve_unique(
+      "ContextHoldRemove",
+      "48 8B C4 48 89 58 18 48 89 68 20 48 89 50 10 56 57 41 56 48 83 EC 30 41 8B D8 48 8B F2 48 "
+      "8B E9 4C 8D 40 10 48 81 C1 80 01 00 00 48 8D 50 08 45 8A F1 E8");
   kcds::runtime::world::interior::install(interior, log);
   // Holes in the game's navmesh where a script blocks walking (world/navmesh_holes.hpp).
   kcds::runtime::world::navmesh_holes::install(log);
