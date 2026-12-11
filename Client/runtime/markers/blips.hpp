@@ -104,6 +104,10 @@ bool point_image(const void* point, std::string& name);
 // an image at `position` (x and y within 5 cm).
 bool image_at(const float position[3], std::string& name);
 
+// The index in its quest of the followed objective whose point is at `position` (x and y within
+// 5 cm), for the compass mark's objective letter. False when no objective point is there.
+bool objective_at(const float position[3], int& objective);
+
 // The server blips' images the resource runtime is to send and mount (resource, path), since the
 // last call.
 std::vector<std::pair<std::string, std::string>> take_wanted_icons();
