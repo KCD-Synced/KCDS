@@ -799,6 +799,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            lobby/lobby.cpp)
   # The game's HUD for client resources (hud).
     target_sources(kcd2s-game-client PRIVATE hud/engine_script.cpp hud/resource_hud.cpp
+                                           hud/speaker_name.cpp
                                            hud/monologue.cpp hud/story_cutscenes.cpp
                                            hud/character_stats/character_stats.cpp)
   # The server's conversations in the game's own dialogue list (dialogue).
