@@ -58,19 +58,29 @@ test('the series of both levels follow, standing as the level has them', () => {
   assert.ok(Gate.all('trosecko').every((gate) => gate.level === 'trosecko'));
 });
 
-test('the gates that are only level brushes are gates too, closed and open', () => {
+test('the gates that are only level brushes are gates too, standing as the level shows them', () => {
   const { Gate, output } = fakeHost();
-  for (const key of [
-    'brush/nebakov_gate',
-    'brush/trosky_lower_gate',
-    'brush/semine_gate',
-    'brush/semine_barn_gate',
+  for (const [key, shown] of [
+    ['brush/nebakov_gate', 'closed'],
+    ['brush/trosky_lower_gate', 'closed'],
+    ['brush/trosky_gate_2', 'open'],
+    ['brush/trosky_gate_3', 'open'],
+    ['brush/semine_gate', 'open'],
+    ['brush/semine_barn_gate', 'open'],
   ]) {
     const gate = Gate.find(key);
     assert.equal(gate.level, 'trosecko', key);
     assert.deepEqual(gate.states, ['closed', 'open'], key);
-    assert.equal(gate.state, null, key);
+    assert.equal(gate.state, shown, key);
+    assert.equal(gate.isOpen, shown === 'open', key);
+    assert.equal(gate.cycle, shown, key);
+    assert.equal(gate.moving, false, key);
   }
+  // The level shows the Semín gate open: opening it is refused, closing it moves it.
+  const semine = Gate.find('brush/semine_gate');
+  assert.equal(semine.open(), false);
+  assert.equal(semine.close(), true);
+  assert.equal(semine.cycle, 'closing');
   const nebakov = Gate.find('brush/nebakov_gate');
   assert.equal(nebakov.open(), true);
   assert.equal(output.at(-1).op, 'gateState');

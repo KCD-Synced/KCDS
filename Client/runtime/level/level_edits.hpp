@@ -131,6 +131,9 @@ bool brush_of_collider(void* collider, LevelBrush& out);
 // collider by this place.
 bool collider_pose(void* collider, float place[3], float turn[4], float bounds[6]);
 
+// Moves and turns a level collider (a gate leaf's wall) where it stands.
+void move_collider(void* collider, const float place[3], const float turn[4]);
+
 // Takes a shown brush out of this world (hidden, without collision); the next world has it back.
 void take_out(void* brush);
 
