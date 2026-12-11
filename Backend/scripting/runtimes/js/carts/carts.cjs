@@ -889,7 +889,9 @@ class Carts {
   // The climb itself; something a handler plays by now stays, and they are on the seat at once.
   climbOn(cart, player, seat, climb, settle) {
     const animations = this.host.playerAnimations;
-    const busy = animations.stateOf(player).current;
+    // One that played to its end is kept as the player's last request: it is not playing.
+    const current = animations.stateOf(player).current;
+    const busy = Boolean(current) && !current.ended;
     this.host.bridge.send({ op: 'cartClimbOn', id: cart.id, player: player.id, seat });
     const climbing =
       !busy && player.playAnimation('WagonIn', { tags: climb, loop: false, lockMovement: true });

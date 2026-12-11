@@ -553,6 +553,36 @@ test('boarding by teleport: put at the climb start (cartSeatAt), then the climb 
   );
 });
 
+test('a player whose animation played to its end climbs on and takes the seat pose', async (t) => {
+  const { f, a, ops, finish, Cart } = await setup(t);
+  a.playAnimation('CampWineDrink');
+  finish(a);
+  const wagon = Cart.spawn('wagon_b_covered');
+  wagon.seatPlayer(a, 'bench');
+  f.host.carts.atStart(a, wagon.id);
+  // The ended drink is not playing: the climb plays, and its end gives the seat's pose.
+  assert.equal(ops('animation').at(-1).fragment, 'WagonIn');
+  finish(a);
+  assert.equal(ops('animation').at(-1).fragment, 'WagonIdle');
+  assert.deepEqual(
+    ops('cartSettled').map((m) => [m.player, m.seat]),
+    [[a.id, 'bench']],
+  );
+});
+
+test('a player still playing an animation is put on the seat and keeps it', async (t) => {
+  const { f, a, ops, Cart } = await setup(t);
+  a.playAnimation('CampWineDrink', { loop: true });
+  const wagon = Cart.spawn('wagon_b_covered');
+  wagon.seatPlayer(a, 'bench');
+  f.host.carts.atStart(a, wagon.id);
+  assert.deepEqual(
+    ops('animation').map((m) => m.fragment),
+    ['CampWineDrink'],
+  );
+  assert.equal(wagon.seatOf(a), 'bench');
+});
+
 test('getting on again soon: the first climb timer does not settle the new climb early', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { f, b, ops, finish, Cart } = await setup(t);
