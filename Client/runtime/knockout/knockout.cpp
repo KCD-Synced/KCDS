@@ -138,6 +138,13 @@ constexpr float kFullConsciousness = 1000.0f;
 constexpr char kFaderSuspend[] = "wh_ui_FaderSuspend";
 constexpr std::size_t kConsoleGetCVar = 0xB8 / sizeof(void*);
 constexpr std::size_t kCVarSetText = 0x48 / sizeof(void*);
+// The fader controller is the game module's + 0xE8, then + 0x58, as the switch's own reaction
+// finds it; the switch's value lives in the controller at + 0x1A4 (registered with it there).
+constexpr std::size_t kGameModuleGui = 0xE8;
+constexpr std::size_t kGuiFaderController = 0x58;
+constexpr std::size_t kFaderSuspendValue = 0x1A4;
+// The health a refused death leaves (the immortality minimum a lethal blow leaves too).
+constexpr float kRefusedDeathHealth = 1.0f;
 // The view is then darkened to the vision with the renderer's own screen fader: black, with the
 // opacity of what the player does not see. Clear when nothing darkens it.
 constexpr char kScreenFaderColor[] = "ScreenFader_Color";
@@ -310,7 +317,25 @@ void set_screen_darkness(float opacity) {
                                                           true);
 }
 
+// The game's fader controller, or nullptr before the game module has one.
+std::uint8_t* fader_controller() {
+  if (!natives.game_module || !natives.apply_fader_suspend) {
+    return nullptr;
+  }
+  auto module =
+      static_cast<std::uint8_t*>(reinterpret_cast<void*(__fastcall*)()>(natives.game_module)());
+  auto gui = module ? *reinterpret_cast<std::uint8_t**>(module + kGameModuleGui) : nullptr;
+  return gui ? *reinterpret_cast<std::uint8_t**>(gui + kGuiFaderController) : nullptr;
+}
+
 void suspend_faders(bool suspended) {
+  // The switch's value set and applied as the console would after a change: the controller holds
+  // its named suspend while the value is above 0 and releases it at 0.
+  if (std::uint8_t* controller = fader_controller()) {
+    *reinterpret_cast<int*>(controller + kFaderSuspendValue) = suspended ? 1 : 0;
+    reinterpret_cast<void(__fastcall*)(void*)>(natives.apply_fader_suspend)(controller);
+    return;
+  }
   void* console = natives.console_slot ? *natives.console_slot : nullptr;
   using GetCVar = void*(__fastcall*)(void* console, const char* name);
   void* cvar = console ? slot<GetCVar>(console, kConsoleGetCVar)(console, kFaderSuspend) : nullptr;
@@ -412,7 +437,10 @@ bool tick(void* soul, unsigned vision_percent) {
     kept_down_at = now;
     add_buff(soul, kUnconsciousPermanent);
     if (log_line) {
-      log_line("KNOCKOUT local player kept down: the game ended the unconsciousness unrevived");
+      log_line(
+          "KNOCKOUT local player kept down: the game ended the unconsciousness unrevived "
+          "health=%.2f",
+          health);
     }
   }
   update_vision();
@@ -473,6 +501,29 @@ std::uint64_t revived_at() {
 
 bool kept_down_now() {
   return kept_down;
+}
+
+bool refuse_death(void* soul, bool replica) {
+  if (!soul || !natives.set_state || (soul != current_soul && !replica)) {
+    return false;
+  }
+  // A body that bled out while it lay knocked out was killed by the game: its actor dead, the
+  // view black and the HUD gone for good, and a revive or a new knock-out could not reach it.
+  const auto set_state = reinterpret_cast<SetSoulState>(natives.set_state);
+  set_state(soul, kHealthState, kRefusedDeathHealth);
+  if (soul == current_soul) {
+    // It lies unconscious on: still down, or down now, which the next tick reports.
+    set_state(soul, kConsciousnessState, 0.0f);
+    if (!holds_buff(soul, kUnconsciousPermanent)) {
+      add_buff(soul, kUnconsciousPermanent);
+    }
+  }
+  if (log_line) {
+    log_line("KNOCKOUT %s death refused: health back to %.2f (down=%u kept=%u)",
+             replica ? "replica's" : "local player's", kRefusedDeathHealth, unsigned(down),
+             unsigned(kept_down));
+  }
+  return true;
 }
 
 bool fainted() {

@@ -29,7 +29,10 @@ using Logger = void (*)(const char* format, ...);
 // value; the script binding's SetState), gEnv->pRenderer, the game's singleton getter,
 // which leads to the UI that shows the knock-out's seal, and gEnv->pConsole. The
 // unconscious buff instance's vtable (faint.hpp) tells a faint from a knock-out; without it every
-// unconsciousness counts as a knock-out.
+// unconsciousness counts as a knock-out. The game module getter and the fader controller's apply of
+// its suspend switch (wh_ui_FaderSuspend's own reaction): that switch is a cheat console variable,
+// which the console refuses outside the game's developer mode, so the client sets its value and
+// applies it itself; without them the console variable is tried.
 struct Natives {
   void* buff_manager = nullptr;
   void* set_state = nullptr;
@@ -37,6 +40,8 @@ struct Natives {
   void* game = nullptr;
   void** console_slot = nullptr;
   void* unconscious_vtable = nullptr;
+  void* game_module = nullptr;
+  void* apply_fader_suspend = nullptr;
 };
 
 // Keeps the natives. False when a required one is missing (the unconscious vtable is not).
@@ -115,6 +120,12 @@ bool fall_took_last_health(void* soul, std::uint64_t now_ms);
 // Engine thread: whether the local player is kept down after a knock-out until a revive, also in
 // the moment the game itself ends the unconsciousness (other players see it lying throughout).
 bool kept_down_now();
+
+// The game is about to kill a soul whose health reached 0 (soul_death.hpp). For the local player
+// the death is refused: the soul gets its health back to the knock-out's minimum and lies
+// unconscious (the next tick reports a knock-out when it was not down yet). A replica's death is
+// refused too, its health back to the minimum (its owner's game decides). True when refused.
+bool refuse_death(void* soul, bool replica);
 
 }  // namespace kcds::runtime::knockout
 

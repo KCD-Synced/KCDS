@@ -11,6 +11,7 @@
 #include "MinHook.h"
 #include "knockout.hpp"
 #include "replica_faint.hpp"
+#include "soul_death.hpp"
 
 namespace kcds::game_client {
 
@@ -46,6 +47,13 @@ kcds::runtime::knockout::Natives resolve_knockout_natives() {
   // gEnv->pRenderer as the flow node Image:ScreenFader loads it.
   knockout_natives.renderer = static_cast<void**>(resolve_unique(
       "Renderer", "48 8B 0D ?? ?? ?? ?? 4C 8D 44 24 30 0F 10 47 7C 41 B1 01 48 8D 15", 3, 7));
+  // wh_ui_FaderSuspend's reaction to a change: the game module getter it calls (+ 5) and the fader
+  // controller's apply of the suspend it jumps to (+ 25).
+  constexpr char kFaderSuspendSwitch[] =
+      "48 83 EC 28 E8 ?? ?? ?? ?? 48 8B 88 E8 00 00 00 48 8B 49 58 48 83 C4 28 E9";
+  knockout_natives.game_module = resolve_unique("GameModule", kFaderSuspendSwitch, 5, 9);
+  knockout_natives.apply_fader_suspend =
+      resolve_unique("ApplyFaderSuspend", kFaderSuspendSwitch, 25, 29);
   // The unconscious buff instance's vtable, as its factory sets it (the base
   // constructor, the vtable, + 216 the time and reason zeroed, + 224 -1, + 232 active), which
   // tells the exhaustion faint from a knock-out (knockout/faint.hpp).
@@ -109,6 +117,15 @@ bool install_knockout(const kcds::runtime::knockout::Natives& knockout_natives) 
       game_over_start, []() { return multiplayer_world_ready.load(); }, log);
   log("KNOCKOUT game over %s",
       game_over_hooked ? "refused in server worlds" : "native missing; a server world could end");
+  // the soul's death check (soul_death.hpp), from its entry to the health test against 0.
+  void* death_check =
+      resolve_unique("SoulDeathCheck",
+                     "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 0F 57 C0 48 8B F2 0F 2F 81 08 "
+                     "07 00 00 48 8B D9 72");
+  log("KNOCKOUT player deaths %s",
+      kcds::runtime::knockout::soul_death::install(death_check, is_replica_soul)
+          ? "refused"
+          : "native missing; a bleeding knocked-out player could die");
   // the exhausted buff's faint check, from its entry to the player-flag test
   // (soul + 0xCF0 bit 0x10, see knockout/replica_faint.hpp).
   void* exhausted_check = resolve_unique(

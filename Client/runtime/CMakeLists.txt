@@ -1003,7 +1003,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # a lethal hit and stays down until a resource revives it. The game's exhaustion
   # faint is told apart from it, and replicas never faint by their own games.
   target_sources(kcd2s-game-client PRIVATE knockout/knockout.cpp knockout/body_state.cpp
-                                           knockout/game_over.cpp
+                                           knockout/game_over.cpp knockout/soul_death.cpp
                                            knockout/dropped_weapons.cpp knockout/faint.cpp
                                            knockout/replica_faint.cpp)
   # Players fighting players call no guards (crime): a fight whose participants are
