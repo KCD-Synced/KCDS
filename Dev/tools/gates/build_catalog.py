@@ -47,8 +47,9 @@ ANIMATED = {
 }
 # Gates that are only brushes of the level (no series of layers): each leaf a brush found by its
 # mesh near the centre, which shows the state `level` (closed, or open: the level's leaves stand
-# ajar). A leaf with an open mesh is drawn as that mesh where it stands when open (one model of
-# both leaves, the game's own opened model); the others turn on their hinge (the leaf's origin) by
+# ajar). A leaf with an open mesh is drawn as that mesh when open (one model of both leaves, the
+# game's own opened model), where the level's brush of it stands or else where the leaf stands; the
+# level shows the state whose brush is shown. The others turn on their hinge (the leaf's origin) by
 # `swing` degrees into the other state, the sign choosing the side all leaves turn to.
 BRUSH_GATES = [
     {
@@ -70,6 +71,34 @@ BRUSH_GATES = [
         "map": "trosecko",
         "center": [2522.1, 2593.1, 177.9],
         "level": "closed",
+        "swing": 0.0,
+        "leaves": [
+            (
+                "objects/manmade/common_fixtures/doors/gate_blocks_b_door.cgf",
+                "objects/manmade/common_fixtures/doors/gate_blocks_b_door_open.cgf",
+            ),
+        ],
+    },
+    # The castle's second and third gates up the road from the lower one: the level shows them
+    # open (the open model shown, the closed one on a hidden layer).
+    {
+        "key": "brush/trosky_gate_2",
+        "map": "trosecko",
+        "center": [2435.0, 2649.8, 200.1],
+        "level": "open",
+        "swing": 0.0,
+        "leaves": [
+            (
+                "objects/manmade/common_fixtures/doors/gate_blocks_b_door.cgf",
+                "objects/manmade/common_fixtures/doors/gate_blocks_b_door_open.cgf",
+            ),
+        ],
+    },
+    {
+        "key": "brush/trosky_gate_3",
+        "map": "trosecko",
+        "center": [2402.1, 2606.4, 208.4],
+        "level": "open",
         "swing": 0.0,
         "leaves": [
             (

@@ -97,6 +97,38 @@
     "level": "closed"
   },
   {
+    "key": "brush/trosky_gate_2",
+    "map": "trosecko",
+    "center": [
+      2435.0,
+      2649.8,
+      200.1
+    ],
+    "guid": "",
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": null,
+    "level": "open"
+  },
+  {
+    "key": "brush/trosky_gate_3",
+    "map": "trosecko",
+    "center": [
+      2402.1,
+      2606.4,
+      208.4
+    ],
+    "guid": "",
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": null,
+    "level": "open"
+  },
+  {
     "key": "brush/semine_gate",
     "map": "trosecko",
     "center": [

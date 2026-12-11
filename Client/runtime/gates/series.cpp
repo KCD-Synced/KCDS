@@ -229,6 +229,48 @@ std::string mesh_key(const std::string& mesh) {
 // its hinge (swing_leaves).
 void swing_leaves(const std::vector<Leaf>& from, std::vector<Leaf>& to, float swing);
 
+// The squared distance between two brushes' origins.
+float apart_squared(const level::LevelBrush& a, const level::LevelBrush& b) {
+  float distance = 0.0f;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const float d = a.matrix[axis * 4 + 3] - b.matrix[axis * 4 + 3];
+    distance += d * d;
+  }
+  return distance;
+}
+
+// The brush of `mesh` nearest to `near` within the variants' reach, a shown one before a hidden
+// one; null for none.
+const level::LevelBrush* nearest_variant(const std::vector<level::LevelBrush>& brushes,
+                                         const std::string& mesh, const level::LevelBrush& near) {
+  const level::LevelBrush* found = nullptr;
+  for (const level::LevelBrush& brush : brushes) {
+    if (mesh_key(brush.mesh) != mesh ||
+        apart_squared(brush, near) > kVariantReach * kVariantReach) {
+      continue;
+    }
+    const bool shown_instead = found && found->hidden && !brush.hidden;
+    const bool hidden_instead = found && !found->hidden && brush.hidden;
+    if (!found || shown_instead ||
+        (!hidden_instead && apart_squared(brush, near) < apart_squared(*found, near))) {
+      found = &brush;
+    }
+  }
+  return found;
+}
+
+// The variants of a leaf's brush in its place go with it, hidden ones too: a hidden layer's brush
+// can keep its collision, which would shut the opened gate.
+void take_variants(Shown& gate, const std::vector<level::LevelBrush>& brushes,
+                   const std::string& mesh, const level::LevelBrush& leaf) {
+  for (const level::LevelBrush& brush : brushes) {
+    if (mesh_key(brush.mesh) == mesh &&
+        apart_squared(brush, leaf) <= kVariantReach * kVariantReach) {
+      gate.level_brushes.push_back(brush.brush);
+    }
+  }
+}
+
 bool look_brush_gate(Shown& gate, const GateSeries& series) {
   const std::size_t shown_state = series.level_open ? 1 : 0;
   const std::size_t other_state = 1 - shown_state;
@@ -262,30 +304,38 @@ bool look_brush_gate(Shown& gate, const GateSeries& series) {
     Leaf as_level;
     as_level.mesh = mesh;
     decompose(nearest->matrix, as_level);
-    Leaf other = as_level;
-    if (wanted.open_mesh.empty()) {
-      other.swings = true;
-    } else {
-      other.mesh = mesh_key(std::string(wanted.open_mesh));
+    if (!wanted.open_mesh.empty()) {
+      // A leaf with its own open model: the closed leaf is the brush of its mesh, the open one
+      // the brush of the open model in its place (both are in the level, one of them on a hidden
+      // layer), and the level shows the state whose brush is shown.
+      const std::string open_mesh = mesh_key(std::string(wanted.open_mesh));
+      const level::LevelBrush* open_brush = nearest_variant(brushes, open_mesh, *nearest);
+      Leaf open = as_level;
+      open.mesh = open_mesh;
+      if (open_brush) {
+        decompose(open_brush->matrix, open);
+        take_variants(gate, brushes, open_mesh, *open_brush);
+      }
+      if (open_brush && !open_brush->hidden) {
+        gate.level_state = 1;
+      } else if (!nearest->hidden) {
+        gate.level_state = 0;
+      }
+      gate.walls_state = gate.level_state < 0 ? int(shown_state) : gate.level_state;
+      gate.leaves[0].push_back(std::move(as_level));
+      gate.leaves[1].push_back(std::move(open));
+      take_variants(gate, brushes, mesh, *nearest);
+      continue;
     }
+    Leaf other = as_level;
+    other.swings = true;
     gate.leaves[shown_state].push_back(std::move(as_level));
     gate.leaves[other_state].push_back(std::move(other));
     gate.walls_state = int(shown_state);
     if (!nearest->hidden) {
       gate.level_state = int(shown_state);
     }
-    // The variants of the leaf in its place go with it, hidden ones too: a hidden layer's brush
-    // can keep its collision, which would shut the opened gate.
-    for (const level::LevelBrush& brush : brushes) {
-      float distance = 0.0f;
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        const float d = brush.matrix[axis * 4 + 3] - nearest->matrix[axis * 4 + 3];
-        distance += d * d;
-      }
-      if (mesh_key(brush.mesh) == mesh && distance <= kVariantReach * kVariantReach) {
-        gate.level_brushes.push_back(brush.brush);
-      }
-    }
+    take_variants(gate, brushes, mesh, *nearest);
   }
   swing_leaves(gate.leaves[shown_state], gate.leaves[other_state], series.swing);
   return series.brush_leaf_count > 0;

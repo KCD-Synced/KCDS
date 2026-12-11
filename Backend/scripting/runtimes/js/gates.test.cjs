@@ -63,6 +63,8 @@ test('the gates that are only level brushes are gates too, standing as the level
   for (const [key, shown] of [
     ['brush/nebakov_gate', 'closed'],
     ['brush/trosky_lower_gate', 'closed'],
+    ['brush/trosky_gate_2', 'open'],
+    ['brush/trosky_gate_3', 'open'],
     ['brush/semine_gate', 'open'],
     ['brush/semine_barn_gate', 'open'],
   ]) {
