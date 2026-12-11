@@ -269,10 +269,13 @@ struct Shown {
   std::vector<AnimationProp> props;
   std::vector<bool> held;  // whether each prop is in its hand
   std::vector<Spawned> spawned;
-  // The clip whose borrowed hand cues play ("-" before the first look), and how far into it they
-  // did (-1 before its start).
-  std::string lent_clip = "-";
+  // The clip on the script layer (-2 before the first look), how far into it its borrowed hand
+  // cues played (-1 before its start), and those cues (set with the clip).
+  int lent_clip = -2;
   float lent_time = -1.0f;
+  std::map<std::string,
+           std::vector<kcds::runtime::appearance::animation_events::LentCue>>::const_iterator
+      borrowed;
 };
 
 Natives natives;
@@ -722,21 +725,20 @@ void apply_cue(std::uint32_t holder, Shown& entry, const HandCue& cue) {
   }
 }
 
-// The cues a clip borrows, by its key, or else by its name (the part after the last '/'): the
-// animation set names a clip by its file's name, so in one set the name is the clip's own.
+// The cues the body's clip `id` borrows: the borrowed clip whose name (its key's last part) the
+// body's animation set gives that id. The game keeps no clip names by id, so they are asked by
+// name.
 using LentCues = std::vector<kcds::runtime::appearance::animation_events::LentCue>;
-std::map<std::string, LentCues>::const_iterator lent_of(const std::string& clip) {
-  if (clip.empty()) {
+std::map<std::string, LentCues>::const_iterator lent_of(void* body, int id) {
+  if (id < 0) {
     return lent.end();
   }
-  const auto exact = lent.find(clip);
-  if (exact != lent.end()) {
-    return exact;
+  for (const auto& [name, key] : lent_names) {
+    if (kcds::runtime::player_animation::body_clip_id(body, name) == id) {
+      return lent.find(key);
+    }
   }
-  const std::size_t slash = clip.rfind('/');
-  const std::string name = slash == std::string::npos ? clip : clip.substr(slash + 1);
-  const auto named = lent_names.find(name);
-  return named == lent_names.end() ? lent.end() : lent.find(named->second);
+  return lent.end();
 }
 
 // A clip without hand cues of its own plays those it borrows (a man's clip its female twin's, as
@@ -744,21 +746,17 @@ std::map<std::string, LentCues>::const_iterator lent_of(const std::string& clip)
 // The game fires none for it, so a prop following such a clip came neither in nor out of the hand.
 void play_lent_cues(std::uint32_t holder, Shown& entry) {
   constexpr unsigned kLayer = kcds::runtime::player_animation::kScriptClipLayer;
-  const std::string name =
-      kcds::runtime::player_animation::body_layer_clip_name(entry.body, kLayer);
-  const std::string clip =
-      name.empty() ? std::string() : kcds::runtime::appearance::animation_events::clip_key(name);
-  const auto found = lent_of(clip);
-  if (clip != entry.lent_clip) {
-    entry.lent_clip = clip;
+  const int id = kcds::runtime::player_animation::body_layer_clip(entry.body, kLayer);
+  if (id != entry.lent_clip) {
+    entry.lent_clip = id;
     entry.lent_time = -1.0f;
-    if (natives.log) {
-      natives.log("ANIMATION PROPS holder=%u clip %d (%s) borrows %zu hand cues (%zu clips do)",
-                  holder, kcds::runtime::player_animation::body_layer_clip(entry.body, kLayer),
-                  name.c_str(), found == lent.end() ? std::size_t(0) : found->second.size(),
-                  lent.size());
+    entry.borrowed = lent_of(entry.body, id);
+    if (id >= 0 && natives.log) {
+      natives.log("ANIMATION PROPS holder=%u clip %d borrows %s", holder, id,
+                  entry.borrowed == lent.end() ? "no hand cues" : entry.borrowed->first.c_str());
     }
   }
+  const auto found = entry.borrowed;
   if (found == lent.end()) {
     return;
   }

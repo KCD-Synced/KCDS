@@ -97,9 +97,8 @@ constexpr std::size_t kGetCharacterSlot = 101;
 constexpr int kCharacterSlot = 0;
 constexpr std::size_t kSkeletonAnimSlot = 5;
 constexpr std::size_t kAnimationSetSlot = 16;
-// IAnimationSet: GetAnimIDByName, GetNameByAnimID and GetFilePathByID.
+// IAnimationSet: GetAnimIDByName and GetFilePathByID.
 constexpr std::size_t kAnimIdByNameSlot = 6;
-constexpr std::size_t kNameByIdSlot = 7;
 constexpr std::size_t kFilePathByIdSlot = 10;
 // IAnimationSet GetDuration_sec(id) (its "illegal animation index used in function
 // GetDuration_sec" string): a clip's length in seconds.
@@ -203,7 +202,6 @@ static_assert(sizeof(ClipParams) == 64);
 using GetCharacter = void*(__fastcall*)(void*, int);
 using AnimIdByName = int(__fastcall*)(void*, const char*);
 using FilePathById = const char*(__fastcall*)(void*, int);
-using NameById = const char*(__fastcall*)(void*, int);
 using DurationById = float(__fastcall*)(void*, int);
 using StartAnimation = bool(__fastcall*)(void*, int, const ClipParams*);
 using StopLayer = bool(__fastcall*)(void*, std::uint32_t, float);
@@ -1971,17 +1969,13 @@ int body_layer_clip(void* entity, unsigned layer) {
   return animation ? field<int>(animation, kAnimationClip) : -1;
 }
 
-std::string body_layer_clip_name(void* entity, unsigned layer) {
+int body_clip_id(void* entity, const std::string& name) {
   void* animations = nullptr;
-  void* skeleton = skeleton_of(entity, &animations);
-  const void* animation = skeleton ? newest_clip(skeleton, layer) : nullptr;
-  if (!animation || !animations) {
-    return {};
+  skeleton_of(entity, &animations);
+  if (!animations || name.empty()) {
+    return -1;
   }
-  const int id = field<int>(animation, kAnimationClip);
-  const char* name = id >= 0 ? slot<NameById>(animations, kNameByIdSlot)(animations, id) : nullptr;
-  // The game answers a bad id with a text starting with '!'.
-  return name && name[0] != '!' ? std::string(name) : std::string();
+  return slot<AnimIdByName>(animations, kAnimIdByNameSlot)(animations, name.c_str());
 }
 
 bool is_game_clip(int clip) {
