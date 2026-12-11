@@ -107,6 +107,10 @@ inline constexpr std::size_t kMaxMenuButtons = 2;
 void set_menu_buttons(std::vector<MenuButton> buttons);
 void set_menu_button_pressed(void (*pressed)(const std::string& key));
 
+// Closes the game's open pause menu as its Continue does (the game thread; the caller knows it is
+// open). False when the game has not built a pause menu yet.
+bool close_pause_menu();
+
 // KCDS's own category in the game's settings list: a button `label` before Back that opens a page
 // laid out as the Sound page (a list of rows), filled by add_rows() on the game thread (the rows'
 // own value and choice events apply them). Its Back calls closed() and shows the list again.

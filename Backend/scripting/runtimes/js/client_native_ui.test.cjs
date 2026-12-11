@@ -72,6 +72,26 @@ test('openMenu opens a game page unless a resource disabled it', () => {
   assert.throws(() => a.openMenu('mapp'), TypeError);
 });
 
+test('closeMenu closes the Esc menu or a menu page only while one is open', () => {
+  const { ui, sent } = setup();
+  const a = ui.facade('a').NativeUI;
+  assert.equal(a.closeMenu(), false);
+  assert.equal(sent.length, 0);
+  ui.receiveMenu({ open: true });
+  assert.equal(a.closeMenu(), true);
+  assert.deepEqual(sent.at(-1), { op: 'nativeCloseMenu' });
+  ui.receiveMenu({ open: false });
+  assert.equal(a.closeMenu(), false);
+  // A game screen that is no page of the menu is not closed by it.
+  ui.receiveScreen({ name: 'ItemTransfer', open: true });
+  assert.equal(a.closeMenu(), false);
+  ui.receiveScreen({ name: 'ApseMap', open: true });
+  const before = sent.length;
+  assert.equal(a.closeMenu(), true);
+  assert.equal(sent.length, before + 1);
+  assert.deepEqual(sent.at(-1), { op: 'nativeCloseMenu' });
+});
+
 test('unknown menus and non-boolean states throw', () => {
   const { ui } = setup();
   const nativeUI = ui.facade('a').NativeUI;

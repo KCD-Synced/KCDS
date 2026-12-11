@@ -1443,6 +1443,16 @@ public static class NativeUI
     public static bool OpenMenu(object? menu) => Sdk.Call<bool>("ui", "NativeUI", "openMenu", menu);
 
     /// <summary>
+    /// Closes what of the game's menu is open: the Esc menu, as its Continue does (from any of its
+    /// pages, its settings included), and the menu's screen (inventory, Player, map, journal and its
+    /// other pages), as its Esc does. Returns false when neither is open; true when the request was
+    /// sent, and the game client closes them on its next frame (nativeMenuClosed and nativeScreenClosed
+    /// follow). (Client only.)
+    /// </summary>
+    /// <returns>boolean</returns>
+    public static bool CloseMenu() => Sdk.Call<bool>("ui", "NativeUI", "closeMenu");
+
+    /// <summary>
     /// Adds your resource's button to the game's Esc menu, above 'Report a bug', each time it opens. A
     /// click calls the handler with the button's id. The menu has room for two, so it returns null when
     /// both are taken. A click closes the menu, as the game's own entries do, so your handler can open

@@ -284,6 +284,8 @@ class ResourceNativeUI {
     // The game's own screens open now (inventory, map, journal ...), by element name, from the
     // game client's nativeScreen messages.
     this.openGameScreens = new Set();
+    // Whether the game's Esc menu is open, from the game client's nativeMenu messages.
+    this.escMenuOpen = false;
   }
 
   setMenuEnabled(owner, menu, enabled) {
@@ -320,6 +322,18 @@ class ResourceNativeUI {
       return false;
     }
     this.send({ op: 'nativeOpenMenu', page: MENU_PAGES[key] });
+    return true;
+  }
+
+  // Closes what of the game's menu is open: the Esc menu as its Continue does, and the menu's
+  // screen (inventory, map, journal ...) as its Esc does; the game client closes them on its next
+  // frame. False when neither is open.
+  closeMenu() {
+    const pageOpen = [...this.openGameScreens].some((screen) => screen.startsWith('Apse'));
+    if (!this.escMenuOpen && !pageOpen) {
+      return false;
+    }
+    this.send({ op: 'nativeCloseMenu' });
     return true;
   }
 
@@ -367,6 +381,7 @@ class ResourceNativeUI {
   // The game's Esc menu (the "Menu" element) showed or went away: { op: 'nativeMenu', open },
   // raised as nativeMenuOpened or nativeMenuClosed.
   receiveMenu({ open }) {
+    this.escMenuOpen = Boolean(open);
     if (open) {
       this.emit('nativeMenuOpened', []);
     } else {
@@ -1673,6 +1688,9 @@ class ResourceNativeUI {
       },
       openMenu(menu) {
         return ui.openMenu(menu);
+      },
+      closeMenu() {
+        return ui.closeMenu();
       },
       addMenuButton(label, handler) {
         return ui.addMenuButton(owner, label, handler);
