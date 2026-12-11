@@ -984,8 +984,9 @@ class DiceMatches {
     if (!Number.isInteger(heldMask) || heldMask < 0 || (heldMask & ~match.rolledMask) !== 0) {
       return false;
     }
-    // A pass keeping no dice of the throw ends the turn with the points it has so far (none on its
-    // first throw), as the game does (refused, it left both games waiting for each other).
+    // A pass keeping no dice of the throw is a bust, as the game makes it: its passing state
+    // scores nothing and goes to the bust, the turn's points lost. The other player's game passes
+    // the same way and busts too (refused, it left both games waiting for each other).
     if (heldMask === 0) {
       if (kind !== 'pass') {
         return false;
@@ -994,7 +995,7 @@ class DiceMatches {
       match.moveIndex += 1;
       this.host.emit('diceMove', this.event(match, { heldMask: 0, points: 0, reason: kind }));
       this.send(match, 1 - match.seat, { kind: 'move', move: kind, held: 0 });
-      this.bank(match, match.turnScore, 'pass');
+      this.bust(match);
       return true;
     }
     const badge = match.inEffect[match.seat];

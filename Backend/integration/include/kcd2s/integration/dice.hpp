@@ -338,8 +338,10 @@ inline bool move_valid(DiceState::Move move, std::uint8_t held) {
     case DiceState::Move::Select:
     case DiceState::Move::Badge:
       return (held & ~kSevenDice) == 0;
-    case DiceState::Move::Continue:
+    // A pass may keep no dice: the game makes it a bust.
     case DiceState::Move::Pass:
+      return (held & ~kSevenDice) == 0;
+    case DiceState::Move::Continue:
     case DiceState::Move::BadgePass:
       return held != 0 && (held & ~kSevenDice) == 0;
     case DiceState::Move::BustChoice:
