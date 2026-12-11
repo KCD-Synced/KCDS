@@ -13,6 +13,11 @@
 // held prop) is hidden too. Showing it again makes visible only the entities this module hid that
 // are still part of the body; what the game itself made invisible stays so.
 //
+// The local body's own entity is never made invisible: the game does not animate an invisible
+// entity's character, and the local player moves by its animation. Its character's attachments
+// (the skins it is drawn from and what is bound to its joints) are hidden instead, from the
+// camera and the shadows, with the entities attached to it.
+//
 // The owner's client hides its own body when a resource asks (BODY_VISIBLE) and publishes it in
 // the NetworkPlayer field "bodyVisible"; every other client hides the player's replica the same.
 //
