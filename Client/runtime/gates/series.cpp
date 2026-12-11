@@ -48,6 +48,15 @@ struct Leaf {
   bool swings = false;
 };
 
+// A wall of a brush gate: one of the level's colliders, where the level has it, and the leaf of the
+// state the level shows it stands in, when that leaf swings into the other state.
+struct Wall {
+  void* collider = nullptr;
+  std::array<float, 3> position{};
+  std::array<float, 4> rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  int leaf = -1;
+};
+
 // One series as this game shows it.
 struct Shown {
   bool looked = false;  // its leaves were looked for and found
@@ -57,9 +66,11 @@ struct Shown {
   std::vector<std::vector<Leaf>> leaves;  // per state
   std::vector<void*> level_brushes;       // the level's shown leaves, taken out
   std::vector<void*> level_entities;
-  // A brush gate's walls (the level's colliders of its leaves), and whether they are held out.
-  std::vector<void*> colliders;
-  bool colliders_out = false;
+  // A brush gate's walls (the level's colliders of its leaves), where the level has them and the
+  // leaf each stands in (-1: none that swings), and the state whose places they stand in (-1: held
+  // out while the leaves move, -2: not set yet).
+  std::vector<Wall> walls;
+  int walls_placed = -2;
   int walls_state = 0;   // the state the level shows, whose walls they are
   int level_state = -1;  // the state the level shows, -1 none
   // The state shown, and the move into it.
@@ -85,6 +96,9 @@ struct Shown {
   int bar_state = -1;
   bool pending = false;  // the server's state came before the leaves were found
   GateState wanted;
+  // When the wanted state came: a gate found later (its brushes come only near it) still moves
+  // from when the server's move began, not from when it was found.
+  Clock::time_point wanted_at;
 };
 
 // A sliding leaf: lifted out of its brackets this high, then slid this many times the gap
@@ -215,6 +229,48 @@ std::string mesh_key(const std::string& mesh) {
 // its hinge (swing_leaves).
 void swing_leaves(const std::vector<Leaf>& from, std::vector<Leaf>& to, float swing);
 
+// The squared distance between two brushes' origins.
+float apart_squared(const level::LevelBrush& a, const level::LevelBrush& b) {
+  float distance = 0.0f;
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    const float d = a.matrix[axis * 4 + 3] - b.matrix[axis * 4 + 3];
+    distance += d * d;
+  }
+  return distance;
+}
+
+// The brush of `mesh` nearest to `near` within the variants' reach, a shown one before a hidden
+// one; null for none.
+const level::LevelBrush* nearest_variant(const std::vector<level::LevelBrush>& brushes,
+                                         const std::string& mesh, const level::LevelBrush& near) {
+  const level::LevelBrush* found = nullptr;
+  for (const level::LevelBrush& brush : brushes) {
+    if (mesh_key(brush.mesh) != mesh ||
+        apart_squared(brush, near) > kVariantReach * kVariantReach) {
+      continue;
+    }
+    const bool shown_instead = found && found->hidden && !brush.hidden;
+    const bool hidden_instead = found && !found->hidden && brush.hidden;
+    if (!found || shown_instead ||
+        (!hidden_instead && apart_squared(brush, near) < apart_squared(*found, near))) {
+      found = &brush;
+    }
+  }
+  return found;
+}
+
+// The variants of a leaf's brush in its place go with it, hidden ones too: a hidden layer's brush
+// can keep its collision, which would shut the opened gate.
+void take_variants(Shown& gate, const std::vector<level::LevelBrush>& brushes,
+                   const std::string& mesh, const level::LevelBrush& leaf) {
+  for (const level::LevelBrush& brush : brushes) {
+    if (mesh_key(brush.mesh) == mesh &&
+        apart_squared(brush, leaf) <= kVariantReach * kVariantReach) {
+      gate.level_brushes.push_back(brush.brush);
+    }
+  }
+}
+
 bool look_brush_gate(Shown& gate, const GateSeries& series) {
   const std::size_t shown_state = series.level_open ? 1 : 0;
   const std::size_t other_state = 1 - shown_state;
@@ -248,30 +304,38 @@ bool look_brush_gate(Shown& gate, const GateSeries& series) {
     Leaf as_level;
     as_level.mesh = mesh;
     decompose(nearest->matrix, as_level);
-    Leaf other = as_level;
-    if (wanted.open_mesh.empty()) {
-      other.swings = true;
-    } else {
-      other.mesh = mesh_key(std::string(wanted.open_mesh));
+    if (!wanted.open_mesh.empty()) {
+      // A leaf with its own open model: the closed leaf is the brush of its mesh, the open one
+      // the brush of the open model in its place (both are in the level, one of them on a hidden
+      // layer), and the level shows the state whose brush is shown.
+      const std::string open_mesh = mesh_key(std::string(wanted.open_mesh));
+      const level::LevelBrush* open_brush = nearest_variant(brushes, open_mesh, *nearest);
+      Leaf open = as_level;
+      open.mesh = open_mesh;
+      if (open_brush) {
+        decompose(open_brush->matrix, open);
+        take_variants(gate, brushes, open_mesh, *open_brush);
+      }
+      if (open_brush && !open_brush->hidden) {
+        gate.level_state = 1;
+      } else if (!nearest->hidden) {
+        gate.level_state = 0;
+      }
+      gate.walls_state = gate.level_state < 0 ? int(shown_state) : gate.level_state;
+      gate.leaves[0].push_back(std::move(as_level));
+      gate.leaves[1].push_back(std::move(open));
+      take_variants(gate, brushes, mesh, *nearest);
+      continue;
     }
+    Leaf other = as_level;
+    other.swings = true;
     gate.leaves[shown_state].push_back(std::move(as_level));
     gate.leaves[other_state].push_back(std::move(other));
     gate.walls_state = int(shown_state);
     if (!nearest->hidden) {
       gate.level_state = int(shown_state);
     }
-    // The variants of the leaf in its place go with it, hidden ones too: a hidden layer's brush
-    // can keep its collision, which would shut the opened gate.
-    for (const level::LevelBrush& brush : brushes) {
-      float distance = 0.0f;
-      for (std::size_t axis = 0; axis < 3; ++axis) {
-        const float d = brush.matrix[axis * 4 + 3] - nearest->matrix[axis * 4 + 3];
-        distance += d * d;
-      }
-      if (mesh_key(brush.mesh) == mesh && distance <= kVariantReach * kVariantReach) {
-        gate.level_brushes.push_back(brush.brush);
-      }
-    }
+    take_variants(gate, brushes, mesh, *nearest);
   }
   swing_leaves(gate.leaves[shown_state], gate.leaves[other_state], series.swing);
   return series.brush_leaf_count > 0;
@@ -342,16 +406,6 @@ void place(void* copy, const std::array<float, 3>& position, const std::array<fl
 
 void find_bar(Shown& gate, const GateSeries& series);
 
-// A brush gate's walls stand while it is in the state the level shows (they are that state's) and
-// are out otherwise, from the moment a move begins.
-void hold_gate_colliders(Shown& gate) {
-  const bool out = gate.state != gate.walls_state;
-  if (gate.colliders.empty() || out == gate.colliders_out) {
-    return;
-  }
-  level::hold_colliders(gate.colliders, out);
-  gate.colliders_out = out;
-}
 void show_state(Shown& gate);
 
 // a then b: the rotation b * a.
@@ -360,6 +414,83 @@ std::array<float, 4> compose(const std::array<float, 4>& b, const std::array<flo
           b[3] * a[1] - b[0] * a[2] + b[1] * a[3] + b[2] * a[0],
           b[3] * a[2] + b[0] * a[1] - b[1] * a[0] + b[2] * a[3],
           b[3] * a[3] - b[0] * a[0] - b[1] * a[1] - b[2] * a[2]};
+}
+
+std::array<float, 4> inverse(const std::array<float, 4>& q) {
+  return {-q[0], -q[1], -q[2], q[3]};
+}
+
+// The vector v turned by q.
+std::array<float, 3> rotate(const std::array<float, 4>& q, const std::array<float, 3>& v) {
+  const std::array<float, 4> turned = compose(compose(q, {v[0], v[1], v[2], 0.0f}), inverse(q));
+  return {turned[0], turned[1], turned[2]};
+}
+
+// A wall's place in the other state: turned with its leaf about the leaf's hinge (its origin).
+void swung_wall(const Wall& wall, const Leaf& from, const Leaf& to, std::array<float, 3>& position,
+                std::array<float, 4>& rotation) {
+  const std::array<float, 4> turn = compose(to.rotation, inverse(from.rotation));
+  const std::array<float, 3> arm = {wall.position[0] - from.position[0],
+                                    wall.position[1] - from.position[1],
+                                    wall.position[2] - from.position[2]};
+  const std::array<float, 3> turned = rotate(turn, arm);
+  for (std::size_t axis = 0; axis < 3; ++axis) {
+    position[axis] = to.position[axis] + turned[axis];
+  }
+  rotation = compose(turn, wall.rotation);
+}
+
+// A brush gate's walls once its move is over: in the state the level shows (theirs) where the
+// level has them; in the other the walls of swinging leaves turned with their leaves, the others
+// out. While the leaves move no wall stands, so the swinging leaves push nobody.
+void hold_gate_colliders(Shown& gate) {
+  const int placed = gate.moving ? -1 : gate.state;
+  if (gate.walls.empty() || placed == gate.walls_placed) {
+    return;
+  }
+  const bool home = placed == gate.walls_state;
+  const int other = 1 - gate.walls_state;
+  std::vector<void*> standing;
+  std::vector<void*> out;
+  for (const Wall& wall : gate.walls) {
+    const bool stands = placed >= 0 && (home || (placed == other && wall.leaf >= 0));
+    (stands ? standing : out).push_back(wall.collider);
+  }
+  level::hold_colliders(out, true);
+  level::hold_colliders(standing, false);
+  for (const Wall& wall : gate.walls) {
+    if (placed < 0 || wall.leaf < 0) {
+      continue;
+    }
+    std::array<float, 3> position = wall.position;
+    std::array<float, 4> rotation = wall.rotation;
+    if (!home) {
+      const std::size_t leaf = std::size_t(wall.leaf);
+      swung_wall(wall, gate.leaves[std::size_t(gate.walls_state)][leaf],
+                 gate.leaves[std::size_t(other)][leaf], position, rotation);
+    }
+    level::move_collider(wall.collider, position.data(), rotation.data());
+  }
+  gate.walls_placed = placed;
+}
+
+// The leaf of the state the level shows each wall stands in: the nearest leaf's hinge, when that
+// leaf swings into the other state.
+void pair_walls(Shown& gate) {
+  const std::vector<Leaf>& shown_leaves = gate.leaves[std::size_t(gate.walls_state)];
+  const std::vector<Leaf>& other_leaves = gate.leaves[std::size_t(1 - gate.walls_state)];
+  for (Wall& wall : gate.walls) {
+    float best = -1.0f;
+    for (std::size_t i = 0; i < shown_leaves.size() && i < other_leaves.size(); ++i) {
+      const float dx = wall.position[0] - shown_leaves[i].position[0];
+      const float dy = wall.position[1] - shown_leaves[i].position[1];
+      const float distance = dx * dx + dy * dy;
+      if (best < 0.0f || distance < best) {
+        best = distance;
+        wall.leaf = other_leaves[i].swings ? int(i) : -1;
+      }
+    }
+  }
 }
 
 // The turns of a brush gate's swinging leaves from the state the level shows (`from`) into the
@@ -427,18 +558,25 @@ void spawn_copies(Shown& gate, std::size_t index, std::size_t state) {
 void take_over(Shown& gate, const GateSeries& series, std::size_t index) {
   // A brush gate's leaves are drawn by a model without collision of its own: the level stands its
   // walls beside it (upright colliders), which stand while the gate is in the state the level
-  // shows (hold_gate_colliders).
-  gate.colliders.clear();
+  // shows and turn with the swinging leaves into the other (hold_gate_colliders).
+  gate.walls.clear();
   for (void* brush : gate.level_brushes) {
     for (void* collider :
          series.brush_leaf_count > 0 ? level::upright_colliders(brush) : std::vector<void*>()) {
-      if (std::find(gate.colliders.begin(), gate.colliders.end(), collider) ==
-          gate.colliders.end()) {
-        gate.colliders.push_back(collider);
+      const bool known =
+          std::any_of(gate.walls.begin(), gate.walls.end(),
+                      [collider](const Wall& wall) { return wall.collider == collider; });
+      Wall wall;
+      wall.collider = collider;
+      float bounds[6];
+      if (!known &&
+          level::collider_pose(collider, wall.position.data(), wall.rotation.data(), bounds)) {
+        gate.walls.push_back(wall);
       }
     }
     level::take_out(brush);
   }
+  pair_walls(gate);
   for (void* entity : gate.level_entities) {
     level::hide_entity(entity, true);
   }
@@ -447,7 +585,7 @@ void take_over(Shown& gate, const GateSeries& series, std::size_t index) {
   }
   find_bar(gate, series);
   show_state(gate);
-  gate.colliders_out = false;
+  gate.walls_placed = -2;
   hold_gate_colliders(gate);
   gate.taken = true;
   if (log_line) {
@@ -633,13 +771,14 @@ void begin_bar(Shown& gate, bool out, std::uint32_t elapsed_ms, Clock::time_poin
   set_slide_line(gate, leaves, hinges);
 }
 
-// Starts the move into the server's state, or stands it when there is no state to move from.
-void begin(Shown& gate, const GateState& state, Clock::time_point now) {
+// Starts the move into the server's state, or stands it when there is no state to move from. The
+// state's elapsed times count from `received`, when it came.
+void begin(Shown& gate, const GateState& state, Clock::time_point received) {
   const int next = int(state.state);
   if (next == gate.state && !gate.moving) {
     // The gate stands: only its bar may move.
     if (next == gate.bar_state && state.bar_out != gate.bar_out) {
-      begin_bar(gate, state.bar_out, state.bar_elapsed_ms, now);
+      begin_bar(gate, state.bar_out, state.bar_elapsed_ms, received);
     }
     return;
   }
@@ -659,9 +798,9 @@ void begin(Shown& gate, const GateState& state, Clock::time_point now) {
   }
   gate.from = gate.state;
   gate.state = next;
-  hold_gate_colliders(gate);
-  gate.began = now - std::chrono::milliseconds(state.elapsed_ms);
+  gate.began = received - std::chrono::milliseconds(state.elapsed_ms);
   gate.moving = gate.from >= 0 && gate.from != gate.state;
+  hold_gate_colliders(gate);
   if (gate.moving) {
     pair_leaves(gate);
     plan_slide(gate);
@@ -751,6 +890,7 @@ void step(Shown& gate, Clock::time_point now) {
   }
   if (over) {
     gate.moving = false;
+    hold_gate_colliders(gate);
   }
 }
 
@@ -793,6 +933,7 @@ void frame(std::string_view map, const std::vector<GateState>& states) {
     }
     shown[index].pending = true;
     shown[index].wanted = state;
+    shown[index].wanted_at = now;
   }
   for (std::size_t index = 0; index < shown.size(); ++index) {
     const GateSeries& series = kGateSeries[index];
@@ -827,7 +968,7 @@ void frame(std::string_view map, const std::vector<GateState>& states) {
     }
     if (gate.taken && gate.pending) {
       gate.pending = false;
-      begin(gate, gate.wanted, now);
+      begin(gate, gate.wanted, gate.wanted_at);
     }
     step(gate, now);
     bar_step(gate, now);

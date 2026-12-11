@@ -202,8 +202,12 @@ void* __fastcall hooked_poi_marker_construct(void* marker, void* point) {
 // name table), and the HUD (hud.gfx) loads the icon from Libs/UI/Textures/Icons/Map/ by
 // that name. The mark knows its place (+ 80) but not its point, so a mark at an own blip's place
 // with an image is added with the image's name: the name table answers it while that mark is added.
+// The mark's objective number (+ 108, the HUD's ObjectiveNumber: 0 shows A, 1 B, ...) is set only
+// for the game's own quest marks; a mark at a followed objective's point gets that objective's
+// index, as the map letters it, or every objective showed A.
 MarkTypeNameOf original_mark_type_name = nullptr;
 constexpr std::size_t kCompassMarkPosition = 80;
+constexpr std::size_t kCompassMarkObjective = 108;
 thread_local std::string mark_type_name_override;
 const char* __fastcall hooked_mark_type_name(int type) {
   return mark_type_name_override.empty() ? original_mark_type_name(type)
@@ -216,6 +220,11 @@ void before_compass_mark_add(void* mark) {
   std::string image;
   if (original_mark_type_name && kcds::runtime::markers::image_at(position, image)) {
     mark_type_name_override = image;
+  }
+  int objective = 0;
+  if (mark && kcds::runtime::markers::objective_at(position, objective)) {
+    std::memcpy(static_cast<std::uint8_t*>(mark) + kCompassMarkObjective, &objective,
+                sizeof(objective));
   }
 }
 void after_compass_mark_add() {

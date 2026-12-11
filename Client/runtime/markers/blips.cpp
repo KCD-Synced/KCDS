@@ -499,6 +499,21 @@ bool image_at(const float position[3], std::string& name) {
   return false;
 }
 
+bool objective_at(const float position[3], int& objective) {
+  constexpr float kSamePlace = 0.05f;
+  if (!position) {
+    return false;
+  }
+  for (const auto& [key, point] : objective_points) {
+    if (std::fabs(point.position[0] - position[0]) < kSamePlace &&
+        std::fabs(point.position[1] - position[1]) < kSamePlace) {
+      objective = int(key & 0xffffffffu);
+      return true;
+    }
+  }
+  return false;
+}
+
 bool point_image(const void* point, std::string& name) {
   if (!point || images.empty()) {
     return false;

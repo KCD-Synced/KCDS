@@ -64,6 +64,9 @@ KCD2S_TEST(dice, states_round_trip) {
   move.move = DiceState::Move::Pass;
   move.held = 0x06;
   KCD2S_CHECK(decode_dice_state(encode_dice_state(move), decoded) && decoded == move);
+  // A pass keeping no dice travels too: the other player's game passes and busts the same way.
+  move.held = 0;
+  KCD2S_CHECK(decode_dice_state(encode_dice_state(move), decoded) && decoded == move);
   // The dice selected so far: none is a selection too.
   move.move = DiceState::Move::Select;
   move.held = 0;

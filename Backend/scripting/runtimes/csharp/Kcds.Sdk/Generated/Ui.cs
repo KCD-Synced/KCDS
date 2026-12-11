@@ -438,8 +438,11 @@ public static class Hud
     /// or Vignette, and three parts of the Cursor on their own: CursorCross (the crosshair),
     /// CursorOutline (its outline) and CombatCursorCross (the melee combat star with its lock arrows),
     /// and OpponentHealth (since 1.2.3): the opponent's health bar the game shows beside the player's
-    /// own in a fight, so a fight does not tell how hurt the other one is. An element stays hidden
-    /// while any resource hides it. 'rangedOnly' shows it only while the local player aims
+    /// own in a fight, so a fight does not tell how hurt the other one is, and SpeakerName (since
+    /// 1.3.1): the speaker's name before the subtitles, the game's own setting "Speaker name", held off
+    /// while hidden; the player cannot turn it back on in the game's settings meanwhile, and gets their
+    /// own choice back when no resource hides it any more or they leave the server. An element stays
+    /// hidden while any resource hides it. 'rangedOnly' shows it only while the local player aims
     /// (LocalPlayer.aiming: a bow, a crossbow or a gun aimed, or a siege engine worked), as a crosshair
     /// only for ranged weapons; it is hidden otherwise, and also while another resource hides it.
     /// (Client only.)
@@ -1441,6 +1444,16 @@ public static class NativeUI
     /// <param name="menu">The page.</param>
     /// <returns>boolean</returns>
     public static bool OpenMenu(object? menu) => Sdk.Call<bool>("ui", "NativeUI", "openMenu", menu);
+
+    /// <summary>
+    /// Closes what of the game's menu is open: the Esc menu, as its Continue does (from any of its
+    /// pages, its settings included), and the menu's screen (inventory, Player, map, journal and its
+    /// other pages), as its Esc does. Returns false when neither is open; true when the request was
+    /// sent, and the game client closes them on its next frame (nativeMenuClosed and nativeScreenClosed
+    /// follow). (Client only.)
+    /// </summary>
+    /// <returns>boolean</returns>
+    public static bool CloseMenu() => Sdk.Call<bool>("ui", "NativeUI", "closeMenu");
 
     /// <summary>
     /// Adds your resource's button to the game's Esc menu, above 'Report a bug', each time it opens. A

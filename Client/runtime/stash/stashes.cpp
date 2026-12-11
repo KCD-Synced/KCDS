@@ -54,6 +54,11 @@ constexpr std::size_t kItemHandle = 0x30;
 constexpr std::size_t kItemAmount = 0x50;
 // The binding keeps the container whose screen is open at + 128 until the close callback.
 constexpr std::size_t kBindingEntity = 128;
+// The transfer screen (its I_UIItemTransfer): the services' + 448, whose slot 1 the binding's
+// OpenItemTransferStore opens it with; its slot 2 closes it (instant false), and its close
+// callback then runs as after the player's own close.
+constexpr std::size_t kServicesTransferScreen = 448;
+constexpr std::size_t kTransferScreenClose = 2;
 // The script function handler: slot 2 the id of the entity it was called on, slot 11 the end
 // of the call.
 constexpr std::size_t kHandlerThis = 2;
@@ -915,6 +920,18 @@ std::unordered_map<std::uint32_t, State>::iterator make_stand_in(std::uint32_t i
   return stashes.emplace(id, std::move(state)).first;
 }
 
+// Closes the game's transfer screen; false without one.
+bool close_transfer_screen() {
+  auto services = static_cast<std::uint8_t*>(natives.services ? natives.services() : nullptr);
+  void* screen = services ? *reinterpret_cast<void**>(services + kServicesTransferScreen) : nullptr;
+  if (!screen) {
+    return false;
+  }
+  using Close = void(__fastcall*)(void* screen, bool instant);
+  (*static_cast<Close**>(screen))[kTransferScreenClose](screen, false);
+  return true;
+}
+
 void show(const integration::StashShow& shown) {
   if (!installed) {
     return;
@@ -942,8 +959,12 @@ void show(const integration::StashShow& shown) {
     if (state.lock.locked) {
       state.lock_applied = false;
     }
+    // Its screen open (a script destroyed it, or the player lost the access): the screen closes,
+    // as the player's own close does, instead of staying open and empty.
+    const bool screen_closed = open_stash == shown.stash && close_transfer_screen();
     if (log_line) {
-      log_line("STASH %u: the server ended the hold", shown.stash);
+      log_line("STASH %u: the server ended the hold%s", shown.stash,
+               screen_closed ? ", its screen closed" : "");
     }
     return;
   }

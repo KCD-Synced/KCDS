@@ -77,7 +77,7 @@
       }
     },
     "cycle": {
-      "summary": "Its place in the cycle: 'closed', 'opening', 'open' or 'closing'. Open means passable. A gate no script has set reads as closed.",
+      "summary": "Its place in the cycle: 'closed', 'opening', 'open' or 'closing'. Open means passable. A gate of level brushes no script has set reads as the level shows it (since 1.3.1); a series of layers no script has set reads as closed.",
       "type": "string",
       "since": "0.4.0",
       "example": "if (gate.cycle === 'closed') {\n  gate.open();\n}",
@@ -189,7 +189,7 @@
       }
     },
     "state": {
-      "summary": "The current state, or null while it is as the level shows it.",
+      "summary": "The current state. A gate no script has set: the state the level shows for a gate of level brushes (since 1.3.1, the brush/ keys), null for a series of layers, whose state the game's quests choose.",
       "example": "console.info(gate.state ?? 'as the level shows it');",
       "exampleLua": "print(gate.state or \"as the level shows it\")",
       "exampleCs": "Log.Info((string.IsNullOrEmpty(gate.State) ? \"as the level shows it\" : gate.State));",

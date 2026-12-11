@@ -315,11 +315,17 @@ void resume_game(void* menu) {
   }
 }
 
+// The menu the game last built as its pause menu (close_pause_menu).
+std::atomic<void*> last_pause_menu{nullptr};
+
 // Adds the resources' own buttons, each with a callback of ours that hands its key
 // to menu_button_pressed and closes the menu as Continue does.
 void add_menu_buttons(void* menu) {
   const bool pause_menu =
       *(static_cast<const std::uint8_t*>(menu) + kMenuStateOffset) == kPauseMenuState;
+  if (pause_menu) {
+    last_pause_menu.store(menu);
+  }
   const PauseBugReport report = pause_bug_report.load();
   if (!pause_menu || !report.available || !report.available() || !string_init ||
       !original_add_basic_button) {
@@ -843,6 +849,15 @@ void set_menu_buttons(std::vector<MenuButton> buttons) {
 
 void set_menu_button_pressed(void (*pressed)(const std::string& key)) {
   menu_button_pressed.store(pressed);
+}
+
+bool close_pause_menu() {
+  void* menu = last_pause_menu.load();
+  if (!menu) {
+    return false;
+  }
+  resume_game(menu);
+  return true;
 }
 
 void set_settings_page(SettingsPage page) {

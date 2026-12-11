@@ -198,8 +198,8 @@ inline constexpr GateSeriesState s6_states[] = {
     {"open", s6_1_layers, 0, nullptr, 0},
 };
 inline constexpr GateBrushLeaf s6_brush_leaves[] = {
-    {"objects/manmade/common_fixtures/doors/gate_b_doors_wing_left.cgf", ""},
-    {"objects/manmade/common_fixtures/doors/gate_b_doors_wing_right.cgf", ""},
+    {"objects/manmade/common_fixtures/doors/gate_blocks_b_door.cgf",
+     "objects/manmade/common_fixtures/doors/gate_blocks_b_door_open.cgf"},
 };
 inline constexpr std::uint16_t s7_0_layers[] = {0};
 inline constexpr std::uint16_t s7_1_layers[] = {0};
@@ -208,12 +208,32 @@ inline constexpr GateSeriesState s7_states[] = {
     {"open", s7_1_layers, 0, nullptr, 0},
 };
 inline constexpr GateBrushLeaf s7_brush_leaves[] = {
+    {"objects/manmade/common_fixtures/doors/gate_blocks_b_door.cgf",
+     "objects/manmade/common_fixtures/doors/gate_blocks_b_door_open.cgf"},
+};
+inline constexpr std::uint16_t s8_0_layers[] = {0};
+inline constexpr std::uint16_t s8_1_layers[] = {0};
+inline constexpr GateSeriesState s8_states[] = {
+    {"closed", s8_0_layers, 0, nullptr, 0},
+    {"open", s8_1_layers, 0, nullptr, 0},
+};
+inline constexpr GateBrushLeaf s8_brush_leaves[] = {
+    {"objects/manmade/common_fixtures/doors/gate_b_doors_wing_left.cgf", ""},
+    {"objects/manmade/common_fixtures/doors/gate_b_doors_wing_right.cgf", ""},
+};
+inline constexpr std::uint16_t s9_0_layers[] = {0};
+inline constexpr std::uint16_t s9_1_layers[] = {0};
+inline constexpr GateSeriesState s9_states[] = {
+    {"closed", s9_0_layers, 0, nullptr, 0},
+    {"open", s9_1_layers, 0, nullptr, 0},
+};
+inline constexpr GateBrushLeaf s9_brush_leaves[] = {
     {"objects/manmade/common_fixtures/doors/barn_door_a_left.cgf", ""},
     {"objects/manmade/common_fixtures/doors/barn_door_a_right.cgf", ""},
 };
 }  // namespace gate_series_data
 
-inline constexpr std::array<GateSeries, 8> kGateSeries = {{
+inline constexpr std::array<GateSeries, 10> kGateSeries = {{
     {"ttro_trosky/lowerCastle/courtyard2/series_gate",
      "trosecko",
      {2400.499f, 2654.763f, 198.008f},
@@ -274,23 +294,43 @@ inline constexpr std::array<GateSeries, 8> kGateSeries = {{
      1,
      0.0f,
      false},
-    {"brush/semine_gate",
+    {"brush/trosky_gate_2",
      "trosecko",
-     {1630.5f, 1570.6f, 78.3f},
+     {2435.0f, 2649.8f, 200.1f},
      gate_series_data::s6_states,
      2,
      -1,
      gate_series_data::s6_brush_leaves,
+     1,
+     0.0f,
+     true},
+    {"brush/trosky_gate_3",
+     "trosecko",
+     {2402.1f, 2606.4f, 208.4f},
+     gate_series_data::s7_states,
+     2,
+     -1,
+     gate_series_data::s7_brush_leaves,
+     1,
+     0.0f,
+     true},
+    {"brush/semine_gate",
+     "trosecko",
+     {1630.5f, 1570.6f, 78.3f},
+     gate_series_data::s8_states,
+     2,
+     -1,
+     gate_series_data::s8_brush_leaves,
      2,
      -90.0f,
      true},
     {"brush/semine_barn_gate",
      "trosecko",
      {1598.1f, 1539.2f, 78.3f},
-     gate_series_data::s7_states,
+     gate_series_data::s9_states,
      2,
      -1,
-     gate_series_data::s7_brush_leaves,
+     gate_series_data::s9_brush_leaves,
      2,
      -70.0f,
      true},
