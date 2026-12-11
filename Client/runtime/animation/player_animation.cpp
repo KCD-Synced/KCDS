@@ -1969,6 +1969,15 @@ int body_layer_clip(void* entity, unsigned layer) {
   return animation ? field<int>(animation, kAnimationClip) : -1;
 }
 
+int body_clip_id(void* entity, const std::string& name) {
+  void* animations = nullptr;
+  skeleton_of(entity, &animations);
+  if (!animations || name.empty()) {
+    return -1;
+  }
+  return slot<AnimIdByName>(animations, kAnimIdByNameSlot)(animations, name.c_str());
+}
+
 bool is_game_clip(int clip) {
   std::lock_guard<std::mutex> lock(game_clip_ids_mutex);
   return game_clip_ids.count(clip) != 0;

@@ -25,9 +25,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
+#include "../appearance/animation_events.hpp"
 #include "kcd2s/integration/guid.hpp"
 
 namespace kcds::runtime::animation_props {
@@ -47,6 +49,12 @@ void install(const Natives& natives);
 // The mesh file (under Objects/, a .cgf when the class names none) and material of an item
 // class's own model; false for a class this game does not have or one without a model.
 bool item_mesh(const kcd2s::integration::Guid& item, std::string& file, std::string& material);
+
+// The hand cues clips without their own borrow (animation_events.hpp), by the clip's key: a prop
+// that follows such a clip comes into the hand and leaves it at those cues' times. Set at startup.
+void lend_cues(
+    const std::map<std::string, std::vector<kcds::runtime::appearance::animation_events::LentCue>>&
+        cues);
 
 // The local player's own body, as a holder.
 inline constexpr std::uint32_t kLocalHolder = 0;

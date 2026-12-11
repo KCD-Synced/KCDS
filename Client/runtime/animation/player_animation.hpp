@@ -207,6 +207,10 @@ float body_clip_time(void* entity, unsigned layer);
 // The id of the newest clip on the body's `layer`; -1 for none.
 int body_layer_clip(void* entity, unsigned layer);
 
+// The id of the clip called `name` in the body's animation set (a clip's file name without the
+// extension); -1 for none. The game keeps no names by id, so a playing clip is matched this way.
+int body_clip_id(void* entity, const std::string& name);
+
 // Whether a clip id was taken by a game path (Animations/....caf: a cutscene's motion).
 bool is_game_clip(int clip);
 

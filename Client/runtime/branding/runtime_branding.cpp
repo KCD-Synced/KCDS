@@ -30,6 +30,7 @@
 #include <cstring>
 #include <string>
 
+#include "../animation/animation_props.hpp"
 #include "../appearance/female_skeleton.hpp"
 #include "../appearance/refit/women_pieces.hpp"
 #include "../kcd1/kcd1_map.hpp"
@@ -481,6 +482,9 @@ void mount_branding_pak(void* mod_manager, const char* const* game_folder) {
   }
   // The female skeleton lists the male animations too, for a woman's player body.
   kcds::runtime::appearance::female_skeleton::mount(pak, *game_folder, log_line);
+  // The male clips' hand cues borrowed from their female twins, for props that follow a clip.
+  kcds::runtime::animation_props::lend_cues(
+      kcds::runtime::appearance::female_skeleton::lent_cues());
   // Men's pieces fitted to a woman's body read the game's skins and mount their own packs.
   kcds::runtime::appearance::refit::pieces::set_pak(pak, *game_folder);
   // World Architect's custom maps (maps/custom_maps.hpp): listed as levels, read from the KCDS
