@@ -13,6 +13,7 @@
 
 #include "../native_ui/native_ui.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "speaker_name.hpp"
 
 namespace kcds::runtime::hud {
 namespace {
@@ -95,6 +96,9 @@ const std::set<std::string> kElements = {
     "OpponentHealthBarContainer",
     "OpponentHealthBreakContainer",
 };
+
+// The resources' HUD part for the speaker's name before the subtitles (hud/speaker_name.hpp).
+const std::string kSpeakerNamePart = "SpeakerName";
 
 // The game sets its clips' visibility itself, so a hidden clip is hidden again every frame. The
 // visibility it had before the first hide is kept and given back on release (engine thread).
@@ -411,6 +415,17 @@ bool handle_runtime_message(const sdk::Value& message) {
     };
     std::set<std::string> hide = names("elements");
     std::set<std::string> show = names("shown");
+    // The speaker's name before the subtitles is the game's setting, not a clip.
+    bool speaker_name_hidden = false;
+    const sdk::Value* elements = kcd2s::integration::script_field(message, "elements");
+    if (elements && elements->tag() == sdk::Tag::Array) {
+      for (const sdk::Value& value : elements->as_array()) {
+        if (value.tag() == sdk::Tag::Str && value.as_str() == kSpeakerNamePart) {
+          speaker_name_hidden = true;
+        }
+      }
+    }
+    speaker_name::set_held(speaker_name_hidden);
     for (const std::string& element : hide) {
       show.erase(element);
     }
@@ -483,6 +498,7 @@ void pump(const void* session, const RuntimeSender& send, bool hud_ready, bool i
     }
     // A new session's runtime starts without holds, and its server shows the combat and
     // restricted-area markers until it says otherwise.
+    speaker_name::set_held(false);
     std::lock_guard<std::mutex> lock(queue_mutex);
     set_held({}, {});
     combat_marker_hidden = false;
@@ -571,6 +587,7 @@ bool install(const Natives& given) {
 }
 
 void frame(bool in_world) {
+  speaker_name::frame(in_world);
   // The clips held last frame: one no longer held is given back.
   static std::set<std::string> held_before;
   std::vector<Call> calls;

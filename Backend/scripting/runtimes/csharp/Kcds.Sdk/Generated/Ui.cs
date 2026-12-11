@@ -438,8 +438,11 @@ public static class Hud
     /// or Vignette, and three parts of the Cursor on their own: CursorCross (the crosshair),
     /// CursorOutline (its outline) and CombatCursorCross (the melee combat star with its lock arrows),
     /// and OpponentHealth (since 1.2.3): the opponent's health bar the game shows beside the player's
-    /// own in a fight, so a fight does not tell how hurt the other one is. An element stays hidden
-    /// while any resource hides it. 'rangedOnly' shows it only while the local player aims
+    /// own in a fight, so a fight does not tell how hurt the other one is, and SpeakerName (since
+    /// 1.3.1): the speaker's name before the subtitles, the game's own setting "Speaker name", held off
+    /// while hidden; the player cannot turn it back on in the game's settings meanwhile, and gets their
+    /// own choice back when no resource hides it any more or they leave the server. An element stays
+    /// hidden while any resource hides it. 'rangedOnly' shows it only while the local player aims
     /// (LocalPlayer.aiming: a bow, a crossbow or a gun aimed, or a siege engine worked), as a crosshair
     /// only for ranged weapons; it is hidden otherwise, and also while another resource hides it.
     /// (Client only.)

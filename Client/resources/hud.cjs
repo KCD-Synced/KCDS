@@ -155,6 +155,8 @@ const ELEMENTS = new Set([
   'Vignette',
   // The opponent's health bar beside the player's own in a fight (its bar and its break).
   'OpponentHealth',
+  // The speaker's name before the subtitles: the game's setting, held off while hidden.
+  'SpeakerName',
 ]);
 
 // A part that is several of the HUD's clips.

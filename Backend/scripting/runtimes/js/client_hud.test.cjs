@@ -106,6 +106,18 @@ test('OpponentHealth hides both clips of the opponent health bar', () => {
   assert.throws(() => facade.setHudPart('OpponentHealthBarContainer', false), RangeError);
 });
 
+test('SpeakerName goes to the game client as its own part while any resource hides it', () => {
+  const { hud, facade, shop, sent } = setup();
+  assert.equal(facade.setHudPart('SpeakerName', false), true);
+  shop.setHudPart('SpeakerName', false);
+  assert.deepEqual(sent.at(-1).elements, ['SpeakerName']);
+  facade.setHudPart('SpeakerName', true);
+  assert.equal(facade.hudPartShown('SpeakerName'), false);
+  hud.removeOwner('shop');
+  assert.equal(facade.hudPartShown('SpeakerName'), true);
+  assert.deepEqual(sent.at(-1).elements, []);
+});
+
 test("'rangedOnly' shows an element only while the local player aims", () => {
   const { hud, facade, shop, sent } = setup();
   assert.equal(facade.setHudPart('CursorCross', 'rangedOnly'), true);
