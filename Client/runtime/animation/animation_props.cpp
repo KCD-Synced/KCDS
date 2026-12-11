@@ -269,8 +269,9 @@ struct Shown {
   std::vector<AnimationProp> props;
   std::vector<bool> held;  // whether each prop is in its hand
   std::vector<Spawned> spawned;
-  // The clip whose borrowed hand cues play, and how far into it they did (-1 before its start).
-  std::string lent_clip;
+  // The clip whose borrowed hand cues play ("-" before the first look), and how far into it they
+  // did (-1 before its start).
+  std::string lent_clip = "-";
   float lent_time = -1.0f;
 };
 
@@ -742,9 +743,6 @@ std::map<std::string, LentCues>::const_iterator lent_of(const std::string& clip)
 // the player woman plays the male clips): each when the clip on the script layer passes its time.
 // The game fires none for it, so a prop following such a clip came neither in nor out of the hand.
 void play_lent_cues(std::uint32_t holder, Shown& entry) {
-  if (lent.empty()) {
-    return;
-  }
   constexpr unsigned kLayer = kcds::runtime::player_animation::kScriptClipLayer;
   const std::string file =
       kcds::runtime::player_animation::body_layer_clip_file(entry.body, kLayer);
@@ -754,9 +752,11 @@ void play_lent_cues(std::uint32_t holder, Shown& entry) {
   if (clip != entry.lent_clip) {
     entry.lent_clip = clip;
     entry.lent_time = -1.0f;
-    if (!clip.empty() && natives.log) {
-      natives.log("ANIMATION PROPS holder=%u clip %s borrows %zu hand cues", holder, file.c_str(),
-                  found == lent.end() ? std::size_t(0) : found->second.size());
+    if (natives.log) {
+      natives.log("ANIMATION PROPS holder=%u clip %d (%s) borrows %zu hand cues (%zu clips do)",
+                  holder, kcds::runtime::player_animation::body_layer_clip(entry.body, kLayer),
+                  file.c_str(), found == lent.end() ? std::size_t(0) : found->second.size(),
+                  lent.size());
     }
   }
   if (found == lent.end()) {
