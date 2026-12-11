@@ -19,6 +19,12 @@
 // shipped or written into its installation.
 #pragma once
 
+#include <map>
+#include <string>
+#include <vector>
+
+#include "animation_events.hpp"
+
 namespace kcds::runtime::appearance::female_skeleton {
 
 // The player woman's character definition (mounted by mount()).
@@ -31,5 +37,9 @@ using Logger = void (*)(const char* format, ...);
 // False when the file could not be read, patched, written or mounted: a woman's body then has no
 // male clips.
 bool mount(void* pak, const char* binding_root, Logger logger);
+
+// The hand cues the male clips borrow from their female twins (animation_events.hpp), read by
+// mount(); empty before it or when the game's event files were not readable.
+const std::map<std::string, std::vector<animation_events::LentCue>>& lent_cues();
 
 }  // namespace kcds::runtime::appearance::female_skeleton

@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -20,7 +21,9 @@
 #include "kcd2s/integration/level_edits.hpp"
 #include "kcd2s/integration/player_animation.hpp"
 
+#include "../appearance/animation_events.hpp"
 #include "../level/level_edits.hpp"
+#include "player_animation.hpp"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
 
@@ -266,10 +269,15 @@ struct Shown {
   std::vector<AnimationProp> props;
   std::vector<bool> held;  // whether each prop is in its hand
   std::vector<Spawned> spawned;
+  // The clip whose borrowed hand cues play, and how far into it they did (-1 before its start).
+  std::string lent_clip;
+  float lent_time = -1.0f;
 };
 
 Natives natives;
 std::unordered_map<std::uint32_t, Shown> shown;
+// The hand cues the clips without their own borrow, by the clip's key (animation_events.hpp).
+std::map<std::string, std::vector<kcds::runtime::appearance::animation_events::LentCue>> lent;
 std::vector<OwnCue> own_cues;
 // Every spawn has a new name: the entity system removes an entity at the end of the frame, so a
 // prop spawned under the name of one removed in the same frame would be found and lost with it.
@@ -686,6 +694,76 @@ bool follows_animation(const Shown& entry) {
 }
 
 // The props that follow the animation go into their hands and out of them as its events say.
+// The animation takes the props of the cue's hand that follow it, or lets them go.
+void apply_cue(std::uint32_t holder, Shown& entry, const HandCue& cue) {
+  for (std::size_t i = 0; i < entry.props.size(); ++i) {
+    const AnimationProp& prop = entry.props[i];
+    const bool hand = cue.hand == Hand::Both || (cue.hand == Hand::Left) == prop.left_hand;
+    if ((!prop.from_animation && !prop.until_put_down) || !hand) {
+      continue;
+    }
+    // A prop held until the put-down is not taken again once the animation has let it go.
+    if (cue.cue == Cue::Take && !entry.held[i] && prop.from_animation) {
+      say("ANIMATION PROPS holder=%u the animation takes it (%s)", holder, cue.event.c_str());
+      take(holder, entry, i);
+      if (holder == kLocalHolder && own_cues.size() < 16) {
+        own_cues.push_back({std::uint8_t(i), true});
+      }
+    } else if (cue.cue == Cue::PutDown && entry.held[i]) {
+      say("ANIMATION PROPS holder=%u the animation puts it down (%s)", holder, cue.event.c_str());
+      put_down(entry, i);
+      if (holder == kLocalHolder && own_cues.size() < 16) {
+        own_cues.push_back({std::uint8_t(i), false});
+      }
+    }
+  }
+}
+
+// A clip without hand cues of its own plays those it borrows (a man's clip its female twin's, as
+// the player woman plays the male clips): each when the clip on the script layer passes its time.
+// The game fires none for it, so a prop following such a clip came neither in nor out of the hand.
+void play_lent_cues(std::uint32_t holder, Shown& entry) {
+  if (lent.empty()) {
+    return;
+  }
+  constexpr unsigned kLayer = kcds::runtime::player_animation::kScriptClipLayer;
+  const std::string file =
+      kcds::runtime::player_animation::body_layer_clip_file(entry.body, kLayer);
+  const std::string clip =
+      file.empty() ? std::string() : kcds::runtime::appearance::animation_events::clip_key(file);
+  if (clip != entry.lent_clip) {
+    entry.lent_clip = clip;
+    entry.lent_time = -1.0f;
+  }
+  const auto found = clip.empty() ? lent.end() : lent.find(clip);
+  if (found == lent.end()) {
+    return;
+  }
+  const float now = kcds::runtime::player_animation::body_clip_time(entry.body, kLayer);
+  if (now < 0.0f) {
+    return;
+  }
+  // A looping clip that went round plays the rest of its cues, then those from its start.
+  const auto play_between = [&](float after, float until) {
+    for (const auto& lent_cue : found->second) {
+      if (lent_cue.time > after && lent_cue.time <= until) {
+        HandCue cue;
+        cue.skeleton = entry.skeleton;
+        cue.cue = cue_of(lent_cue.event);
+        cue.hand = hand_of(lent_cue.event, lent_cue.parameter.c_str());
+        cue.event = lent_cue.event + " (borrowed)";
+        apply_cue(holder, entry, cue);
+      }
+    }
+  };
+  if (now < entry.lent_time) {
+    play_between(entry.lent_time, 1.0f);
+    entry.lent_time = -1.0f;
+  }
+  play_between(entry.lent_time, now);
+  entry.lent_time = now;
+}
+
 void follow_animation(std::uint32_t holder, Shown& entry) {
   if (!follows_animation(entry)) {
     return;
@@ -697,28 +775,9 @@ void follow_animation(std::uint32_t holder, Shown& entry) {
     return;
   }
   for (const HandCue& cue : take_cues(skeleton)) {
-    for (std::size_t i = 0; i < entry.props.size(); ++i) {
-      const AnimationProp& prop = entry.props[i];
-      const bool hand = cue.hand == Hand::Both || (cue.hand == Hand::Left) == prop.left_hand;
-      if ((!prop.from_animation && !prop.until_put_down) || !hand) {
-        continue;
-      }
-      // A prop held until the put-down is not taken again once the animation has let it go.
-      if (cue.cue == Cue::Take && !entry.held[i] && prop.from_animation) {
-        say("ANIMATION PROPS holder=%u the animation takes it (%s)", holder, cue.event.c_str());
-        take(holder, entry, i);
-        if (holder == kLocalHolder && own_cues.size() < 16) {
-          own_cues.push_back({std::uint8_t(i), true});
-        }
-      } else if (cue.cue == Cue::PutDown && entry.held[i]) {
-        say("ANIMATION PROPS holder=%u the animation puts it down (%s)", holder, cue.event.c_str());
-        put_down(entry, i);
-        if (holder == kLocalHolder && own_cues.size() < 16) {
-          own_cues.push_back({std::uint8_t(i), false});
-        }
-      }
-    }
+    apply_cue(holder, entry, cue);
   }
+  play_lent_cues(holder, entry);
 }
 
 void hook_events() {
@@ -819,6 +878,12 @@ void forget(std::uint32_t holder) {
   remove_props(found->second);
   unwatch(found->second);
   shown.erase(found);
+}
+
+void lend_cues(
+    const std::map<std::string, std::vector<kcds::runtime::appearance::animation_events::LentCue>>&
+        cues) {
+  lent = cues;
 }
 
 std::vector<OwnCue> take_own_cues() {

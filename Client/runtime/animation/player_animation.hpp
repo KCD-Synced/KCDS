@@ -207,6 +207,10 @@ float body_clip_time(void* entity, unsigned layer);
 // The id of the newest clip on the body's `layer`; -1 for none.
 int body_layer_clip(void* entity, unsigned layer);
 
+// The file of the newest clip on the body's `layer`, as the body's animation set names it
+// (IAnimationSet GetFilePathByID); "" for none.
+std::string body_layer_clip_file(void* entity, unsigned layer);
+
 // Whether a clip id was taken by a game path (Animations/....caf: a cutscene's motion).
 bool is_game_clip(int clip);
 

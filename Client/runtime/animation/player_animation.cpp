@@ -1969,6 +1969,19 @@ int body_layer_clip(void* entity, unsigned layer) {
   return animation ? field<int>(animation, kAnimationClip) : -1;
 }
 
+std::string body_layer_clip_file(void* entity, unsigned layer) {
+  void* animations = nullptr;
+  void* skeleton = skeleton_of(entity, &animations);
+  const void* animation = skeleton ? newest_clip(skeleton, layer) : nullptr;
+  if (!animation || !animations) {
+    return {};
+  }
+  const int id = field<int>(animation, kAnimationClip);
+  const char* file =
+      id >= 0 ? slot<FilePathById>(animations, kFilePathByIdSlot)(animations, id) : nullptr;
+  return file ? std::string(file) : std::string();
+}
+
 bool is_game_clip(int clip) {
   std::lock_guard<std::mutex> lock(game_clip_ids_mutex);
   return game_clip_ids.count(clip) != 0;

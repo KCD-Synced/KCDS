@@ -1,6 +1,7 @@
 #include "animation_events.hpp"
 
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -11,7 +12,6 @@ namespace {
 
 constexpr char kListEnd[] = "</anim_event_list>";
 constexpr char kAnimation[] = "<animation name=\"";
-constexpr char kAnimationEnd[] = "</animation>";
 constexpr char kEvent[] = "<event name=\"";
 constexpr char kFemaleClipPrefix[] = "animations/humans/female/";
 // The events by which a clip's hand takes an item or lets it go (the props that follow an
@@ -78,9 +78,21 @@ bool is_hand_cue(const std::string& event) {
   return false;
 }
 
-// The lines of an entry's hand cues, as they stand.
-std::string hand_cues(const std::string& text, const Entry& entry) {
-  std::string cues;
+// The value of an event line's attribute (` time="`, with the space, so endTime is not it).
+std::string attribute(const std::string& line, const char* name) {
+  const std::string key = std::string(" ") + name + "=\"";
+  const std::size_t from = line.find(key);
+  if (from == kNone) {
+    return {};
+  }
+  const std::size_t value = from + key.size();
+  const std::size_t end = line.find('"', value);
+  return end == kNone ? std::string() : line.substr(value, end - value);
+}
+
+// An entry's hand cues, in their order.
+std::vector<LentCue> hand_cues(const std::string& text, const Entry& entry) {
+  std::vector<LentCue> cues;
   std::size_t at = entry.from;
   while (at < entry.to) {
     const std::size_t end = text.find('\n', at);
@@ -93,13 +105,17 @@ std::string hand_cues(const std::string& text, const Entry& entry) {
     }
     const std::size_t name_from = event + std::strlen(kEvent);
     const std::size_t name_end = line.find('"', name_from);
-    if (name_end == kNone || !is_hand_cue(lower(line.substr(name_from, name_end - name_from)))) {
+    if (name_end == kNone) {
       continue;
     }
-    cues += line;
-    if (cues.back() != '\n') {
-      cues += '\n';
+    LentCue cue;
+    cue.event = lower(line.substr(name_from, name_end - name_from));
+    if (!is_hand_cue(cue.event)) {
+      continue;
     }
+    cue.time = std::strtof(attribute(line, "time").c_str(), nullptr);
+    cue.parameter = attribute(line, "parameter");
+    cues.push_back(cue);
   }
   return cues;
 }
@@ -112,42 +128,58 @@ std::string merged(const std::string& male, const std::string& female) {
   if (male_end == kNone || female_end == kNone) {
     return {};
   }
-  // The female clips' entries (their names are their own paths, so no clip gets its events
-  // twice), and the hand cues of each female clip's file name ("" for a name two clips share).
-  std::string female_entries;
-  std::map<std::string, std::string> twins;
+  // The female clips' entries: their names are their own paths, so no clip gets its events twice.
+  std::string events = male.substr(0, male_end);
+  for (const Entry& entry : entries_of(female, female_end)) {
+    if (entry.name.rfind(kFemaleClipPrefix, 0) == 0) {
+      events.append(female, entry.from, entry.to - entry.from);
+    }
+  }
+  events += kListEnd;
+  return events;
+}
+
+std::string clip_key(const std::string& path) {
+  std::string key = lower(path);
+  for (char& c : key) {
+    if (c == '\\') {
+      c = '/';
+    }
+  }
+  const std::size_t slash = key.rfind('/');
+  const std::size_t dot = key.rfind('.');
+  if (dot != kNone && (slash == kNone || dot > slash)) {
+    key.resize(dot);
+  }
+  return key;
+}
+
+std::map<std::string, std::vector<LentCue>> lent_cues(const std::string& male,
+                                                      const std::string& female) {
+  std::map<std::string, std::vector<LentCue>> lent;
+  const std::size_t male_end = male.rfind(kListEnd);
+  const std::size_t female_end = female.rfind(kListEnd);
+  if (male_end == kNone || female_end == kNone) {
+    return lent;
+  }
+  // The hand cues of each female clip's file name; none for a name two clips share.
+  std::map<std::string, std::vector<LentCue>> twins;
   for (const Entry& entry : entries_of(female, female_end)) {
     if (entry.name.rfind(kFemaleClipPrefix, 0) != 0) {
       continue;
     }
-    female_entries.append(female, entry.from, entry.to - entry.from);
     const auto [twin, fresh] = twins.emplace(file_name(entry.name), hand_cues(female, entry));
     if (!fresh) {
       twin->second.clear();
     }
   }
-  // The male entries, those without a hand cue given their female twin's before their end.
-  std::string events;
-  std::size_t copied = 0;
   for (const Entry& entry : entries_of(male, male_end)) {
     const auto twin = twins.find(file_name(entry.name));
-    if (twin == twins.end() || twin->second.empty() || !hand_cues(male, entry).empty()) {
-      continue;
+    if (twin != twins.end() && !twin->second.empty() && hand_cues(male, entry).empty()) {
+      lent[clip_key(entry.name)] = twin->second;
     }
-    const std::size_t close = male.rfind(kAnimationEnd, entry.to);
-    if (close == kNone || close < entry.from) {
-      continue;
-    }
-    const std::size_t line = male.rfind('\n', close);
-    const std::size_t insert = line == kNone || line < entry.from ? close : line + 1;
-    events.append(male, copied, insert - copied);
-    events += twin->second;
-    copied = insert;
   }
-  events.append(male, copied, male_end - copied);
-  events += female_entries;
-  events += kListEnd;
-  return events;
+  return lent;
 }
 
 }  // namespace kcds::runtime::appearance::animation_events

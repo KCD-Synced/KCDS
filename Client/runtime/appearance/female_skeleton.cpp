@@ -219,6 +219,9 @@ std::string write_pack(const std::vector<std::uint8_t>& bytes) {
   return utf8;
 }
 
+// The hand cues the male clips borrow, read at mount.
+std::map<std::string, std::vector<animation_events::LentCue>> lent;
+
 }  // namespace
 
 bool mount(void* pak, const char* binding_root, Logger logger) {
@@ -259,6 +262,7 @@ bool mount(void* pak, const char* binding_root, Logger logger) {
   if (read_game_file(pak, kMaleEvents, male_events) &&
       read_game_file(pak, kFemaleEvents, female_events)) {
     events = animation_events::merged(male_events, female_events);
+    lent = animation_events::lent_cues(male_events, female_events);
   }
   const std::string events_params =
       events.empty() ? std::string() : with_event_database(params, base + ".animevents");
@@ -267,8 +271,9 @@ bool mount(void* pak, const char* binding_root, Logger logger) {
     entries.push_back({base + ".animevents", bytes_of(events)});
   }
   if (logger) {
-    logger("APPEARANCE female skeleton: animation events %s",
-           events_params.empty() ? "of the male clips only" : "of the male and female clips");
+    logger("APPEARANCE female skeleton: animation events %s; %zu male clips borrow hand cues",
+           events_params.empty() ? "of the male clips only" : "of the male and female clips",
+           lent.size());
   }
   entries.push_back({base + ".chrparams", bytes_of(params)});
   const std::vector<std::uint8_t> pack = files::stored_zip_entries(entries);
@@ -286,6 +291,10 @@ bool mount(void* pak, const char* binding_root, Logger logger) {
            opened ? "mounted" : "not mounted", path.c_str());
   }
   return opened;
+}
+
+const std::map<std::string, std::vector<animation_events::LentCue>>& lent_cues() {
+  return lent;
 }
 
 }  // namespace kcds::runtime::appearance::female_skeleton
