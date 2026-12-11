@@ -97,8 +97,9 @@ constexpr std::size_t kGetCharacterSlot = 101;
 constexpr int kCharacterSlot = 0;
 constexpr std::size_t kSkeletonAnimSlot = 5;
 constexpr std::size_t kAnimationSetSlot = 16;
-// IAnimationSet: GetAnimIDByName and GetFilePathByID.
+// IAnimationSet: GetAnimIDByName, GetNameByAnimID and GetFilePathByID.
 constexpr std::size_t kAnimIdByNameSlot = 6;
+constexpr std::size_t kNameByIdSlot = 7;
 constexpr std::size_t kFilePathByIdSlot = 10;
 // IAnimationSet GetDuration_sec(id) (its "illegal animation index used in function
 // GetDuration_sec" string): a clip's length in seconds.
@@ -202,6 +203,7 @@ static_assert(sizeof(ClipParams) == 64);
 using GetCharacter = void*(__fastcall*)(void*, int);
 using AnimIdByName = int(__fastcall*)(void*, const char*);
 using FilePathById = const char*(__fastcall*)(void*, int);
+using NameById = const char*(__fastcall*)(void*, int);
 using DurationById = float(__fastcall*)(void*, int);
 using StartAnimation = bool(__fastcall*)(void*, int, const ClipParams*);
 using StopLayer = bool(__fastcall*)(void*, std::uint32_t, float);
@@ -1969,7 +1971,7 @@ int body_layer_clip(void* entity, unsigned layer) {
   return animation ? field<int>(animation, kAnimationClip) : -1;
 }
 
-std::string body_layer_clip_file(void* entity, unsigned layer) {
+std::string body_layer_clip_name(void* entity, unsigned layer) {
   void* animations = nullptr;
   void* skeleton = skeleton_of(entity, &animations);
   const void* animation = skeleton ? newest_clip(skeleton, layer) : nullptr;
@@ -1977,9 +1979,9 @@ std::string body_layer_clip_file(void* entity, unsigned layer) {
     return {};
   }
   const int id = field<int>(animation, kAnimationClip);
-  const char* file =
-      id >= 0 ? slot<FilePathById>(animations, kFilePathByIdSlot)(animations, id) : nullptr;
-  return file ? std::string(file) : std::string();
+  const char* name = id >= 0 ? slot<NameById>(animations, kNameByIdSlot)(animations, id) : nullptr;
+  // The game answers a bad id with a text starting with '!'.
+  return name && name[0] != '!' ? std::string(name) : std::string();
 }
 
 bool is_game_clip(int clip) {

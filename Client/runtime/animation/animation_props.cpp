@@ -744,10 +744,10 @@ std::map<std::string, LentCues>::const_iterator lent_of(const std::string& clip)
 // The game fires none for it, so a prop following such a clip came neither in nor out of the hand.
 void play_lent_cues(std::uint32_t holder, Shown& entry) {
   constexpr unsigned kLayer = kcds::runtime::player_animation::kScriptClipLayer;
-  const std::string file =
-      kcds::runtime::player_animation::body_layer_clip_file(entry.body, kLayer);
+  const std::string name =
+      kcds::runtime::player_animation::body_layer_clip_name(entry.body, kLayer);
   const std::string clip =
-      file.empty() ? std::string() : kcds::runtime::appearance::animation_events::clip_key(file);
+      name.empty() ? std::string() : kcds::runtime::appearance::animation_events::clip_key(name);
   const auto found = lent_of(clip);
   if (clip != entry.lent_clip) {
     entry.lent_clip = clip;
@@ -755,7 +755,7 @@ void play_lent_cues(std::uint32_t holder, Shown& entry) {
     if (natives.log) {
       natives.log("ANIMATION PROPS holder=%u clip %d (%s) borrows %zu hand cues (%zu clips do)",
                   holder, kcds::runtime::player_animation::body_layer_clip(entry.body, kLayer),
-                  file.c_str(), found == lent.end() ? std::size_t(0) : found->second.size(),
+                  name.c_str(), found == lent.end() ? std::size_t(0) : found->second.size(),
                   lent.size());
     }
   }
