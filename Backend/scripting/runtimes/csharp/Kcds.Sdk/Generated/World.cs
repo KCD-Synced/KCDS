@@ -2809,7 +2809,8 @@ public partial class Gate : JsObject
     }
 
     /// <summary>
-    /// Its place in the cycle: 'closed', 'opening', 'open' or 'closing'. Open means passable. A gate no
+    /// Its place in the cycle: 'closed', 'opening', 'open' or 'closing'. Open means passable. A gate of
+    /// level brushes no script has set reads as the level shows it (since 1.3.1); a series of layers no
     /// script has set reads as closed. (Server only.)
     /// </summary>
     public string Cycle
@@ -2842,7 +2843,9 @@ public partial class Gate : JsObject
     }
 
     /// <summary>
-    /// The current state, or null while it is as the level shows it. (Server only.)
+    /// The current state. A gate no script has set: the state the level shows for a gate of level
+    /// brushes (since 1.3.1, the brush/ keys), null for a series of layers, whose state the game's
+    /// quests choose. (Server only.)
     /// </summary>
     public string? State
     {

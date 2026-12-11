@@ -380,6 +380,9 @@ def main():
             "guid": first_guid(s),
             "states": [state["name"] for state in s["states"]],
             "bar": s["bar"],
+            # The state the level shows, when the level data tells it (a brush gate); a series of
+            # layers shows what the game's quests turn on, which only the game knows.
+            "level": s.get("level"),
         }
         for s in catalog
     ]

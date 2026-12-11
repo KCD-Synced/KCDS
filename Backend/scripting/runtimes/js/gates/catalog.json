@@ -2,65 +2,130 @@
   {
     "key": "ttro_trosky/lowerCastle/courtyard2/series_gate",
     "map": "trosecko",
-    "center": [2400.499, 2654.763, 198.008],
+    "center": [
+      2400.499,
+      2654.763,
+      198.008
+    ],
     "guid": "4164fd28fa6fa6d1",
-    "states": ["closed", "open"],
-    "bar": "closed"
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": "closed",
+    "level": null
   },
   {
     "key": "kkut_kutnaHora/city/vlasska/11_ruthardka/series_stablesGate",
     "map": "kutnohorsko",
-    "center": [3000.649, 661.654, 52.347],
+    "center": [
+      3000.649,
+      661.654,
+      52.347
+    ],
     "guid": "",
-    "states": ["open", "openFull"],
-    "bar": null
+    "states": [
+      "open",
+      "openFull"
+    ],
+    "bar": null,
+    "level": null
   },
   {
     "key": "kkut_kutnaHora/city/zidovska/series_gates",
     "map": "kutnohorsko",
-    "center": [2940.083, 736.666, 44.516],
+    "center": [
+      2940.083,
+      736.666,
+      44.516
+    ],
     "guid": "413e865de897656d",
-    "states": ["afterPogrom", "barricaded", "open"],
-    "bar": null
+    "states": [
+      "afterPogrom",
+      "barricaded",
+      "open"
+    ],
+    "bar": null,
+    "level": null
   },
   {
     "key": "ksuc_suchdol/fortress/series_gates/palisade",
     "map": "kutnohorsko",
-    "center": [798.752, 3339.142, 140.913],
+    "center": [
+      798.752,
+      3339.142,
+      140.913
+    ],
     "guid": "42bcfe3cfca4b54d",
-    "states": ["closed", "open"],
-    "bar": "closed"
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": "closed",
+    "level": null
   },
   {
     "key": "brush/nebakov_gate",
     "map": "trosecko",
-    "center": [1884.4, 1207.6, 49.4],
+    "center": [
+      1884.4,
+      1207.6,
+      49.4
+    ],
     "guid": "",
-    "states": ["closed", "open"],
-    "bar": null
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": null,
+    "level": "closed"
   },
   {
     "key": "brush/trosky_lower_gate",
     "map": "trosecko",
-    "center": [2522.1, 2593.1, 177.9],
+    "center": [
+      2522.1,
+      2593.1,
+      177.9
+    ],
     "guid": "",
-    "states": ["closed", "open"],
-    "bar": null
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": null,
+    "level": "closed"
   },
   {
     "key": "brush/semine_gate",
     "map": "trosecko",
-    "center": [1630.5, 1570.6, 78.3],
+    "center": [
+      1630.5,
+      1570.6,
+      78.3
+    ],
     "guid": "",
-    "states": ["closed", "open"],
-    "bar": null
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": null,
+    "level": "open"
   },
   {
     "key": "brush/semine_barn_gate",
     "map": "trosecko",
-    "center": [1598.1, 1539.2, 78.3],
+    "center": [
+      1598.1,
+      1539.2,
+      78.3
+    ],
     "guid": "",
-    "states": ["closed", "open"],
-    "bar": null
+    "states": [
+      "closed",
+      "open"
+    ],
+    "bar": null,
+    "level": "open"
   }
 ]

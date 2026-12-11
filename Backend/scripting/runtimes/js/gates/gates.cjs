@@ -64,7 +64,9 @@ const GATES = [
     seconds: series.states.map(() => SERIES_SECONDS),
     guid: series.guid,
     position: { x: series.center[0], y: series.center[1], z: series.center[2] },
-    initial: null,
+    // A brush gate's state as the level shows it; a series of layers shows what the game's
+    // quests turn on, unknown here.
+    initial: series.level ?? null,
     bar: series.bar ?? null,
   })),
 ];
@@ -159,8 +161,9 @@ class Gates {
       get states() {
         return [...GATES[this.index].states];
       }
-      // Its state's name: the one it stands in or moves into; null while it stands as the level
-      // shows it (a series no resource set).
+      // Its state's name: the one it stands in or moves into. A gate no resource set stands as the
+      // level shows it: that state for a gate of level brushes, null for a series of layers
+      // (the game's quests choose what it shows).
       get state() {
         return registry.stateName(this.index);
       }

@@ -2069,6 +2069,13 @@ bool collider_pose(void* collider, float place[3], float turn[4], float bounds[6
   return collider_pose_of(collider, place, turn, bounds);
 }
 
+void move_collider(void* collider, const float place[3], const float turn[4]) {
+  if (!installed || !collider) {
+    return;
+  }
+  place_collider(collider, place, turn);
+}
+
 void take_out(void* brush) {
   if (!installed || !brush) {
     return;
