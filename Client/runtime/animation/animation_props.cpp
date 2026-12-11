@@ -278,6 +278,8 @@ Natives natives;
 std::unordered_map<std::uint32_t, Shown> shown;
 // The hand cues the clips without their own borrow, by the clip's key (animation_events.hpp).
 std::map<std::string, std::vector<kcds::runtime::appearance::animation_events::LentCue>> lent;
+// The keys of `lent` by the clip's name (its key's last part); a name two keys share is left out.
+std::map<std::string, std::string> lent_names;
 std::vector<OwnCue> own_cues;
 // Every spawn has a new name: the entity system removes an entity at the end of the frame, so a
 // prop spawned under the name of one removed in the same frame would be found and lost with it.
@@ -719,6 +721,23 @@ void apply_cue(std::uint32_t holder, Shown& entry, const HandCue& cue) {
   }
 }
 
+// The cues a clip borrows, by its key, or else by its name (the part after the last '/'): the
+// animation set names a clip by its file's name, so in one set the name is the clip's own.
+using LentCues = std::vector<kcds::runtime::appearance::animation_events::LentCue>;
+std::map<std::string, LentCues>::const_iterator lent_of(const std::string& clip) {
+  if (clip.empty()) {
+    return lent.end();
+  }
+  const auto exact = lent.find(clip);
+  if (exact != lent.end()) {
+    return exact;
+  }
+  const std::size_t slash = clip.rfind('/');
+  const std::string name = slash == std::string::npos ? clip : clip.substr(slash + 1);
+  const auto named = lent_names.find(name);
+  return named == lent_names.end() ? lent.end() : lent.find(named->second);
+}
+
 // A clip without hand cues of its own plays those it borrows (a man's clip its female twin's, as
 // the player woman plays the male clips): each when the clip on the script layer passes its time.
 // The game fires none for it, so a prop following such a clip came neither in nor out of the hand.
@@ -731,11 +750,15 @@ void play_lent_cues(std::uint32_t holder, Shown& entry) {
       kcds::runtime::player_animation::body_layer_clip_file(entry.body, kLayer);
   const std::string clip =
       file.empty() ? std::string() : kcds::runtime::appearance::animation_events::clip_key(file);
+  const auto found = lent_of(clip);
   if (clip != entry.lent_clip) {
     entry.lent_clip = clip;
     entry.lent_time = -1.0f;
+    if (!clip.empty() && natives.log) {
+      natives.log("ANIMATION PROPS holder=%u clip %s borrows %zu hand cues", holder, file.c_str(),
+                  found == lent.end() ? std::size_t(0) : found->second.size());
+    }
   }
-  const auto found = clip.empty() ? lent.end() : lent.find(clip);
   if (found == lent.end()) {
     return;
   }
@@ -884,6 +907,17 @@ void lend_cues(
     const std::map<std::string, std::vector<kcds::runtime::appearance::animation_events::LentCue>>&
         cues) {
   lent = cues;
+  lent_names.clear();
+  std::map<std::string, int> uses;
+  for (const auto& [key, clip_cues] : lent) {
+    const std::size_t slash = key.rfind('/');
+    const std::string name = slash == std::string::npos ? key : key.substr(slash + 1);
+    if (++uses[name] == 1) {
+      lent_names[name] = key;
+    } else {
+      lent_names.erase(name);
+    }
+  }
 }
 
 std::vector<OwnCue> take_own_cues() {
