@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../files/stored_zip.hpp"
+#include "animation_events.hpp"
 
 namespace kcds::runtime::appearance::female_skeleton {
 namespace {
@@ -34,13 +35,10 @@ constexpr char kFemaleClips[] =
     "<Animation name=\"#filepath\" path=\"Animations\\humans\\female\"/>"
     "<Animation name=\"*\" path=\"*\\*.caf\"/>";
 // The animation events (a clip's spawnitem, its sounds, its footsteps) of the male and the female
-// clips; a skeleton reads those of one file, its $AnimEventDatabase.
+// clips; a skeleton reads those of one file, its $AnimEventDatabase (animation_events.hpp).
 constexpr char kMaleEvents[] = "Animations/humans/male/male.animevents";
 constexpr char kFemaleEvents[] = "Animations/humans/female/female.animevents";
 constexpr char kEventDatabase[] = "\"$AnimEventDatabase\"";
-constexpr char kEventListEnd[] = "</anim_event_list>";
-constexpr char kEventAnimation[] = "<animation name=\"";
-constexpr char kFemaleClipPrefix[] = "animations/humans/female/";
 constexpr wchar_t kPackFolder[] = L"kcds-characters";
 constexpr wchar_t kPackName[] = L"female-skeleton.pak";
 constexpr std::size_t kMaxFileBytes = 64 * 1024 * 1024;
@@ -152,54 +150,6 @@ std::string with_player_model(const std::string& cdf) {
   return patched;
 }
 
-bool starts_with_lower(const std::string& text, std::size_t at, const char* prefix) {
-  for (std::size_t i = 0; prefix[i] != '\0'; ++i) {
-    if (at + i >= text.size()) {
-      return false;
-    }
-    char c = text[at + i];
-    if (c >= 'A' && c <= 'Z') {
-      c = char(c - 'A' + 'a');
-    }
-    if (c != prefix[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// The male events with the female clips' events after them; "" when either is not an event list.
-// The player woman plays the male clips and, after them, the fragments only the game's women have:
-// with the male file alone those female clips fired no events, so what their animation takes in
-// hand (a wineskin filled at a well) never came. Only the female clips' entries are taken (their
-// names are their own paths), so no clip gets its events twice.
-std::string merged_events(const std::string& male, const std::string& female) {
-  const std::size_t male_end = male.rfind(kEventListEnd);
-  const std::size_t female_end = female.rfind(kEventListEnd);
-  if (male_end == std::string::npos || female_end == std::string::npos) {
-    return {};
-  }
-  std::string merged = male.substr(0, male_end);
-  std::size_t at = female.find(kEventAnimation);
-  while (at != std::string::npos && at < female_end) {
-    std::size_t next = female.find(kEventAnimation, at + 1);
-    if (next == std::string::npos || next > female_end) {
-      next = female_end;
-    }
-    // An entry runs from its start to the next one's, with its indentation before it.
-    const std::size_t line = female.rfind('\n', at);
-    const std::size_t from = line == std::string::npos ? at : line + 1;
-    const std::size_t next_line = female.rfind('\n', next);
-    const std::size_t to = next_line == std::string::npos || next_line < at ? next : next_line + 1;
-    if (starts_with_lower(female, at + std::strlen(kEventAnimation), kFemaleClipPrefix)) {
-      merged.append(female, from, to - from);
-    }
-    at = next == female_end ? std::string::npos : next;
-  }
-  merged += kEventListEnd;
-  return merged;
-}
-
 // The parameters with their event database at `path`; "" when they name none.
 std::string with_event_database(const std::string& params, const std::string& path) {
   const std::size_t name = params.find(kEventDatabase);
@@ -308,7 +258,7 @@ bool mount(void* pak, const char* binding_root, Logger logger) {
   std::string events;
   if (read_game_file(pak, kMaleEvents, male_events) &&
       read_game_file(pak, kFemaleEvents, female_events)) {
-    events = merged_events(male_events, female_events);
+    events = animation_events::merged(male_events, female_events);
   }
   const std::string events_params =
       events.empty() ? std::string() : with_event_database(params, base + ".animevents");

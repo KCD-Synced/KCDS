@@ -70,6 +70,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES architect/tests/model_split_test.cpp)
   kcd2s_add_test(NAME runtime.snow_cover TARGET test_runtime_snow_cover
     SOURCES winter/tests/snow_cover_test.cpp)
+  kcd2s_add_test(NAME runtime.animation_events TARGET test_runtime_animation_events
+    SOURCES appearance/tests/animation_events_test.cpp appearance/animation_events.cpp)
   kcd2s_add_test(NAME runtime.character_stats TARGET test_runtime_character_stats
     SOURCES hud/character_stats/tests/stat_rows_test.cpp)
   kcd2s_add_test(NAME runtime.marker_shapes TARGET test_runtime_marker_shapes
@@ -836,6 +838,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE props/held_props.cpp props/prop_entity.cpp)
   # Appearance of players: worn clothing and character components (appearance).
   target_sources(kcd2s-game-client PRIVATE appearance/brand.cpp appearance/components.cpp appearance/female_skeleton.cpp
+                                           appearance/animation_events.cpp
                                            appearance/player_skeleton.cpp
                                            appearance/disguise.cpp
                                            appearance/script_gender.cpp
