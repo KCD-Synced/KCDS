@@ -2755,6 +2755,13 @@ bool handle_runtime_message(const sdk::Value& message) {
     }
     return true;
   }
+  if (operation == "nativeCloseMenu") {
+    // A client script closes the game's Esc menu and its menu screen (NativeUI.closeMenu), on
+    // the engine thread.
+    std::lock_guard<std::mutex> lock(queue_mutex);
+    requests.push_back(Request{0, message});
+    return true;
+  }
   if (operation == "nativeMenuButtons") {
     // The resources' own Esc menu buttons, as they are now.
     std::vector<kcds::menu_native::MenuButton> buttons;
@@ -2881,6 +2888,25 @@ void watch_menu() {
   }
 }
 
+// Closes what of the game's menu is open: the Esc menu as its Continue does, and the menu's
+// screen (inventory, map, journal and their other pages) as its Esc does. True when either was.
+bool close_menus() {
+  bool closed = false;
+  if (menu_seen_open && kcds::menu_native::close_pause_menu()) {
+    closed = true;
+  }
+  bool page_open = false;
+  for (std::size_t i = 0; i < kGameScreenCount; ++i) {
+    if (screen_seen_open[i] && std::strncmp(kGameScreens[i], "Apse", 4) == 0) {
+      page_open = true;
+    }
+  }
+  if (page_open && menu_pages::close()) {
+    closed = true;
+  }
+  return closed;
+}
+
 void frame(bool in_world) {
   static bool warmed = false;
   if (!warmed) {
@@ -2915,6 +2941,12 @@ void frame(bool in_world) {
         const bool opened = in_world && !page_disabled(id) && menu_pages::open(id);
         log_line("NATIVEUI menu page %u opened by a script: %s", unsigned(id),
                  opened ? "yes" : "no");
+        continue;
+      }
+      if (operation == "nativeCloseMenu") {
+        const bool closed = in_world && close_menus();
+        log_line("NATIVEUI the game's menu closed by a script: %s",
+                 closed ? "yes" : "nothing open");
         continue;
       }
       take_listen(request.body, operation == "nativeElementListen");
