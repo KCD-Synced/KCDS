@@ -35,6 +35,7 @@ const std::uint32_t* native_clinch_kinds[2] = {};
 ClinchReady native_clinch_ready = nullptr;
 bool applying_relayed_clinch = false;
 kcds::runtime::combat::ClinchHandshake clinch_handshake;
+kcds::runtime::combat::HeldAttackPresses held_attack_presses;
 // whether a fighter's clinch state (core + 96) is a clinch state (the state table's
 // + 77). The guard start continues a clinch only then, and the contact completion (D53778) takes
 // a hit from a fighter in one as handled by the clinch. Read only.
@@ -254,8 +255,12 @@ void apply_relayed_clinch(core::EntityId source, void* replica_actor, void* loca
                         native_action_type(replica_move) == kNativeGuardType;
     const bool ready = approach && guards && own_component && native_clinch_ready(own_component);
     const bool held = guards && native_pair_alignment(replica_move);
-    const auto answer =
-        clinch_handshake.answer(local_network_id.load(), source, targeted && ready, now);
+    // Asked while the replica holds its owner's attack press, the request came from the
+    // requester's game during an attack it makes outside the clinch: refused, its game asks again
+    // after that attack if it still wants the clinch.
+    const bool attacking = held_attack_presses.held(source, now);
+    const auto answer = clinch_handshake.answer(local_network_id.load(), source,
+                                                targeted && ready && !attacking, now);
     if (answer == ClinchAnswer::Ignore) {
       log("COMBAT clinch request ignored source=%u kind=%d: own request wins", source, code);
       return;
@@ -264,8 +269,10 @@ void apply_relayed_clinch(core::EntityId source, void* replica_actor, void* loca
     if (answer == ClinchAnswer::Start) {
       started = start_decided_clinch(kind, replica_move, own_move, nullptr, nullptr);
     }
-    log("COMBAT clinch request applied source=%u kind=%d targeted=%u ready=%u held=%u started=%u",
-        source, code, unsigned(targeted), unsigned(ready), unsigned(held), unsigned(started));
+    log("COMBAT clinch request applied source=%u kind=%d targeted=%u ready=%u held=%u "
+        "attacking=%u started=%u",
+        source, code, unsigned(targeted), unsigned(ready), unsigned(held), unsigned(attacking),
+        unsigned(started));
     send_clinch(source, started ? 2 : 4, code);
     return;
   }
