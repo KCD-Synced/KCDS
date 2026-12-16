@@ -185,6 +185,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/human_overlay_test.cpp animation/human_overlay.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.paired_start TARGET test_runtime_paired_start
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
+    SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts

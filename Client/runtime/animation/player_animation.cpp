@@ -1,6 +1,7 @@
 #include "player_animation.hpp"
 
 #include "paired_start.hpp"
+#include "tag_groups.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace kcds::runtime::player_animation {
 namespace paired_start = kcds::runtime::animation::paired_start;
@@ -59,6 +61,12 @@ constexpr std::size_t kContextSlot = 23;
 constexpr std::size_t kDefinitionFragments = 24;
 constexpr std::size_t kContextTagState = 8;
 constexpr std::size_t kTagStateBytes = 20;
+// The tag state: its definition, then the state's bytes. The definition's tags (+ 8, 32 bytes
+// each), each tag's byte and value (+ 24) and each group's byte and mask (+ 32), counted arrays.
+constexpr std::size_t kTagStateValues = 8;
+constexpr std::size_t kDefinitionTagList = 8;
+constexpr std::size_t kDefinitionTagValues = 24;
+constexpr std::size_t kDefinitionGroupMasks = 32;
 // The flow node's own: no time limit.
 constexpr float kNoTimeLimit = -1.0f;
 // The action's priority among the body's actions. Live, 0 to 1000 made no difference
@@ -280,6 +288,9 @@ struct Running {
   // Of them, the sitting stance's (a tag named sitting...): a seated player's seat holds the same
   // tag, so they stay when the request ends while the player sits.
   std::vector<int> stance_tags;
+  // Of them, those set in place of another tag of their group (r_cup over the tag the game held
+  // there), with that tag: given back when they are cleared.
+  std::vector<std::pair<int, int>> displaced_tags;
   int clip = -1;         // the clip's id in the body's animation set while it plays on kClipLayer
   bool shipped = false;  // the clip is one a resource ships
   float clip_retry = 0.0f;  // how much longer a clip the game refused is tried again (s)
@@ -420,6 +431,32 @@ const void* fragment_tags_of(void* controller, int fragment) {
 }
 
 // Sets the request's tags that are not the fragment's own on the context, once per request.
+// The count of a counted array of the definition (stored before its first element), 0 for none.
+std::int32_t counted(const std::uint8_t* data) {
+  std::int32_t count = 0;
+  if (data) {
+    std::memcpy(&count, data - 4, sizeof(count));
+  }
+  return count < 0 || count > 4096 ? 0 : count;
+}
+
+player_animation::TagLayout tag_layout(const void* definition) {
+  player_animation::TagLayout layout;
+  if (!definition) {
+    return layout;
+  }
+  const auto* tags = field<const std::uint8_t*>(definition, kDefinitionTagList);
+  layout.values = field<const std::uint8_t*>(definition, kDefinitionTagValues);
+  layout.masks = field<const std::uint8_t*>(definition, kDefinitionGroupMasks);
+  layout.tag_count = counted(layout.values);
+  layout.group_count = counted(layout.masks);
+  layout.state_bytes = kTagStateBytes;
+  if (layout.tag_count != counted(tags)) {
+    return {};
+  }
+  return layout;
+}
+
 void set_global_tags(Running& request, int fragment) {
   auto* context = static_cast<std::uint8_t*>(context_of(request.controller));
   if (!context) {
@@ -427,6 +464,8 @@ void set_global_tags(Running& request, int fragment) {
   }
   const void* fragment_tags = fragment_tags_of(request.controller, fragment);
   const void* definition = field<const void*>(context, kContextTagState);
+  const auto layout = tag_layout(definition);
+  const auto* state = context + kContextTagState + kTagStateValues;
   for (const auto& name : tag_names(request.order.tags)) {
     if (fragment_tags &&
         reinterpret_cast<FindTag>(natives.find_tag)(fragment_tags, name.c_str()) >= 0) {
@@ -438,8 +477,17 @@ void set_global_tags(Running& request, int fragment) {
                       request.global_tags.end()) {
       continue;
     }
+    const int displaced = player_animation::displaced_tag(layout, state, id);
     reinterpret_cast<SetGlobalTag>(natives.set_global_tag)(context + kContextTagState, id, true);
     request.global_tags.push_back(id);
+    if (displaced != player_animation::kNoGroupTag) {
+      request.displaced_tags.emplace_back(id, displaced);
+      if (natives.log) {
+        natives.log("ANIMATION request=%llu: its tag %s took its group from tag %d",
+                    static_cast<unsigned long long>(request.order.request), name.c_str(),
+                    displaced);
+      }
+    }
     if (name.rfind("sitting", 0) == 0) {
       request.stance_tags.push_back(id);
     }
@@ -470,6 +518,7 @@ namespace {
 void clear_global_tags(Running& request) {
   auto* context = static_cast<std::uint8_t*>(context_of(request.controller));
   const bool seated = natives.seated && natives.seated();
+  const auto layout = tag_layout(context ? field<const void*>(context, kContextTagState) : nullptr);
   if (context) {
     for (const int id : request.global_tags) {
       const bool stance = std::find(request.stance_tags.begin(), request.stance_tags.end(), id) !=
@@ -482,10 +531,25 @@ void clear_global_tags(Running& request) {
         continue;
       }
       reinterpret_cast<SetGlobalTag>(natives.set_global_tag)(context + kContextTagState, id, false);
+      // The tag it took the place of comes back while nothing else took the group meanwhile: a
+      // style's r_cup, only cleared, left its group without the game's own tag, and every later
+      // fist attack ended in the frame it began.
+      const auto* state = context + kContextTagState + kTagStateValues;
+      for (const auto& [own, other] : request.displaced_tags) {
+        if (own == id && player_animation::group_empty(layout, state, id)) {
+          reinterpret_cast<SetGlobalTag>(natives.set_global_tag)(context + kContextTagState, other,
+                                                                 true);
+          if (natives.log) {
+            natives.log("ANIMATION request=%llu gave its tag %d's group back tag %d",
+                        static_cast<unsigned long long>(request.order.request), id, other);
+          }
+        }
+      }
     }
   }
   request.global_tags.clear();
   request.stance_tags.clear();
+  request.displaced_tags.clear();
 }
 
 int fragment_id(void* controller, const std::string& fragment) {
