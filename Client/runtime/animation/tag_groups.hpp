@@ -49,6 +49,26 @@ inline int displaced_tag(const TagLayout& layout, const std::uint8_t* state, int
   return kNoGroupTag;
 }
 
+// Whether `state` already holds `tag`: its group holds it, or, for a tag of no group, its bits are
+// set.
+inline bool tag_held(const TagLayout& layout, const std::uint8_t* state, int tag) {
+  if (!layout.values || !layout.masks || !state || tag < 0 || tag >= layout.tag_count) {
+    return false;
+  }
+  const std::uint8_t byte = layout.values[2 * tag];
+  const std::uint8_t value = layout.values[2 * tag + 1];
+  if (byte >= layout.state_bytes || value == 0) {
+    return false;
+  }
+  for (std::int32_t group = 0; group < layout.group_count; ++group) {
+    const std::uint8_t mask = layout.masks[2 * group + 1];
+    if (layout.masks[2 * group] == byte && (value & mask) == value) {
+      return (state[byte] & mask) == value;
+    }
+  }
+  return (state[byte] & value) == value;
+}
+
 // Whether the group of `tag` holds no tag in `state` (also true for a tag of no group that is off).
 inline bool group_empty(const TagLayout& layout, const std::uint8_t* state, int tag) {
   if (!layout.values || !layout.masks || !state || tag < 0 || tag >= layout.tag_count) {

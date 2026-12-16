@@ -291,6 +291,9 @@ struct Running {
   // Of them, those set in place of another tag of their group (r_cup over the tag the game held
   // there), with that tag: given back when they are cleared.
   std::vector<std::pair<int, int>> displaced_tags;
+  // Of them, those the body held before the request set them (l_noweapon and r_noweapon of an
+  // empty-handed player): the request's end leaves them on.
+  std::vector<int> held_tags;
   int clip = -1;         // the clip's id in the body's animation set while it plays on kClipLayer
   bool shipped = false;  // the clip is one a resource ships
   float clip_retry = 0.0f;  // how much longer a clip the game refused is tried again (s)
@@ -478,6 +481,9 @@ void set_global_tags(Running& request, int fragment) {
       continue;
     }
     const int displaced = player_animation::displaced_tag(layout, state, id);
+    if (player_animation::tag_held(layout, state, id)) {
+      request.held_tags.push_back(id);
+    }
     reinterpret_cast<SetGlobalTag>(natives.set_global_tag)(context + kContextTagState, id, true);
     request.global_tags.push_back(id);
     if (displaced != player_animation::kNoGroupTag) {
@@ -514,7 +520,9 @@ namespace {
 
 // Clears the tags the request set. A player who sits on a seat keeps the sitting stance's: the
 // seat holds the same tag, and clearing it stood the player up from the bench; the
-// seat's own stand-up clears it.
+// seat's own stand-up clears it. A tag the body held before the request stays as well: an
+// empty-handed player's l_noweapon and r_noweapon, cleared, left every later fist attack ending in
+// the frame it began.
 void clear_global_tags(Running& request) {
   auto* context = static_cast<std::uint8_t*>(context_of(request.controller));
   const bool seated = natives.seated && natives.seated();
@@ -528,6 +536,10 @@ void clear_global_tags(Running& request) {
           natives.log("ANIMATION request=%llu ended on a seat: its sitting stance stays",
                       static_cast<unsigned long long>(request.order.request));
         }
+        continue;
+      }
+      if (std::find(request.held_tags.begin(), request.held_tags.end(), id) !=
+          request.held_tags.end()) {
         continue;
       }
       reinterpret_cast<SetGlobalTag>(natives.set_global_tag)(context + kContextTagState, id, false);
@@ -550,6 +562,7 @@ void clear_global_tags(Running& request) {
   request.global_tags.clear();
   request.stance_tags.clear();
   request.displaced_tags.clear();
+  request.held_tags.clear();
 }
 
 int fragment_id(void* controller, const std::string& fragment) {
