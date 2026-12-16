@@ -688,6 +688,11 @@ void tick_combat_relay(const Frame& frame) {
         } else if (attack_press) {
           dropped_attack_presses.erase(impact.source);
         }
+        if (attack_press && combat_action.mode == 1) {
+          held_attack_presses.press(impact.source, GetTickCount64());
+        } else if (attack_press) {
+          held_attack_presses.release(impact.source);
+        }
         original_combat_input(native_input, attack_registry, combat_action.mode,
                               combat_action.value);
         if (attack_input && tracked_contact != replica_contacts.end()) {

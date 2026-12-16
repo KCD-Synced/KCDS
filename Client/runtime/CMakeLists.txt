@@ -141,6 +141,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES look/look_pose_layer_test.cpp)
   kcd2s_add_test(NAME runtime.clinch_handshake TARGET test_runtime_clinch_handshake
     SOURCES combat/clinch_handshake_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.held_attack_presses TARGET test_runtime_held_attack_presses
+    SOURCES combat/held_attack_presses_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.refused_pair TARGET test_runtime_refused_pair
     SOURCES combat/refused_pair_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.owned_horse TARGET test_runtime_owned_horse
