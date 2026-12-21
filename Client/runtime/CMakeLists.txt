@@ -21,6 +21,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
     SOURCES npcs/combat_mode_test.cpp)
+  kcd2s_add_test(NAME runtime.npc_ui_restore TARGET test_runtime_npc_ui_restore
+    SOURCES npcs/npc_ui_restore_test.cpp)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest
     SOURCES dev_tools/launch/tests/package_manifest_test.cpp dev_tools/launch/package_manifest.cpp)
   kcd2s_add_test(NAME runtime.store_copy TARGET test_runtime_store_copy

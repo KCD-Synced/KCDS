@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <mutex>
+#include <unordered_set>
 
 #include "../action_hints/resource_action_hints.hpp"
 #include "../animation/animation_props.hpp"
@@ -21,6 +22,7 @@
 #include "../buffs/player_buffs.hpp"
 #include "../core/client_internal.hpp"
 #include "../core/log.hpp"
+#include "../native_ui/native_ui.hpp"
 #include "../seats/seat_collisions.hpp"
 #include "../dice/dice_table.hpp"
 #include "../core/natives.hpp"
@@ -52,6 +54,7 @@
 #include "npc_health.hpp"
 #include "npc_speech.hpp"
 #include "npc_suppression.hpp"
+#include "npc_ui_restore.hpp"
 #include "real_movement.hpp"
 
 using namespace kcd2s;
@@ -60,6 +63,8 @@ namespace kcds::game_client {
 
 std::unordered_map<core::EntityId, NativeNpc> native_npcs;
 std::unordered_map<core::EntityId, double> npc_retry_at;
+std::unordered_map<core::EntityId, kcds::runtime::npcs::UiRestoreState> npc_ui_restores;
+std::unordered_set<core::EntityId> npc_combat_actor_attempted;
 
 // What each NPC says (Npc.say, the `speech` field), kept apart from its body so a new body of the
 // same NPC goes on with it.
@@ -74,11 +79,9 @@ constexpr double kNpcActiveTailSeconds = 0.5;
 constexpr float kNpcMovedSquared = 0.03f * 0.03f;
 constexpr float kNpcTurnedDot = 0.99995f;
 constexpr double kNpcOutfitSeconds = 1.0;
-// IEntity Hide(hidden) and IsHidden, by vtable slot (CEntity, WHGame 1.5.5).
+// IEntity Hide(hidden) and IsHidden, by vtable slot.
 constexpr std::size_t kHideSlot = 63;
 constexpr std::size_t kIsHiddenSlot = 64;
-// How long a body stays hidden with no game screen open before it is shown again.
-constexpr double kHiddenGraceSeconds = 2.0;
 // A follow looks at its target twice a second and walks again once the target moved a metre; a
 // flee runs this many metres past its radius.
 constexpr double kNpcFollowSeconds = 0.5;
@@ -550,8 +553,42 @@ std::string npc_hands_field(void* entity_system, void* body, NativeNpc& npc) {
   return integration::animation_props_field(props);
 }
 
-// The body's skeleton, read anew: dressing the body (an outfit applied) can give it a new
-// character, and the old skeleton is then gone. Its capture and replay move with it.
+bool is_entity_hidden(void* entity) {
+  return !entity || slot<bool(__fastcall*)(void*)>(entity, kIsHiddenSlot)(entity);
+}
+
+// Silently disarms active animation watches on a simulated body without notifying the server.
+bool disarm_npc_animation_watches(NativeNpc& npc) {
+  kcds::runtime::npcs::AnimationWatchState watches{npc.fragment_watched, npc.clip_watched,
+                                                   npc.clip_started, npc.clip_id};
+  const bool had_fragment = kcds::runtime::npcs::disarm_animation_watches_silently(watches);
+  npc.fragment_watched = watches.fragment_watched;
+  npc.clip_watched = watches.clip_watched;
+  npc.clip_started = watches.clip_started;
+  npc.clip_id = watches.clip_id;
+  return had_fragment;
+}
+
+// Clears cached animation, facial expression and replica clip state after a body becomes visible
+// again so active animations re-apply cleanly without emitting a spurious animation-end event.
+void reset_restored_body_animation(core::EntityId id, NativeNpc& npc) {
+  const bool had_fragment = disarm_npc_animation_watches(npc);
+  if (had_fragment) {
+    if (npc.actor && npc.skeleton) {
+      kcds::runtime::player_animation::stop_on_body(id);
+    } else {
+      kcds::runtime::player_animation::forget_body(id);
+    }
+  }
+  std::memset(npc.animation_sequences, 0, sizeof(npc.animation_sequences));
+  npc.animation.clear();
+  npc.face.clear();
+  npc.sitting_held = false;
+}
+
+// The body's skeleton, read anew: dressing the body (an outfit applied) or showing it after a
+// game screen can give it a new character, and the old skeleton is then gone. Its capture and
+// replay move with it.
 void refresh_skeleton(core::EntityId id, NativeNpc& npc, void* entity) {
   void* skeleton = nullptr;
   if (entity) {
@@ -571,41 +608,43 @@ void refresh_skeleton(core::EntityId id, NativeNpc& npc, void* entity) {
   log("NPC skeleton npc=%u %p -> %p", id, npc.skeleton, skeleton);
   npc.skeleton = skeleton;
   std::memset(npc.animation_sequences, 0, sizeof(npc.animation_sequences));
-  // The resource's clip plays again on the new skeleton, and its order goes on.
+  const bool had_fragment = disarm_npc_animation_watches(npc);
+  if (had_fragment && !skeleton) {
+    kcds::runtime::player_animation::forget_body(id);
+  }
+  // The resource's clip, expression and order play again on the new skeleton.
   npc.animation.clear();
+  npc.face.clear();
   npc.intent.clear();
+  npc.sitting_held = false;
 }
 
-// A body this client made for a server's NPC, shown again when the game left it hidden. A game
-// screen hides the NPCs (IEntity::Hide, CEntity vtable slot 63; IsHidden slot 64: internal flag
-// 0x10 at + 8) a moment before it counts as open and shows them when it closes, but now and then
-// one stayed hidden: still there, its nameplate and prompt too, its mesh not drawn, until the
-// server made it again. Only a body hidden for kHiddenGraceSeconds with no screen open is shown,
-// so the game's own hiding as a screen opens is left alone. The level's own people are left to
-// the game.
-void show_hidden_body(core::EntityId id, NativeNpc& npc, void* entity, bool screen_open,
-                      double now) {
-  if (!entity || npc.level) {
-    return;
+// Tracks an NPC body's hidden state across game screens and shows a server NPC body again when the
+// game leaves it hidden after a screen closes or past the fallback grace window.
+kcds::runtime::npcs::BodyVisibilityAction sync_body_visibility(core::EntityId id, NativeNpc& npc,
+                                                               void* entity, bool screen_open,
+                                                               double now) {
+  auto& restore = npc_ui_restores[id];
+  const bool hidden = entity ? is_entity_hidden(entity) : true;
+  auto action = kcds::runtime::npcs::evaluate_body_visibility(restore, entity != nullptr, hidden,
+                                                              screen_open, npc.level, now);
+  npc.hidden_since = restore.hidden_since;
+  if (action.unhide && entity) {
+    slot<void(__fastcall*)(void*, bool)>(entity, kHideSlot)(entity, false);
+    if (is_entity_hidden(entity)) {
+      restore.was_hidden = true;
+      action.body_hidden = true;
+      action.restored_visible = false;
+    } else {
+      log("NPC body npc=%u shown again: the game had left it hidden", unsigned(id));
+    }
   }
-  const bool hidden = slot<bool(__fastcall*)(void*)>(entity, kIsHiddenSlot)(entity);
-  if (!hidden || screen_open) {
-    npc.hidden_since = -1.0;
-    return;
-  }
-  if (npc.hidden_since < 0.0) {
-    npc.hidden_since = now;
-    return;
-  }
-  if (now - npc.hidden_since < kHiddenGraceSeconds) {
-    return;
-  }
-  npc.hidden_since = -1.0;
-  slot<void(__fastcall*)(void*, bool)>(entity, kHideSlot)(entity, false);
-  log("NPC body npc=%u shown again: the game had left it hidden", unsigned(id));
+  return action;
 }
 
 void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
+  npc_ui_restores.erase(id);
+  npc_combat_actor_attempted.erase(id);
   // The items its hands showed go with it (issue 016).
   kcds::runtime::animation_props::forget(id);
   kcds::runtime::player_animation::forget_replica_talking(id);
@@ -685,6 +724,8 @@ void clear_native_npcs(void* entity_system) {
   native_npcs.clear();
   kcds::runtime::npcs::health::clear();
   npc_retry_at.clear();
+  npc_ui_restores.clear();
+  npc_combat_actor_attempted.clear();
   bodies_going.clear();
   bodies_removed.clear();
   for (auto& [id, speech] : npc_speeches) {
@@ -714,6 +755,9 @@ constexpr float kFightSnapMeters = 1.5f;
 void follow_fighting_npc(NativeNpc& npc, void* entity, const core::Vec3& p, const core::Quat& q,
                          double now, float snap_meters = kFightSnapMeters,
                          float follow_rate = kFightFollowRate) {
+  if (!entity) {
+    return;
+  }
   const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
   const double elapsed = npc.followed_at > 0 ? now - npc.followed_at : 0;
   npc.followed_at = now;
@@ -749,6 +793,9 @@ constexpr double kAnimalLeadSeconds = 0.15;
 
 void follow_animal_npc(NativeNpc& npc, void* entity, const integration::NpcState& state,
                        double now) {
+  if (!entity) {
+    return;
+  }
   // The height the game left the body at this frame, before this follow sets it (the trace below).
   const float* before = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
   const float native_z = before ? before[11] : 0.0f;
@@ -2606,7 +2653,8 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
   }
   ++send_probe.frames;
   // While a game screen is up the game hides the NPCs; after it they are shown again below.
-  const bool screen_open = game_menu_open();
+  const bool world_covered = kcds::runtime::native_ui::world_covered_by_screen();
+  const bool screen_open = game_menu_open() || world_covered;
   const bool measure_combat = npc_combat_metrics_enabled();
   NpcCombatCounts combat_counts;
   const auto own = local_network_id.load();
@@ -2700,11 +2748,14 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         kcds::runtime::npcs::walk::stop(level_entity);
       }
       it->second.replica_brain_off = false;
+      npc_combat_actor_attempted.erase(id);
       kcds::runtime::npcs::health::Body tracked;
       tracked.npc = std::uint32_t(id);
       tracked.simulated = authority;
       kcds::runtime::npcs::health::track(it->second.engine_id, it->second.soul, tracked);
-      if (!authority) {
+      if (!authority && !world_covered && !is_entity_hidden(level_entity) &&
+          it->second.skeleton != nullptr) {
+        npc_combat_actor_attempted.insert(id);
         give_npc_combat_actor(id, it->second.actor);
       }
       log("NPC level body npc=%u local=%u lod=%u", id, unsigned(authority),
@@ -2791,8 +2842,11 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         log("NPC level body npc=%u soul=%p", id, soul);
       }
     }
+    const auto visibility = sync_body_visibility(id, npc, entity, screen_open, now);
     refresh_skeleton(id, npc, entity);
-    show_hidden_body(id, npc, entity, screen_open, now);
+    if (visibility.restored_visible) {
+      reset_restored_body_animation(id, npc);
+    }
     if (!npc.animated && npc.actor) {
       npc.animated = slot<void*(__fastcall*)(void*)>(npc.actor, 90)(npc.actor);
     }
@@ -2806,7 +2860,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
                       std::get<std::string>(e.fields[integration::NpcName]), entity, view, now);
     // The resource's look, on every body of the NPC (the soul's own until one is chosen).
     const auto& look = std::get<std::string>(e.fields[integration::NpcAppearance]);
-    if (!look.empty() && look != npc.appearance && npc.actor) {
+    if (!look.empty() && look != npc.appearance && npc.actor && !visibility.body_hidden) {
       apply_npc_appearance(id, npc.actor, look);
       npc.appearance = look;
     }
@@ -2883,8 +2937,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         remote_inputs.erase(npc.skeleton);
       }
     }
-    // Npc.setSpeaking: the style's face clip loops on the body in every game.
-    if (e.fields.size() > integration::NpcTalking) {
+    // Npc.setSpeaking: the style's face clip loops on the body in every game. Skip while the
+    // living body is hidden or has no live skeleton so we do not touch a stale skeleton.
+    if (e.fields.size() > integration::NpcTalking &&
+        (!alive || (entity && !visibility.body_hidden && npc.skeleton != nullptr))) {
       const bool previous_replay = replaying_animation;
       replaying_animation = true;
       kcds::runtime::player_animation::keep_replica_talking(
@@ -2901,7 +2957,9 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       npc.teleport = teleport;
       // The resource's clip, when it changed (also the one it had when this body took over).
       const auto& animation = std::get<std::string>(e.fields[integration::NpcAnimation]);
-      if (animation != npc.animation && entity && npc.skeleton) {
+      if (animation != npc.animation &&
+          kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
+                                                       npc.skeleton != nullptr)) {
         apply_npc_animation(id, npc, entity, animation);
         npc.clip_started = 0;
         npc.animation = animation;
@@ -2924,9 +2982,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
           npc.intent = intent;
         }
       }
-      // Npc.setExpression: the simulator's body holds it, the clip sync shows
-      // it.
-      if (entity && npc.skeleton && e.fields.size() > integration::NpcFace) {
+      // Npc.setExpression: the simulator's body holds it, the clip sync shows it.
+      if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
+                                                       npc.skeleton != nullptr) &&
+          e.fields.size() > integration::NpcFace) {
         const auto& wanted = std::get<std::string>(e.fields[integration::NpcFace]);
         if (wanted != npc.face) {
           npc.face = wanted;
@@ -2997,13 +3056,16 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         tick_npc_avoid(entities, id, npc, entity, now);
         tick_npc_stall(id, npc, entity, now);
         tick_npc_glide(id, npc, entity, now);
-        tick_npc_clip(id, npc, entity, now);
+        if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
+                                                         npc.skeleton != nullptr)) {
+          tick_npc_clip(id, npc, entity, now);
+        }
         tick_npc_look(entities, npc, entity, now);
         tick_npc_attack(entity_system, id, npc, entity, now);
         tick_npc_fight(entities, id, npc, entity, now);
       }
       ++send_probe.simulated;
-      if (!entity || !npc.skeleton) {
+      if (!entity || visibility.body_hidden || !npc.skeleton) {
         ++send_probe.without_body;
         continue;
       }
@@ -3158,6 +3220,12 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         if (!npc.replica_brain_off) {
           npc.replica_brain_off = true;
           kcds::runtime::npcs::attack::deactivate_brain(agent);
+        }
+        if (!npc_combat_actor_attempted.count(id) &&
+            kcds::runtime::npcs::can_update_replica_transform(entity != nullptr,
+                                                              visibility.body_hidden, world_covered,
+                                                              npc.skeleton != nullptr)) {
+          npc_combat_actor_attempted.insert(id);
           give_npc_combat_actor(id, npc.actor);
         }
       }
@@ -3166,7 +3234,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     // give the body a new character in this very call (pieces put on again after a game screen
     // took the characters away): the skeleton is read again before the clips below play on it,
     // which played on the freed one and stopped the engine adapter.
-    if (!animal && npc.actor && entity) {
+    if (!animal && npc.actor && entity && !visibility.body_hidden && !world_covered) {
       const auto& outfit = std::get<std::string>(e.fields[integration::NpcOutfit]);
       kcds::runtime::appearance::outfit::apply(id, npc.actor, entity, outfit);
       refresh_skeleton(id, npc, entity);
@@ -3178,6 +3246,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         integration::decode_npc_state(std::vector<std::uint8_t>(raw.begin(), raw.end()), state) &&
         state.epoch == epoch && state.source == simulator && state.revision == requested_revision;
     engine_stage = "NPC replica transform";
+    if (!kcds::runtime::npcs::can_update_replica_transform(
+            entity != nullptr, visibility.body_hidden, world_covered, npc.skeleton != nullptr)) {
+      continue;
+    }
     // A seated NPC's replica does not stand on its chair: its capsule pushed it 45 cm up, and the
     // follow below pulled it down again, every few frames.
     if (state_valid) {
@@ -3221,6 +3293,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     if (!state_valid) {
       continue;
     }
+    refresh_skeleton(id, npc, entity);
+    if (!npc.skeleton || is_entity_hidden(entity)) {
+      continue;
+    }
     // The simulator's body holds its weapon: this replica draws the one it carries too, once,
     // from the weapon set the simulator's body selected.
     const bool armed = (state.motion_flags & integration::kBodyArmed) != 0;
@@ -3258,6 +3334,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       kcds::runtime::npcs::attack::draw_carried(npc.actor);
       npc.weapon_drawn = false;
     }
+    refresh_skeleton(id, npc, entity);
+    if (!npc.skeleton || is_entity_hidden(entity)) {
+      continue;
+    }
     auto clips = local::decode_animation(state.animations);
     RemoteInputs remote;
     remote.animated = npc.animated;
@@ -3276,9 +3356,6 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     }
     if (remote.valid && npc.animated) {
       original_movement_request(npc.animated, &remote.motion);
-    }
-    if (!npc.skeleton) {
-      continue;
     }
     for (unsigned layer = 0; layer < 16; ++layer) {
       const auto& clip = (*clips)[layer];
