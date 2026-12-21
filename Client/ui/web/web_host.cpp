@@ -44,6 +44,7 @@
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "include/wrapper/cef_helpers.h"
 #include "frame_slots.hpp"
+#include "key_text.hpp"
 #include "page_keyboard.hpp"
 #include "web_protocol.hpp"
 #include "world_screen.hpp"
@@ -2384,6 +2385,10 @@ bool set_visible(int id, bool visible) {
   return true;
 }
 
+namespace {
+void clear_dead_key();
+}  // namespace
+
 bool set_focus(int id, bool focused) {
   {
     std::lock_guard<std::mutex> lock(state_mutex);
@@ -2398,6 +2403,7 @@ bool set_focus(int id, bool focused) {
       input_view = 0;
     }
   }
+  clear_dead_key();
   with_browser(id, [focused](View& view) { view.browser->GetHost()->SetFocus(focused); });
   return true;
 }
@@ -2744,32 +2750,14 @@ CefMouseEvent view_point(HWND window, POINT client, int view_x, int view_y, cons
 
 // Text typed into a focused view. KingdomCome.exe's window is an ANSI window, so its WM_CHAR
 // carries the system code page and loses every character outside it; the text is taken from the
-// key press instead, in the player's keyboard layout (ToUnicodeEx flag 4 keeps Windows' own
-// keyboard state, so the game's TranslateMessage is not disturbed), and dead keys are composed
-// here.
-std::wstring dead_key;
+// key press instead, in the player's keyboard layout, with dead keys composed independently of
+// Windows' shared kernel dead-key buffer.
+std::mutex key_text_mutex;
+wchar_t dead_key = 0;
 
-wchar_t combining_mark(wchar_t accent) {
-  switch (accent) {
-    case L'\u00b4':
-      return L'\u0301';  // acute
-    case L'`':
-      return L'\u0300';  // grave
-    case L'^':
-      return L'\u0302';  // circumflex
-    case L'~':
-      return L'\u0303';  // tilde
-    case L'\u02c7':
-      return L'\u030c';  // caron
-    case L'\u00a8':
-      return L'\u0308';  // diaeresis
-    case L'\u02da':
-      return L'\u030a';  // ring
-    case L'\u02dd':
-      return L'\u030b';  // double acute
-    default:
-      return 0;
-  }
+void clear_dead_key() {
+  std::lock_guard<std::mutex> lock(key_text_mutex);
+  dead_key = 0;
 }
 
 // The key's scan code as Chromium's key converter reads a Windows native key code:
@@ -2786,42 +2774,9 @@ int scan_code_of(LPARAM key_data) {
 
 // The text a key press types with the keyboard `state` in the game window's layout.
 std::wstring typed_with(const BYTE* state, HWND window, UINT key, UINT scan) {
-  if (key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU) {
-    return std::wstring();
-  }
-  bool control = (state[VK_CONTROL] & 0x80) != 0;
-  bool alt = (state[VK_MENU] & 0x80) != 0;
-  if (control != alt) {
-    return std::wstring();  // shortcuts (AltGr is Ctrl+Alt and still types)
-  }
-  wchar_t characters[8]{};
-  HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(window, nullptr));
-  int count = ToUnicodeEx(key, scan, state, characters, 8, 4, layout);
-  if (count < 0) {
-    dead_key.assign(1, characters[0]);
-    return std::wstring();
-  }
-  if (count == 0) {
-    return std::wstring();
-  }
-  std::wstring typed(characters, characters + std::min(count, 8));
-  if (dead_key.empty()) {
-    return typed;
-  }
-  wchar_t accent = dead_key[0];
-  dead_key.clear();
-  if (typed == L" ") {
-    return std::wstring(1, accent);
-  }
-  wchar_t mark = combining_mark(accent);
-  if (!mark) {
-    return std::wstring(1, accent) + typed;
-  }
-  std::wstring composed = typed + mark;
-  wchar_t precomposed[16]{};
-  int length = FoldStringW(MAP_PRECOMPOSED, composed.data(), static_cast<int>(composed.size()),
-                           precomposed, 16);
-  return length > 0 ? std::wstring(precomposed, precomposed + length) : composed;
+  const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(window, nullptr));
+  std::lock_guard<std::mutex> lock(key_text_mutex);
+  return key_text::translate(state, layout, key, scan, dead_key);
 }
 
 // The text of a key message, with the window thread's own keyboard state.
@@ -2986,6 +2941,11 @@ void send_key(int id, CefKeyEvent event, std::wstring typed) {
     for (wchar_t unit : typed) {
       CefKeyEvent character = event;
       character.type = KEYEVENT_CHAR;
+      character.is_system_key = false;
+      if ((character.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN)) ==
+          (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN)) {
+        character.modifiers &= ~(EVENTFLAG_CONTROL_DOWN | EVENTFLAG_ALT_DOWN);
+      }
       character.windows_key_code = unit;
       character.character = static_cast<char16_t>(unit);
       character.unmodified_character = static_cast<char16_t>(unit);
@@ -3123,9 +3083,11 @@ void page_key(const page_keyboard::Key& key) {
     last_key_message.store(GetTickCount64());
     input_sent();
   }
+  const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(window, nullptr));
+  const UINT scan = key_text::scan_code_in(layout, key.virtual_key, key.scan_code);
   CefKeyEvent event;
   event.windows_key_code = static_cast<int>(key.virtual_key);
-  event.native_key_code = static_cast<int>(key.scan_code | (key.extended ? 0xE000u : 0u));
+  event.native_key_code = static_cast<int>(scan | (key.extended ? 0xE000u : 0u));
   event.is_system_key = system;
   event.modifiers = static_cast<uint32_t>(async_modifiers());
   event.type = key.released ? KEYEVENT_KEYUP : KEYEVENT_RAWKEYDOWN;
@@ -3140,7 +3102,9 @@ void page_key(const page_keyboard::Key& key) {
                            VK_RCONTROL, VK_LMENU, VK_RMENU}) {
         state[modifier] = (GetAsyncKeyState(modifier) & 0x8000) ? 0x80 : 0;
       }
-      typed = typed_with(state, window, key.virtual_key, key.scan_code);
+      state[VK_CAPITAL] = static_cast<BYTE>(GetKeyState(VK_CAPITAL) & 0x01);
+      state[VK_NUMLOCK] = static_cast<BYTE>(GetKeyState(VK_NUMLOCK) & 0x01);
+      typed = typed_with(state, window, key.virtual_key, scan);
     }
   }
   // On a screen with a bar, the keys go to the part clicked last.
@@ -3257,9 +3221,14 @@ bool handle_window_message(void* window_handle, unsigned message, std::uintptr_t
       // The window has the keyboard again (back from an Alt+Tab): so has the focused view.
       refocus(id);
       return false;
+    case WM_KILLFOCUS:
+      clear_dead_key();
+      return false;
     case WM_ACTIVATE:
       if (LOWORD(w) != WA_INACTIVE) {
         refocus(id);
+      } else {
+        clear_dead_key();
       }
       return false;
     case WM_SETCURSOR:

@@ -28,6 +28,7 @@
 #include "../render/render_view.hpp"
 #include "../render/world_textures.hpp"
 #include "../voice/voice_indicator.hpp"
+#include "../../ui/web/key_text.hpp"
 #include "chat_overlay.hpp"
 namespace kcd2s::native_chat {
 using Microsoft::WRL::ComPtr;
@@ -151,61 +152,21 @@ std::string utf8(const std::wstring& s) {
 }
 wchar_t dead_accent{};
 void append_key(WPARAM key, LPARAM key_data) {
-  if (key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU)
-    return;
   BYTE state[256]{};
-  if (!GetKeyboardState(state))
-    return;
-  wchar_t chars[8]{};
-  const auto layout = GetKeyboardLayout(GetWindowThreadProcessId(game_window, nullptr));
-  const auto scan = UINT((key_data >> 16) & 255);
-  const int count = ToUnicodeEx(UINT(key), scan, state, chars, 8, 4, layout);
-  if (count < 0) {
-    dead_accent = chars[0];
+  if (!GetKeyboardState(state)) {
     return;
   }
-  if (count <= 0)
+  const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(game_window, nullptr));
+  const UINT scan = UINT((key_data >> 16) & 255);
+  const std::wstring addition =
+      kcds::web::key_text::translate(state, layout, UINT(key), scan, dead_accent);
+  if (addition.empty()) {
     return;
-  std::wstring addition(chars, chars + std::min(count, 8));
-  if (dead_accent) {
-    wchar_t combining = 0;
-    switch (dead_accent) {
-      case L'\u00b4':
-        combining = L'\u0301';
-        break;
-      case L'`':
-        combining = L'\u0300';
-        break;
-      case L'^':
-        combining = L'\u0302';
-        break;
-      case L'~':
-        combining = L'\u0303';
-        break;
-      case L'\u02c7':
-        combining = L'\u030c';
-        break;
-      case L'\u00a8':
-        combining = L'\u0308';
-        break;
-      case L'\u02da':
-        combining = L'\u030a';
-        break;
-      case L'\u02dd':
-        combining = L'\u030b';
-        break;
+  }
+  for (const wchar_t c : addition) {
+    if (c < 0x20 || c == 0x7F) {
+      return;
     }
-    if (addition == L" ")
-      addition = std::wstring(1, dead_accent);
-    else if (combining) {
-      auto composed = addition + combining;
-      wchar_t out[16]{};
-      auto n = FoldStringW(MAP_PRECOMPOSED, composed.data(), int(composed.size()), out, 16);
-      if (n > 0)
-        addition.assign(out, out + n);
-    } else
-      addition = std::wstring(1, dead_accent) + addition;
-    dead_accent = 0;
   }
   auto candidate = draft + addition;
   if (capture.load()) {
@@ -216,8 +177,9 @@ void append_key(WPARAM key, LPARAM key_data) {
     return;
   }
   auto text = utf8(candidate);
-  if (integration::valid_chat_text(text))
+  if (integration::valid_chat_text(text)) {
     draft = std::move(candidate);
+  }
 }
 // Ctrl held without Alt: AltGr (Ctrl+Alt on layouts such as the Slovak one) types characters
 // (AltGr+V is "@") and stays a character key.
@@ -413,6 +375,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
       }
       if (w == VK_BACK) {
         pending_surrogate = 0;
+        if (dead_accent != 0) {
+          dead_accent = 0;
+          return 0;
+        }
         if (!draft.empty()) {
           auto c = draft.back();
           draft.pop_back();
@@ -439,6 +405,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
       }
       if (w == VK_BACK) {
         pending_surrogate = 0;
+        if (dead_accent != 0) {
+          dead_accent = 0;
+          return 0;
+        }
         if (!draft.empty()) {
           auto c = draft.back();
           draft.pop_back();
