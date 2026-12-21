@@ -227,6 +227,16 @@ void ease_from_home(std::vector<Spawned>& spawned) {
 // CEntity::DetachThis (vtable slot 24), keeping the entity where it is in the world.
 constexpr std::size_t kDetachThis = 24;
 constexpr int kKeepWorldPlace = 1;
+// IEntity::IsHidden (vtable slot 64).
+constexpr std::size_t kIsHiddenSlot = 64;
+
+bool body_hidden(void* body) {
+  if (!body) {
+    return true;
+  }
+  using IsHidden = bool(__fastcall*)(void*);
+  return (*static_cast<IsHidden**>(body))[kIsHiddenSlot](body);
+}
 
 void let_go(const Spawned& prop) {
   if (prop.level_entity == 0) {
@@ -626,7 +636,8 @@ void place_on_joint(void* prop, const AnimationProp& wanted) {
 
 // Hangs the spawned props that are there from their joints; one that never comes is given up.
 void attach_props(std::uint32_t holder, Shown& entry) {
-  if (!natives.attach_child) {
+  if (!natives.attach_child || body_hidden(entry.body) ||
+      !props::entity::skeleton_anim_of(entry.body)) {
     return;
   }
   for (auto& spawned : entry.spawned) {
@@ -789,10 +800,17 @@ void follow_animation(std::uint32_t holder, Shown& entry) {
   if (!follows_animation(entry)) {
     return;
   }
+  if (body_hidden(entry.body)) {
+    unwatch(entry);
+    return;
+  }
   void* skeleton = props::entity::skeleton_anim_of(entry.body);
   if (skeleton != entry.skeleton) {
     unwatch(entry);
     watch(entry, skeleton);
+    return;
+  }
+  if (!skeleton) {
     return;
   }
   for (const HandCue& cue : take_cues(skeleton)) {
@@ -842,6 +860,12 @@ void keep(std::uint32_t holder, void* body, const std::string& field) {
     return;
   }
   auto found = shown.find(holder);
+  if (!field.empty() && (body_hidden(body) || !props::entity::skeleton_anim_of(body))) {
+    if (found != shown.end()) {
+      unwatch(found->second);
+    }
+    return;
+  }
   if (found == shown.end()) {
     if (field.empty()) {
       return;
@@ -880,7 +904,7 @@ void keep(std::uint32_t holder, void* body, const std::string& field) {
     }
     for (std::size_t i = 0; i < entry.props.size(); ++i) {
       const AnimationProp& prop = entry.props[i];
-      if (!prop.from_animation || took_recently(skeleton, prop.left_hand)) {
+      if (!prop.from_animation || (skeleton && took_recently(skeleton, prop.left_hand))) {
         take(holder, entry, i);
       }
     }
