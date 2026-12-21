@@ -44,66 +44,92 @@ void* __fastcall hooked_ai_object_ctor(void* self, const void* id, void* owner) 
   }
   return result;
 }
-std::size_t cancel_transform_subscriptions(const void* object, std::size_t size) {
-  if (!object || !transform_manager_slot || !cancel_transform) {
+namespace {
+
+// When the transform manager is running its worker update, cancellation defers erasing the owner
+// until the update finishes. Wait briefly on the frame thread so an object about to be destroyed
+// is removed synchronously rather than read after it is freed.
+void wait_for_transform_manager_idle(const std::uint8_t* manager) {
+  if (!manager || GetCurrentThreadId() != frame_thread.load()) {
+    return;
+  }
+  const auto* updating =
+      reinterpret_cast<const volatile std::uint8_t*>(manager + kTransformUpdatingFlag);
+  if (*updating == 0) {
+    return;
+  }
+  constexpr ULONGLONG kMaxWaitMs = 50;
+  const ULONGLONG deadline = GetTickCount64() + kMaxWaitMs;
+  while (*updating != 0 && GetTickCount64() < deadline) {
+    YieldProcessor();
+    SwitchToThread();
+  }
+}
+
+std::size_t cancel_transform_range(const void* object, std::size_t size, bool log_always) {
+  if (!object || size == 0 || !transform_manager_slot || !cancel_transform) {
     return 0;
   }
   auto manager = static_cast<std::uint8_t*>(*transform_manager_slot);
   if (!manager) {
     return 0;
   }
-  struct Registration {
-    void* owner;
-    int kind;
-    std::uint8_t callback[32];
-  };
-  const auto first = reinterpret_cast<std::uintptr_t>(object);
-  std::vector<Registration> registrations;
-  // Native sorted owner entries are 32 bytes; subscriber records are 56 bytes.
+  wait_for_transform_manager_idle(manager);
   // Snapshot before invoking removal because the engine compacts its vectors.
-  for (unsigned offset : {8u, 32u}) {
-    auto entries = *reinterpret_cast<std::uint8_t**>(manager + offset);
-    auto count = *reinterpret_cast<std::size_t*>(manager + offset + 8);
-    for (std::size_t i = 0; i < count; ++i) {
-      auto entry = entries + i * 32;
-      auto owner = *reinterpret_cast<void**>(entry);
-      const auto at = reinterpret_cast<std::uintptr_t>(owner);
-      if (at < first || at - first >= size) {
-        continue;
-      }
-      auto begin = *reinterpret_cast<std::uint8_t**>(entry + 8);
-      auto end = *reinterpret_cast<std::uint8_t**>(entry + 16);
-      for (auto record = begin; record != end; record += 56) {
-        Registration r;
-        r.owner = owner;
-        r.kind = *reinterpret_cast<int*>(record);
-        std::memcpy(r.callback, record + 8, 32);
-        registrations.push_back(r);
-      }
-    }
-  }
+  std::vector<TransformRegistration> registrations;
+  collect_transform_registrations(manager, object, size, registrations);
   for (const auto& registration : registrations) {
     cancel_transform(manager, registration.owner, registration.kind, registration.callback);
   }
-  log("REMOTE native transform cleanup object=%p bytes=%zu subscriptions=%zu updating=%u", object,
-      size, registrations.size(), unsigned(manager[56]));
+  if (log_always || !registrations.empty()) {
+    log("REMOTE native transform cleanup object=%p bytes=%zu subscriptions=%zu updating=%u", object,
+        size, registrations.size(), unsigned(manager[kTransformUpdatingFlag]));
+  }
   return registrations.size();
 }
 
+}  // namespace
+
+std::size_t cancel_transform_subscriptions(const void* object, std::size_t size) {
+  return cancel_transform_range(object, size, true);
+}
+
 std::int64_t __fastcall hooked_ai_object_dtor(void* self) {
+  if (!self) {
+    return original_ai_object_dtor(self);
+  }
   bool remote = false;
+  void* saved_owner = nullptr;
   {
     std::lock_guard<std::mutex> lock(ai_lifetime_mutex);
-    remote = remote_ai_objects.erase(self) != 0;
+    const auto found = remote_ai_objects.find(self);
+    if (found != remote_ai_objects.end()) {
+      remote = true;
+      saved_owner = found->second;
+      remote_ai_objects.erase(found);
+    }
   }
-  if (remote) {
-    cancel_transform_subscriptions(self, 1);
-  }
-  // Every AIObject that goes on the frame's thread leaves the grid, not only the replicas' own: a
-  // removed player's body has AIObjects made after its spawn too, and one left in a cell crashed
-  // the next walk of the grid (a fight's search of the people around). One the game took out
-  // already is not found. The grid is the frame thread's: another thread's object is not touched.
+  // C_AIObject holds its owned transform provider pointer at +24 and deletes it inside its
+  // destructor. Read it before destruction so any subscriptions keyed by the AIObject or its
+  // provider are cancelled while both are still valid.
+  void* provider = nullptr;
+  std::memcpy(&provider, static_cast<const std::uint8_t*>(self) + kAIObjectTransformProvider,
+              sizeof(provider));
+  // Every AIObject that goes on the frame's thread leaves the transform manager and the grid, not
+  // only the ones built during remote spawn: a removed player's body has AIObjects made after its
+  // spawn too, and leaving any of them registered crashed the worker transform update or the next
+  // grid walk. Another thread's object is not touched.
   const bool on_frame_thread = GetCurrentThreadId() == frame_thread.load();
+  if (remote || on_frame_thread) {
+    cancel_transform_range(self, kAIObjectBytes, remote);
+    if (provider && !transform_owner_in_range(provider, self, kAIObjectBytes)) {
+      cancel_transform_range(provider, 1, false);
+    }
+    if (saved_owner && saved_owner != provider &&
+        !transform_owner_in_range(saved_owner, self, kAIObjectBytes)) {
+      cancel_transform_range(saved_owner, 1, false);
+    }
+  }
   void* grid = nullptr;
   if ((remote || on_frame_thread) && ai_module_slot && ai_grid_remove) {
     std::uint8_t* module = *ai_module_slot;
