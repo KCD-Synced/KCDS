@@ -41,11 +41,73 @@
 // Engine thread for frame, network thread for the rest.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 
 #include "kcd2s/sdk/value.hpp"
 
 namespace kcds::runtime::character_creator {
+
+// How long the pause screen's player page has to appear after opening it before the stage gives
+// up and reports unavailable.
+constexpr std::uint64_t kOpenTimeoutMs = 3000;
+
+enum class StagePhase { kIdle, kOpening, kOpen };
+
+enum class StageStep {
+  kStay,
+  kEnteredOpen,
+  kTimedOut,
+  kLeft,
+  kInterrupted,
+};
+
+// Tracks the stage's open state machine across frames, including the opening timeout and reset.
+struct StageLifecycle {
+  StagePhase phase = StagePhase::kIdle;
+  std::uint64_t opening_since = 0;
+
+  bool active() const {
+    return phase != StagePhase::kIdle;
+  }
+
+  void start_opening(std::uint64_t now_ms) {
+    phase = StagePhase::kOpening;
+    opening_since = now_ms;
+  }
+
+  void reset() {
+    phase = StagePhase::kIdle;
+    opening_since = 0;
+  }
+
+  // Evaluates one frame while active: whether the player page appeared or the stage ended.
+  StageStep step(bool in_world, bool menu_present, bool player_page_shown, std::uint64_t now_ms) {
+    if (phase == StagePhase::kIdle) {
+      return StageStep::kStay;
+    }
+    if (!in_world || !menu_present) {
+      reset();
+      return StageStep::kInterrupted;
+    }
+    if (!player_page_shown) {
+      if (phase == StagePhase::kOpen) {
+        reset();
+        return StageStep::kLeft;
+      }
+      if (now_ms >= opening_since && now_ms - opening_since >= kOpenTimeoutMs) {
+        reset();
+        return StageStep::kTimedOut;
+      }
+      return StageStep::kStay;
+    }
+    if (phase == StagePhase::kOpening) {
+      phase = StagePhase::kOpen;
+      return StageStep::kEnteredOpen;
+    }
+    return StageStep::kStay;
+  }
+};
 
 using RuntimeSender = std::function<bool(const kcd2s::sdk::Value&)>;
 using Logger = void (*)(const char* format, ...);
@@ -68,6 +130,9 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message);
 
 // Engine thread, every frame: opens, keeps and closes the stage.
 void frame(bool in_world);
+
+// Engine thread: drops the stage and any queued requests or reports when leaving a world.
+void reset();
 
 // Engine thread: whether the stage is open (its own camera films the body).
 bool active();

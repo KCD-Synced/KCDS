@@ -62,6 +62,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES ../ui/web/tests/frame_slots_test.cpp)
   kcd2s_add_test(NAME runtime.web_key_tracker TARGET test_runtime_web_key_tracker
     SOURCES ../ui/web/tests/key_tracker_test.cpp)
+  kcd2s_add_test(NAME runtime.creator_stage TARGET test_runtime_creator_stage
+    SOURCES character_creator/tests/creator_stage_test.cpp LIBS kcd2s::sdk)
   kcd2s_add_test(NAME runtime.world_texture_match TARGET test_runtime_world_texture_match
     SOURCES render/tests/world_texture_match_test.cpp)
   kcd2s_add_test(NAME runtime.web_audio_level TARGET test_runtime_web_audio_level
@@ -219,6 +221,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES physical_props/whip_lash_test.cpp physical_props/whip_lash.cpp)
   kcd2s_add_test(NAME runtime.prop_ledges TARGET test_runtime_prop_ledges
     SOURCES props/prop_ledges_test.cpp props/prop_ledges.cpp)
+  kcd2s_add_test(NAME runtime.web_key_text TARGET test_runtime_web_key_text
+    SOURCES ../ui/web/tests/key_text_test.cpp LIBS user32)
 endif()
 if(WIN32)
   # Seals a zip pak into a .kcdsasset (assets).
