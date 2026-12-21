@@ -19,6 +19,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES campaign/tests/script_blocks_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
+  kcd2s_add_test(NAME runtime.worn_item_aging TARGET test_runtime_worn_item_aging
+    SOURCES inventory/tests/worn_item_aging_test.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
     SOURCES npcs/combat_mode_test.cpp)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest

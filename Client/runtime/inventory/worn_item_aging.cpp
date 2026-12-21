@@ -2,10 +2,9 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstring>
 
 #include "MinHook.h"
-#include "stock_projection.hpp"
+#include "worn_item_aging_check.hpp"
 
 namespace kcds::runtime::inventory::worn_aging {
 namespace {
@@ -15,47 +14,12 @@ namespace {
 using AgingStep = std::uint8_t(__fastcall*)(void* self, void* inventory, void** records,
                                             void* result, int scale);
 
-constexpr std::size_t kItemFlags = 96;
-constexpr std::uint8_t kWornFlag = 0x10;
-constexpr std::size_t kItemGuid = 56;
-constexpr std::size_t kRecordBytes = 248;
-constexpr std::size_t kRecordGuid = 64;
-// The most records looked through (a person wears a few dozen pieces at most).
-constexpr std::size_t kMostRecords = 4096;
 // The most left-out persons logged in a game.
 constexpr unsigned kToldMax = 20;
 
 AgingStep original_aging_step = nullptr;
 Logger log_line = nullptr;
 std::atomic<unsigned> told{0};
-
-bool has_record(void** records, const std::uint8_t* item) {
-  const auto* begin = static_cast<const std::uint8_t*>(records[0]);
-  const auto* end = static_cast<const std::uint8_t*>(records[1]);
-  if (!begin || end < begin || std::size_t(end - begin) > kMostRecords * kRecordBytes) {
-    return false;
-  }
-  for (const std::uint8_t* record = begin; record < end; record += kRecordBytes) {
-    if (std::memcmp(record + kRecordGuid, item + kItemGuid, 16) == 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// Whether every worn item of the inventory has its record, as the step takes for granted.
-bool every_worn_item_has_record(void* inventory, void** records) {
-  for (void* item : items_in(inventory)) {
-    const auto* bytes = static_cast<const std::uint8_t*>(item);
-    if (!bytes || (bytes[kItemFlags] & kWornFlag) == 0) {
-      continue;
-    }
-    if (!has_record(records, bytes)) {
-      return false;
-    }
-  }
-  return true;
-}
 
 std::uint8_t __fastcall guarded_aging_step(void* self, void* inventory, void** records,
                                            void* result, int scale) {
