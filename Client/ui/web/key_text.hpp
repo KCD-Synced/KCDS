@@ -152,4 +152,15 @@ inline UINT scan_code_in(HKL layout, UINT key, UINT fallback_scan) {
   return mapped != 0 ? mapped : fallback_scan;
 }
 
+// Chromium's Windows off-screen key handler narrows windows_key_code to an 8-bit key code, so
+// non-ASCII characters whose low byte matches VK_BACK (0x08) or VK_ESCAPE (0x1B) are misread
+// as editing or cancel keys and dropped unless committed through IME text.
+inline bool needs_ime_commit_in_cef_osr(wchar_t unit) {
+  if (unit <= 0xFF) {
+    return false;
+  }
+  const unsigned low_byte = static_cast<unsigned>(unit) & 0xFFu;
+  return low_byte == VK_BACK || low_byte == VK_ESCAPE;
+}
+
 }  // namespace kcds::web::key_text

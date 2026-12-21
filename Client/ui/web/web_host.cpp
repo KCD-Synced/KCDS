@@ -2939,6 +2939,10 @@ void send_key(int id, CefKeyEvent event, std::wstring typed) {
   send_mouse(id, [event, typed](CefRefPtr<CefBrowserHost> host) {
     host->SendKeyEvent(event);
     for (wchar_t unit : typed) {
+      if (key_text::needs_ime_commit_in_cef_osr(unit)) {
+        host->ImeCommitText(CefString(&unit, 1), CefRange::InvalidRange(), 0);
+        continue;
+      }
       CefKeyEvent character = event;
       character.type = KEYEVENT_CHAR;
       character.is_system_key = false;

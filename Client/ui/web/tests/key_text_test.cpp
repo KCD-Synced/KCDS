@@ -235,3 +235,17 @@ KCD2S_TEST(web_key_text, czech_qwerty_programmers_and_slovak_layouts) {
               L"\u00e4");
   KCD2S_CHECK(press_after_translate_message(slovak.handle, 'V', false, false, true, dead) == L"@");
 }
+
+KCD2S_TEST(web_key_text, cef_osr_ime_commit_filter) {
+  KCD2S_CHECK(key_text::needs_ime_commit_in_cef_osr(L'\u011b'));
+  KCD2S_CHECK(key_text::needs_ime_commit_in_cef_osr(L'\u0108'));
+  KCD2S_CHECK(key_text::needs_ime_commit_in_cef_osr(L'\u0408'));
+  KCD2S_CHECK(key_text::needs_ime_commit_in_cef_osr(L'\u041b'));
+
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(wchar_t(0x08)));
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(wchar_t(0x1B)));
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'\u011a'));
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'\u0161'));
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'\u010d'));
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'a'));
+}
