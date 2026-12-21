@@ -2,6 +2,7 @@
 #include "../voice/voice_client.hpp"
 
 #include "../appearance/worn_only.hpp"
+#include "../character_creator/creator_stage.hpp"
 #include "../chat/chat_overlay.hpp"
 #include "../core/client_internal.hpp"
 #include "../core/log.hpp"
@@ -70,6 +71,8 @@ void leave_world_if_requested() {
   // reading it.
   // A vendor's screen ends with the connection.
   kcds::runtime::vendors::reset(true);
+  // The character creator's stage ends with the world.
+  kcds::runtime::character_creator::reset();
   // Player.wearItem's pieces leave the inventory with the server that asked for them.
   kcds::runtime::appearance::worn_only::reset(local_combat_actor.load());
   // The bodies stay for the unload, but their walks end now: a path search left queued ran on in

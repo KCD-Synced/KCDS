@@ -89,8 +89,6 @@ constexpr char kShowroomPanels[] = "ui/panels/";
 constexpr std::size_t kBrushHide = 68;
 using BrushHide = void(__fastcall*)(void* brush, bool hide);
 
-enum class Phase { kIdle, kOpening, kOpen };
-
 // CEntity: the actor's entity (actor + 56), its world matrix (vtable byte offset 256) and
 // SetWorldTM(matrix, reason) (+ 240).
 constexpr std::size_t kActorEntity = kcds::layouts::Actor::kEntity;
@@ -156,7 +154,7 @@ bool requested_inventory = false;
 std::optional<std::vector<kcd2s::integration::Guid>> requested_clothes;
 
 // Engine thread only.
-Phase phase = Phase::kIdle;
+StageLifecycle lifecycle;
 Appearance look;
 bool look_changed = false;
 std::vector<void*> hidden;
@@ -651,21 +649,36 @@ void film(void* menu) {
   view.place(shown_pose, framing.fov);
 }
 
-// Ends the stage; the panels come back and the menu may turn to other pages again.
+// Ends the stage; when the world and menu are still live, restores panels, showroom and figure,
+// and drops all cached pointers either way so nothing survives a level unload.
 void end(void* menu, bool close_menu) {
-  if (view.active()) {
-    view.end();
-  }
-  // The panels back in place first: the figure and the pedestal's pieces hang from the stage's
-  // panel, and are put back where they stood after it.
-  move_back();
-  keep_pinned();
-  // The figure faces as the stage put it again (the inventory shows the same figure).
-  void* stage = menu ? stage_of(menu) : nullptr;
-  void* dummy = stage ? read<void*>(stage, kStageDummy) : nullptr;
-  void* entity = dummy ? read<void*>(dummy, kActorEntity) : nullptr;
-  if (entity && stage_matrix_valid && (figure_turned || panel_parked)) {
-    slot<SetWorldTM>(entity, kSetWorldTM)(entity, stage_matrix, 0);
+  if (menu) {
+    if (view.active()) {
+      view.end();
+    }
+    // The panels back in place first: the figure and the pedestal's pieces hang from the stage's
+    // panel, and are put back where they stood after it.
+    move_back();
+    keep_pinned();
+    // The figure faces as the stage put it again (the inventory shows the same figure).
+    void* stage = stage_of(menu);
+    void* dummy = stage ? read<void*>(stage, kStageDummy) : nullptr;
+    void* entity = dummy ? read<void*>(dummy, kActorEntity) : nullptr;
+    if (entity && stage_matrix_valid && (figure_turned || panel_parked)) {
+      slot<SetWorldTM>(entity, kSetWorldTM)(entity, stage_matrix, 0);
+    }
+    show_panels();
+    show_showroom();
+    undress_clothes(menu);
+  } else {
+    // The world is leaving or gone: forget engine handles without dereferencing unloaded entities.
+    view = camera::AnchorView("kcds_creator_camera");
+    moved_plates.clear();
+    hidden.clear();
+    showroom_entities.clear();
+    showroom_brushes.clear();
+    showroom_hidden = false;
+    clothes_worn.clear();
   }
   pinned.clear();
   panel_parked = false;
@@ -674,17 +687,18 @@ void end(void* menu, bool close_menu) {
   figure_turn = 0;
   camera_orbit = 0;
   close_framing = false;
-  show_panels();
-  show_showroom();
-  undress_clothes(menu);
+  shown_pose_valid = false;
+  look_changed = false;
   clothes.clear();
   clothes_pending.clear();
+  clothes_tries = 0;
+  clothes_changed = false;
   action_hints::hide_menu_hints(false);
   native_ui::hold_page(-1);
   if (close_menu && menu && !menu_closed(menu) && menu_page(menu) == kPlayerPage) {
     slot<ApseClose>(menu, kApseClose)(menu, false);
   }
-  phase = Phase::kIdle;
+  lifecycle.reset();
 }
 
 void begin(void* menu) {
@@ -700,7 +714,7 @@ void begin(void* menu) {
     report("unavailable");
     return;
   }
-  phase = Phase::kOpening;
+  lifecycle.start_opening(GetTickCount64());
   // Keys held when the stage goes up do not press anything.
   for (bool& down : keys_down) {
     down = true;
@@ -838,11 +852,11 @@ void frame(bool in_world) {
     // The inventory's figure too, not only the creator's.
     appearance::components::keep_doll_base(figure);
   }
-  if (close && phase != Phase::kIdle) {
+  if (close && lifecycle.active()) {
     end(menu, true);
   }
   if (open) {
-    if (phase != Phase::kIdle) {
+    if (lifecycle.active()) {
       end(menu, false);
     }
     if (!in_world) {
@@ -852,27 +866,37 @@ void frame(bool in_world) {
     }
     return;
   }
-  if (phase == Phase::kIdle) {
+  if (!lifecycle.active()) {
     return;
   }
-  if (!in_world || !menu) {
-    // The camera went with the world.
-    view = camera::AnchorView("kcds_creator_camera");
+  const bool player_page_shown =
+      menu != nullptr && !menu_closed(menu) && menu_page(menu) == kPlayerPage;
+  const StageStep step =
+      lifecycle.step(in_world, menu != nullptr, player_page_shown, GetTickCount64());
+  if (step == StageStep::kInterrupted) {
     end(nullptr, false);
     report("interrupted");
     return;
   }
-  if (menu_closed(menu) || menu_page(menu) != kPlayerPage) {
-    if (phase == Phase::kOpen) {
-      end(menu, false);
-      report("left");
+  if (step == StageStep::kLeft) {
+    end(menu, false);
+    report("left");
+    return;
+  }
+  if (step == StageStep::kTimedOut) {
+    if (log_line) {
+      log_line("CREATOR stage open timed out");
     }
+    end(menu, false);
+    report("unavailable");
+    return;
+  }
+  if (lifecycle.phase == StagePhase::kOpening) {
     return;
   }
   hide_panels(menu);
   action_hints::hide_menu_hints(true);
-  if (phase == Phase::kOpening) {
-    phase = Phase::kOpen;
+  if (step == StageStep::kEnteredOpen) {
     look_changed = true;
     report("open");
   }
@@ -891,6 +915,32 @@ void frame(bool in_world) {
   read_keys();
 }
 
+void reset() {
+  {
+    std::lock_guard<std::mutex> lock(request_mutex);
+    open_requested = false;
+    close_requested = false;
+    requested_look.reset();
+    requested_frame.reset();
+    requested_turn.reset();
+    requested_orbit.reset();
+    requested_showroom = true;
+    requested_pedestal = true;
+    requested_inventory = false;
+    requested_clothes.reset();
+  }
+  end(nullptr, false);
+  look = Appearance{};
+  keep_showroom = true;
+  keep_pedestal = true;
+  keep_inventory = false;
+  for (bool& down : keys_down) {
+    down = false;
+  }
+  std::lock_guard<std::mutex> lock(state_mutex);
+  changes.clear();
+}
+
 void pump(const void* session, const RuntimeSender& send) {
   (void)session;
   std::vector<sdk::Value> taken;
@@ -904,7 +954,7 @@ void pump(const void* session, const RuntimeSender& send) {
 }
 
 bool active() {
-  return phase != Phase::kIdle;
+  return lifecycle.active();
 }
 
 }  // namespace kcds::runtime::character_creator
