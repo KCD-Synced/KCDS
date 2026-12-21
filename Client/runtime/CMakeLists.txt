@@ -19,6 +19,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES campaign/tests/script_blocks_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
+  kcd2s_add_test(NAME runtime.worn_item_aging TARGET test_runtime_worn_item_aging
+    SOURCES inventory/tests/worn_item_aging_test.cpp)
   kcd2s_add_test(NAME runtime.npc_combat_mode TARGET test_runtime_npc_combat_mode
     SOURCES npcs/combat_mode_test.cpp)
   kcd2s_add_test(NAME runtime.npc_ui_restore TARGET test_runtime_npc_ui_restore
@@ -44,6 +46,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/lod_budget_queue_test.cpp)
   kcd2s_add_test(NAME runtime.movement_listeners TARGET test_runtime_movement_listeners
     SOURCES npcs/movement_listeners_test.cpp)
+  kcd2s_add_test(NAME runtime.transform_subscriptions TARGET test_runtime_transform_subscriptions
+    SOURCES replicas/transform_subscriptions_test.cpp)
   kcd2s_add_test(NAME runtime.replica_drift TARGET test_runtime_replica_drift
     SOURCES replicas/replica_drift_test.cpp)
   kcd2s_add_test(NAME runtime.ladder_hold TARGET test_runtime_ladder_hold

@@ -41,6 +41,10 @@ constexpr std::size_t kStateReason = 8;
 constexpr std::size_t kStateLabel = 16;
 constexpr std::size_t kStateSize = 64;
 constexpr std::size_t kMaxQueued = 64;
+// C_Item's owning inventory pointers (+ 0x90 primary, + 0x98 parent): native item_owner
+// dereferences one of them without a null check.
+constexpr std::size_t kItemInventory = 0x90;
+constexpr std::size_t kItemParentInventory = 0x98;
 
 struct Request {
   std::int64_t id;
@@ -151,8 +155,11 @@ const char* use(void* item) {
     return "locked";
   }
   if (food_item(item)) {
-    void* owner =
-        natives.item_owner ? reinterpret_cast<ItemOwner>(natives.item_owner)(item) : nullptr;
+    const bool has_inventory = at<void*>(item, kItemParentInventory) != nullptr ||
+                               at<void*>(item, kItemInventory) != nullptr;
+    void* owner = has_inventory && natives.item_owner
+                      ? reinterpret_cast<ItemOwner>(natives.item_owner)(item)
+                      : nullptr;
     if (!owner) {
       return "unavailable";
     }

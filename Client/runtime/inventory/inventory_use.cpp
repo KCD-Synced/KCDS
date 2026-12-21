@@ -51,9 +51,12 @@ using InventoryRemove = void*(__fastcall*)(void* inventory, void* item, unsigned
                                            unsigned amount);
 using InventoryOf = void*(__fastcall*)(void* equipment);
 
-// An item: its handle (the native UID) and its class object, whose GUID is at + 8.
+// An item: its handle (the native UID), its class object (whose GUID is at + 8), and its owning
+// inventory pointers (+ 0x90 primary, + 0x98 parent).
 constexpr std::size_t kItemHandle = 0x30;
 constexpr std::size_t kItemClass = 0x48;
+constexpr std::size_t kItemInventory = 0x90;
+constexpr std::size_t kItemParentInventory = 0x98;
 constexpr std::size_t kClassGuid = 8;
 // The screen controller's item lookup (vtable byte offset).
 constexpr std::size_t kControllerItemById = 200;
@@ -630,7 +633,9 @@ std::optional<bool> apply_consume_verdict(const integration::InventoryConsume& v
     use_ended(pending.row, used, used ? "" : "failed");
     return used;
   }
-  void* owner = item_owner ? item_owner(item) : nullptr;
+  const bool has_inventory = at<void*>(item, kItemParentInventory) != nullptr ||
+                             at<void*>(item, kItemInventory) != nullptr;
+  void* owner = has_inventory && item_owner ? item_owner(item) : nullptr;
   if (!owner) {
     use_ended(pending.row, false, "failed");
     return false;
