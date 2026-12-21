@@ -627,6 +627,9 @@ void tick_combat_relay(const Frame& frame) {
           // where the owner's was: the riposte goes on from it.
           refused_attack_inputs.erase(impact.source);
           dropped_attack_presses.erase(impact.source);
+          if (combat_action.mode == 2) {
+            held_attack_presses.release(impact.source);
+          }
           const unsigned replica_action = native_action_type(movement);
           const bool asked =
               set_bool_property && replica_core && replica_action == kNativePerfectBlockAction;
@@ -654,6 +657,9 @@ void tick_combat_relay(const Frame& frame) {
           // did make an attack of, so the buttons stay paired.
           dropped_attack_presses[impact.source] =
               combat_action.mode == 1 ? attack_registry : nullptr;
+          if (combat_action.mode == 2) {
+            held_attack_presses.release(impact.source);
+          }
           if (tracked_contact != replica_contacts.end()) {
             tracked_contact->second.finish_input();
           }
@@ -687,6 +693,11 @@ void tick_combat_relay(const Frame& frame) {
           }
         } else if (attack_press) {
           dropped_attack_presses.erase(impact.source);
+        }
+        if (attack_press && combat_action.mode == 1) {
+          held_attack_presses.press(impact.source, GetTickCount64());
+        } else if (attack_press && combat_action.mode == 2) {
+          held_attack_presses.release(impact.source);
         }
         original_combat_input(native_input, attack_registry, combat_action.mode,
                               combat_action.value);

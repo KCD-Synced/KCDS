@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "clinch_handshake.hpp"
+#include "held_attack_presses.hpp"
 #include "kcd2s/core/ids.hpp"
 #include "kcd2s/integration/combat.hpp"
 
@@ -24,6 +25,7 @@ using MovementCheck = bool(__fastcall*)(void* movement);
 extern MovementCheck native_in_clinch_state;
 extern bool applying_relayed_clinch;
 extern kcds::runtime::combat::ClinchHandshake clinch_handshake;
+extern kcds::runtime::combat::HeldAttackPresses held_attack_presses;
 
 // A fighter's combat-model int property (its value at + 8), -1 for none.
 int combat_property_value(void* movement, std::size_t property);

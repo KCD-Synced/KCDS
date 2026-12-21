@@ -286,6 +286,7 @@ void reset_world_replicas(void* entity_system) {
   replica_shown.clear();
   replica_out_of_fight_since.clear();
   clinch_handshake.reset();
+  held_attack_presses.clear();
   local_view_wrapper = nullptr;
   local_view_body = nullptr;
   local_stealth_watcher = nullptr;
