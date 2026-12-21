@@ -22,6 +22,7 @@
 #include "../props/prop_entity.hpp"
 #include "../terrain/merged_grass.hpp"
 #include "collider_within.hpp"
+#include "edit_resent.hpp"
 #include "model_parts.hpp"
 #include "story_layers.hpp"
 
@@ -320,7 +321,17 @@ struct Applied {
   bool told = false;   // its miss near the view was logged
   ULONGLONG next_try = 0;
   ULONGLONG next_check = 0;  // when an applied brush edit looks for its copies again
+  // A brush edit sent again while on its copies (edit_resent.hpp): put on them after they are
+  // looked for again. Until then `edit` stays the one they have, which tells a copy the level
+  // built anew from one this game moved.
+  bool resent = false;
+  LevelEdit resent_edit;
 };
+
+// The edit an applied one is to have: the one sent again, while it waits for its copies.
+const LevelEdit& wanted_edit(const Applied& applied) {
+  return applied.resent ? applied.resent_edit : applied.edit;
+}
 
 std::map<std::uint32_t, Applied> edits;
 
@@ -355,7 +366,7 @@ bool is_vegetation(const std::string& name) {
 void rebuild_blocked_places() {
   std::vector<std::array<float, 4>> places;
   for (const auto& [id, applied] : edits) {
-    const LevelEdit& wanted = applied.edit;
+    const LevelEdit& wanted = wanted_edit(applied);
     if (!(wanted.hidden || wanted.has_position) || is_vegetation(wanted.name)) {
       continue;
     }
@@ -1751,8 +1762,20 @@ void take(const LevelEditChange& change) {
     restore_entity_colliders(applied);
     applied = Applied{};
   }
-  applied.edit = change.edit;
-  applied.next_try = 0;
+  switch (resent(found != edits.end(), applied.object != nullptr,
+                 change.edit.kind == LevelEditKind::Entity)) {
+    case Resent::RecheckFirst:
+      applied.resent = true;
+      applied.resent_edit = change.edit;
+      applied.next_check = 0;
+      break;
+    case Resent::LookFor:
+    case Resent::ApplyNow:
+      applied.resent = false;
+      applied.edit = change.edit;
+      applied.next_try = 0;
+      break;
+  }
 }
 
 }  // namespace
@@ -1847,6 +1870,9 @@ void frame(const std::vector<LevelEditChange>& changes) {
   }
   for (const std::uint32_t id : order) {
     Applied& applied = edits[id];
+    if (applied.resent) {
+      continue;
+    }
     const bool had_object = applied.object != nullptr;
     if (!had_object && (first_applies >= kFirstAppliesPerFrame || spent() > kFirstApplyBudgetMs)) {
       break;
@@ -1935,6 +1961,15 @@ void frame(const std::vector<LevelEditChange>& changes) {
       continue;
     }
     recheck(applied);
+    if (applied.resent) {
+      // Its copies found again: the edit sent again goes on them (none left: it looks for its
+      // object again as a new edit does, with this edit).
+      applied.edit = applied.resent_edit;
+      applied.resent = false;
+      if (applied.object) {
+        apply(applied, false);
+      }
+    }
     const bool plant = !applied.copies.empty() && applied.copies.front().vegetation;
     applied.next_check = now + (plant ? kPlantRecheckMilliseconds : kRecheckMilliseconds);
   }

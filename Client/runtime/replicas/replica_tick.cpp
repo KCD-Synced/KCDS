@@ -503,6 +503,7 @@ void retire_remote_players(const Frame& frame) {
     forget_decoded_animation(it->first);
     replica_out_of_fight_since.erase(it->first);
     clinch_handshake.forget(it->first);
+    held_attack_presses.forget(it->first);
     replica_contacts.erase(it->first);
     for (auto hit = replica_hits.begin(); hit != replica_hits.end();) {
       if (hit->first == it->first || hit->second.attacker == it->first) {

@@ -141,6 +141,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES look/look_pose_layer_test.cpp)
   kcd2s_add_test(NAME runtime.clinch_handshake TARGET test_runtime_clinch_handshake
     SOURCES combat/clinch_handshake_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.held_attack_presses TARGET test_runtime_held_attack_presses
+    SOURCES combat/held_attack_presses_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.refused_pair TARGET test_runtime_refused_pair
     SOURCES combat/refused_pair_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.owned_horse TARGET test_runtime_owned_horse
@@ -162,6 +164,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
     SOURCES level/collider_within_test.cpp)
+  kcd2s_add_test(NAME runtime.edit_resent TARGET test_runtime_edit_resent
+    SOURCES level/edit_resent_test.cpp)
   kcd2s_add_test(NAME runtime.download_marks TARGET test_runtime_download_marks
     SOURCES install/download_marks_test.cpp install/download_marks.cpp)
   kcd2s_add_test(NAME runtime.remembered_passwords TARGET test_runtime_remembered_passwords
@@ -185,6 +189,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/human_overlay_test.cpp animation/human_overlay.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.paired_start TARGET test_runtime_paired_start
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
+    SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
