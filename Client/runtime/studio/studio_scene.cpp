@@ -14,6 +14,7 @@
 
 #include "../assets/asset_container.hpp"
 #include "../files/zip_read.hpp"
+#include "../game_folder/game_folder.hpp"
 #include "studio_level.hpp"
 #include "../assets/memory_paks.hpp"
 #include "../core/log.hpp"
@@ -43,20 +44,9 @@ constexpr const char* kStudioWeather = "cloudless_sunny";
 // Data/Levels with a level.pak on disk (CCryPak vtable + 536 with "on disk") is a level. So the
 // studio's folder holds an empty zip of 22 bytes; the level itself comes from memory when the
 // game opens that pak (assets/memory_paks).
-// The game's folder (...\Bin\Win64MasterMasterSteamPGO\KingdomCome.exe -> ...); empty when the
-// executable's path has fewer folders.
+// The running game's install folder, for both Bin\<build>\ and Microsoft Store / Xbox layouts.
 std::wstring game_folder() {
-  wchar_t module[MAX_PATH] = {};
-  GetModuleFileNameW(nullptr, module, MAX_PATH);
-  std::wstring folder(module);
-  for (int up = 0; up < 3; ++up) {
-    const auto slash = folder.find_last_of(L"\\/");
-    if (slash == std::wstring::npos) {
-      return {};
-    }
-    folder.resize(slash);
-  }
-  return folder;
+  return kcds::runtime::game_folder::root().wstring();
 }
 
 // The studio's level made from the player's own klaster level (studio_level.hpp), read from its
