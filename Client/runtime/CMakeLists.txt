@@ -164,6 +164,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
     SOURCES level/collider_within_test.cpp)
+  kcd2s_add_test(NAME runtime.edit_resent TARGET test_runtime_edit_resent
+    SOURCES level/edit_resent_test.cpp)
   kcd2s_add_test(NAME runtime.download_marks TARGET test_runtime_download_marks
     SOURCES install/download_marks_test.cpp install/download_marks.cpp)
   kcd2s_add_test(NAME runtime.remembered_passwords TARGET test_runtime_remembered_passwords
