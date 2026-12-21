@@ -4470,6 +4470,7 @@ class Host {
           }
           continue;
         }
+        bool handled = true;
         if (op == "log")
           std::cout << "RESOURCE [" << text(e, "resource") << "] " << text(e, "text") << std::endl;
         else if (op == "resourceReply" || op == "resourceBroadcast") {
@@ -5389,7 +5390,13 @@ class Host {
           order.kind = std::uint8_t(number(e, "kind"));
           order.holder = text(e, "holder");
           server_.send_pillory(core::EntityId(number(e, "id")), order);
-        } else if (op == "appearance") {
+        } else {
+          handled = false;
+        }
+        if (handled) {
+          continue;
+        }
+        if (op == "appearance") {
           const auto player = core::EntityId(number(e, "id"));
           integration::AppearanceRequest request;
           for (auto [key, part] :
