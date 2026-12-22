@@ -6043,16 +6043,16 @@ public static class Dice
 /// world, pieces that stand on its cells and move between them, seats with a turn order, bets and
 /// save/load. You write the game's rules; the table does the rest. Every player of the table's
 /// dimension sees the pieces (they are props), and a player who joins later sees the board as it
-/// is. Near a free seat a player gets a 'Sit down' hint (U); seated, they point at a cell with the
-/// crosshair, or, with a camera shot of the table's or their seat's own, with the mouse pointer
-/// over the board as the game's dice players do, and click with mouse 1 or Enter; the arrow keys
-/// move the pointed cell as the player sees the board. The game's combat actions are held off while
-/// seated. The table's controls: { pointer: 'cursor' | 'crosshair' | 'keys', block: [game action
-/// names] } choose otherwise. Their game only sends the request: picking a piece raises
-/// tabletopPieceSelect and a move tabletopMoveRequest, which your handlers may refuse, and only
-/// then does the server move the piece. A player who stands up or leaves during a game forfeits it.
-/// Rows run along the table's y axis and columns along its x axis, both from 0. A resource's tables
-/// go when it stops. (Server only.)
+/// is. Near a free seat a player gets the game's 'Sit' hint (U), in their language; seated, they
+/// point at a cell with the crosshair, or, with a camera shot of the table's or their seat's own,
+/// with the mouse pointer over the board as the game's dice players do, and click with mouse 1 or
+/// Enter; the arrow keys move the pointed cell as the player sees the board. The game's combat
+/// actions are held off while seated. The table's controls: { pointer: 'cursor' | 'crosshair' |
+/// 'keys', block: [game action names] } choose otherwise. Their game only sends the request:
+/// picking a piece raises tabletopPieceSelect and a move tabletopMoveRequest, which your handlers
+/// may refuse, and only then does the server move the piece. A player who stands up or leaves
+/// during a game forfeits it. Rows run along the table's y axis and columns along its x axis, both
+/// from 0. A resource's tables go when it stops. (Server only.)
 /// </summary>
 public partial class Tabletop : JsObject
 {
@@ -6745,7 +6745,9 @@ public partial class TabletopDeck : JsObject
     /// checks or stands (deckPass), `look` (holding E) steps through the close looks at the hand and
     /// the table, as C does. Each is a text of up to 48 characters, or false for no such key. With a
     /// player, only theirs (whose turn it is, say), until the deck's are set again. At first there are
-    /// 'Pass' and 'Look closer' keys and no draw key. (Server only.)
+    /// a 'Pass' key and the game's own 'Examine' look key (in the player's language), and no draw key.
+    /// A text starting with @ is a key of the game's localization ('@ui_hud_examine'), shown in the
+    /// player's language. (Server only.)
     /// </summary>
     /// <param name="actions">{ draw, pass, look }: any of them.</param>
     /// <param name="player">Optional: one player only.</param>

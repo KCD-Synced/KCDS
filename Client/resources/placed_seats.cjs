@@ -41,7 +41,7 @@ class ResourcePlacedSeats {
     if (this.standHint) {
       return;
     }
-    this.standHint = this.hints.create({ key: 'script_action', text: 'Stand up' }, () => {
+    this.standHint = this.hints.create({ key: 'script_action', text: '@ui_use_standup' }, () => {
       this.request({ op: 'stand' });
     });
   }

@@ -101,7 +101,8 @@ test('Items.register makes a type every game builds, which inventories then take
         'village:timber',
         'kcds_nm_item_1',
         'kcds_in_item_1',
-        'kcds_use_item_1',
+        // The default label is the game's own key ("Use" in the game's language).
+        'ui_invhint_use',
         2,
         12,
         true,
@@ -117,8 +118,9 @@ test('Items.register makes a type every game builds, which inventories then take
   assert.deepEqual(names[0].names, [
     ['kcds_nm_item_1', 'Village timber'],
     ['kcds_in_item_1', 'Timber reserved for village repairs.'],
-    ['kcds_use_item_1', 'Use'],
   ]);
+  // A label of its own gets its own key and text.
+  assert.deepEqual(names[1].names[2], ['kcds_use_item_2', 'Read']);
   assert.deepEqual(names[1].names[1], ['kcds_in_item_2', ' '], 'no description reads blank');
   // The inventory takes the type by GUID or id, with its weight, price and stacking.
   host.updatePlayer({

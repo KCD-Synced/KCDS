@@ -36,6 +36,14 @@ const ID_BYTES = 128;
 const NAME_BYTES = 256;
 const DESCRIPTION_BYTES = 4096;
 const USE_LABEL_BYTES = 64;
+// The default use labels as the game's own localization keys (its inventory's "Use" and "Wear"),
+// so a player sees them in the game's language: a type labelled otherwise gets its own key.
+const GAME_USE_LABELS = Object.freeze({ Use: 'ui_invhint_use', Wear: 'ui_wear' });
+
+// The game's key of a use label, or null for a label of the type's own.
+function gameUseLabelKey(label) {
+  return Object.hasOwn(GAME_USE_LABELS, label) ? GAME_USE_LABELS[label] : null;
+}
 const MAX_WEIGHT = 1000000;
 const MAX_PRICE = 2147483583;
 const MAX_TYPES = 4096;
@@ -324,7 +332,7 @@ class CustomItems {
       name: id,
       nameKey: `kcds_nm_item_${index}`,
       descriptionKey: `kcds_in_item_${index}`,
-      useLabelKey: `kcds_use_item_${index}`,
+      useLabelKey: gameUseLabelKey(wanted.useLabel) ?? `kcds_use_item_${index}`,
       category: wanted.category,
       maximumQuality: 1,
       quest: false,
@@ -351,12 +359,18 @@ class CustomItems {
     const names = this.host.playerInventories.itemNames;
     names.set(itemClass.nameKey, wanted.name);
     names.set(itemClass.descriptionKey, wanted.description || ' ');
-    names.set(itemClass.useLabelKey, wanted.useLabel);
-    this.host.playerInventories.sendNames(0, false, [
+    const named = [
       [itemClass.nameKey, wanted.name],
       [itemClass.descriptionKey, wanted.description || ' '],
-      [itemClass.useLabelKey, wanted.useLabel],
-    ]);
+    ];
+    // The default labels are the game's own keys, which the game translates.
+    if (!gameUseLabelKey(wanted.useLabel)) {
+      named.push([itemClass.useLabelKey, wanted.useLabel]);
+    }
+    for (const [key, value] of named) {
+      names.set(key, value);
+    }
+    this.host.playerInventories.sendNames(0, false, named);
     return guid;
   }
 

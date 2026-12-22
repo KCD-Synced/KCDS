@@ -142,7 +142,7 @@ const COVER_POINT = { x: 0.08, y: 0.3 };
 // deckDrawRequest: a piece from the stack), pass (Space, deckPass: a check, a stand, a pass, as
 // the game names it) and look (holding E: the close looks at the hand and the table, as C).
 // Off with false.
-const DEFAULT_ACTIONS = Object.freeze({ draw: false, pass: 'Pass', look: 'Look closer' });
+const DEFAULT_ACTIONS = Object.freeze({ draw: false, pass: 'Pass', look: '@ui_hud_examine' });
 const ACTION_LABEL_MAX = 48;
 // The close look at the table: this high over the table, this far from its middle towards the
 // player's seat, looking at the middle.

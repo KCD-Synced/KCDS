@@ -262,7 +262,7 @@ class ResourceTabletop {
     this.removeSitHint();
     if (best) {
       this.sitTarget = best;
-      this.sitHint = this.hints.create({ key: 'script_action', text: 'Sit down' }, () => {
+      this.sitHint = this.hints.create({ key: 'script_action', text: '@ui_use_sit' }, () => {
         this.request({ op: 'sit', table: best.table, seat: best.seat });
       });
     }
@@ -284,7 +284,7 @@ class ResourceTabletop {
     // At a chair seat the player gets up with the game's own seat: the hint first gives the walk
     // keys back. Elsewhere the hint stands them up.
     const chair = this.tables.get(tableId)?.seats?.[seat]?.chair === true;
-    this.standHint = this.hints.create({ key: 'script_action', text: 'Stand up' }, () => {
+    this.standHint = this.hints.create({ key: 'script_action', text: '@ui_use_standup' }, () => {
       if (chair) {
         this.freeWalk();
       } else {
