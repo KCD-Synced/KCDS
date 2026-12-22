@@ -4,6 +4,7 @@
 
 namespace {
 
+using kcds::runtime::weapons::free_left_hand_to_draw;
 using kcds::runtime::weapons::is_crouch_action;
 using kcds::runtime::weapons::is_interaction_action;
 using kcds::runtime::weapons::is_torch_action;
@@ -30,6 +31,13 @@ TorchHolster torch() {
 }  // namespace
 
 int main() {
+  expect(free_left_hand_to_draw(true, false, 1), "crouched, no torch: the left hand is given back");
+  expect(free_left_hand_to_draw(true, false, 3), "both hands held: the left one is given back");
+  expect(!free_left_hand_to_draw(true, true, 1), "a torch in the hand: nothing to free");
+  expect(!free_left_hand_to_draw(false, false, 1), "standing: the game draws by itself");
+  expect(!free_left_hand_to_draw(true, false, 0), "the left hand is free already");
+  expect(!free_left_hand_to_draw(true, false, 2), "only the right hand is held");
+  expect(!free_left_hand_to_draw(true, false, -1), "no usage seen yet");
   {
     TorchHolster crouching = torch();
     crouching.since_crouch_key = 0.0;

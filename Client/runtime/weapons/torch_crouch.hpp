@@ -14,7 +14,10 @@
 //   pressed key of the player's that neither moves the body nor crouches) let the game take it as
 //   it does standing, and the torch stays away until the left hand holds a torch again;
 // - the torch light goes out whenever the left hand holds no torch, so no light burns from a torch
-//   taken out of the hand.
+//   taken out of the hand;
+// - the torch key (or a resource's draw) with no torch in the hand while crouched draws it: the
+//   game's draw only keeps the torch for the stance there (it shows on standing up), so the left
+//   hand is given back, kept free while the torch comes, and the draw's animation run as standing.
 //
 // Plain code, no game calls: what the hooks saw in, whether the game may take the torch out.
 #pragma once
@@ -31,6 +34,8 @@ inline constexpr double kCrouchKeySeconds = 0.6;
 // How long after an interaction's key the game may take the torch for it (a pick-up's walk to the
 // item, a chest's open animation).
 inline constexpr double kInteractionSeconds = 3.0;
+// How long a torch drawn while crouched may take to reach the hand, its left hand kept free.
+inline constexpr double kCrouchedDrawSeconds = 2.0;
 
 // A usage the game asked for that takes the left hand: whether it is of the local player's
 // left-hand torch, the stance read last frame (crouched), and how long ago the keys were pressed
@@ -108,6 +113,12 @@ inline bool takes_left_hand(int usage) {
 
 inline int left_hand_left_alone(int usage) {
   return usage == 1 ? 0 : usage == 3 ? 2 : usage;
+}
+
+// Whether the torch key, pressed with no torch in the hand, must give the left hand back first:
+// the crouch the game asked for holds it, and the game draws no torch into a held hand.
+inline bool free_left_hand_to_draw(bool crouched, bool torch_in_hand, int asked_usage) {
+  return crouched && !torch_in_hand && takes_left_hand(asked_usage);
 }
 
 }  // namespace kcds::runtime::weapons

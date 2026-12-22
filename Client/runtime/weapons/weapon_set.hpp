@@ -34,6 +34,9 @@ using RuntimeSender = std::function<bool(const kcd2s::sdk::Value&)>;
 
 struct Natives {
   void* torch_toggle = nullptr;  // (player input)
+  // The torch's draw behind the toggle (TorchDraw: actor, 1), which the toggle runs only in the
+  // stances the game allows it; while crouched it is run directly (torch_crouch.hpp).
+  void* torch_draw = nullptr;
   // The hand helper's answer to its hands' usage (HandsUsageChanged: helper, usage, flag) and its
   // torch light's update (TorchLightUpdate: helper), hooked so the local player's torch stays in
   // the hand while crouched and no light burns without it; the light put out (TorchLightOff: the

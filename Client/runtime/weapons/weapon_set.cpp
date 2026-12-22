@@ -58,6 +58,8 @@ using SelectedSlot = std::uint32_t(__fastcall*)(void* manager);
 using SlotAllowed = bool(__fastcall*)(void* manager, std::uint32_t slot);
 using Select = void*(__fastcall*)(void* manager, unsigned slot, char on);
 using TorchToggle = void(__fastcall*)(void* input);
+using TorchDraw = void(__fastcall*)(void* actor, std::uint8_t flag);
+TorchToggle original_torch_toggle = nullptr;
 using IsTorch = bool(__fastcall*)(void* item);
 
 template <class T>
@@ -183,6 +185,12 @@ std::atomic<double> interaction_at{-1.0};
 // The torch took out of the left hand by an interaction while crouched: it stays away until the
 // left hand holds a torch again (torch_crouch.hpp).
 std::atomic<bool> torch_taken_by_interaction{false};
+// The local player's hands' usage as the game last asked for it, and its flag (-1: not yet).
+std::atomic<int> asked_usage{-1};
+// When the torch was last drawn while crouched (negative: never): the crouch's usage
+// leaves the left hand alone while the torch is on its way into it.
+std::atomic<double> crouched_draw_at{-1.0};
+std::atomic<unsigned> asked_flag{0};
 // The actor's hand helper (C_HumanHandHelper) and, in it, its torch light.
 constexpr std::size_t kActorHandHelper = 0xa58;
 constexpr std::size_t kHandHelperLight = 0x68;
@@ -470,9 +478,21 @@ void __fastcall hooked_hands_usage(void* helper, int usage, std::uint8_t flag) {
     original_hands_usage(helper, usage, flag);
     return;
   }
+  asked_usage = usage;
+  asked_flag = flag;
   const bool torch = local_left_torch(helper) != nullptr;
   if (torch) {
     torch_taken_by_interaction = false;
+    crouched_draw_at = -1.0;
+  }
+  if (!torch && takes_left_hand(usage) && torch_actor_crouched.load() &&
+      recent(since(crouched_draw_at, seconds_now()), kCrouchedDrawSeconds)) {
+    if (natives.log) {
+      natives.log("TORCH hands usage %d while the torch is drawn crouched: left hand left free",
+                  usage);
+    }
+    original_hands_usage(helper, left_hand_left_alone(usage), flag);
+    return;
   }
   if (!torch || !takes_left_hand(usage)) {
     original_hands_usage(helper, usage, flag);
@@ -532,7 +552,85 @@ void carry_out_key_tap(void* actor) {
   }
 }
 
+// The torch key with no torch in the hand while crouched: the crouch holds the left hand, so the
+// game would not draw; the left hand is given back first (torch_crouch.hpp), and the crouch's next
+// usage keeps the drawn torch in it.
+void free_left_hand_to_draw(void* actor) {
+  if (!actor || !original_hands_usage || actor != torch_actor.load()) {
+    return;
+  }
+  void* helper = at<void*>(actor, kActorHandHelper);
+  const int usage = asked_usage.load();
+  if (!helper || !weapons::free_left_hand_to_draw(torch_actor_crouched.load(),
+                                                  local_left_torch(helper) != nullptr, usage)) {
+    return;
+  }
+  if (natives.log) {
+    natives.log("TORCH crouched: torch key with no torch, left hand given back (usage %d -> %d)",
+                usage, left_hand_left_alone(usage));
+  }
+  original_hands_usage(helper, left_hand_left_alone(usage),
+                       static_cast<std::uint8_t>(asked_flag.load()));
+}
+
 }  // namespace
+
+// The torch's draw while crouched (torch_crouch.hpp). The game's draw (TorchDraw) starts the draw
+// animation only past its gate, which a crouch closes; then it only keeps the torch for the stance,
+// given to the hand on standing up. Here the gate's branch runs as standing: the draw's state event
+// (0x76, hand 3) on the actor's animation state, the torch taken up by the inventory, the state
+// event's end.
+void draw_torch_crouched(void* actor) {
+  auto* draw = static_cast<std::uint8_t*>(natives.torch_draw);
+  const auto call_target = [draw](std::size_t at_call) {
+    std::int32_t rel = 0;
+    std::memcpy(&rel, draw + at_call + 1, 4);
+    return draw + at_call + 5 + rel;
+  };
+  using StateEvent = std::uint8_t(__fastcall*)(void* state, std::uint8_t hand);
+  using StateEnd = void(__fastcall*)(void* state);
+  using Getter = void*(__fastcall*)(void* self);
+  using TakeUp = std::uint8_t(__fastcall*)(void* self, std::uint8_t draw);
+  void* state = at<void*>(actor, 0x9d0);
+  void* owner = at<void*>(actor, 0x668);
+  if (draw[0x62] != 0xe8 || draw[0x152] != 0xe8 || !state || !owner) {
+    if (natives.log) {
+      natives.log("TORCH crouched: the draw's animation is unavailable, drawn as the game does");
+    }
+    reinterpret_cast<TorchDraw>(natives.torch_draw)(actor, 1);
+    return;
+  }
+  const bool started = reinterpret_cast<StateEvent>(call_target(0x62))(state, 3) != 0;
+  bool taken = false;
+  if (started) {
+    void* inventory = (*reinterpret_cast<Getter**>(owner))[0x1e0 / 8](owner);
+    void* items =
+        inventory ? (*reinterpret_cast<Getter**>(inventory))[0x188 / 8](inventory) : nullptr;
+    taken = items && (*reinterpret_cast<TakeUp**>(items))[0xa8 / 8](items, 1) != 0;
+  }
+  reinterpret_cast<StateEnd>(call_target(0x152))(state);
+  if (natives.log) {
+    natives.log("TORCH crouched: torch key with no torch, draw animation %s, torch %s",
+                started ? "started" : "refused", taken ? "taken up" : "not taken up");
+  }
+}
+
+// The torch toggle (the torch key's and a resource's): the game toggles only in the stances it
+// allows, not while crouched. With no torch in the local player's hand while crouched, the left
+// hand is given back and the torch drawn as standing (torch_crouch.hpp); every other toggle runs as
+// the game's.
+void __fastcall hooked_torch_toggle(void* input) {
+  void* actor = input ? at<void*>(input, kPlayerInputActor) : nullptr;
+  void* helper = actor ? at<void*>(actor, kActorHandHelper) : nullptr;
+  if (!natives.torch_draw || !actor || actor != torch_actor.load() || !helper ||
+      !torch_actor_crouched.load() || local_left_torch(helper)) {
+    original_torch_toggle(input);
+    return;
+  }
+  free_left_hand_to_draw(actor);
+  crouched_draw_at = seconds_now();
+  draw_torch_crouched(actor);
+}
 
 bool drawn(void* actor) {
   return actor && state_of(actor).drawn;
@@ -612,11 +710,17 @@ void install(const Natives& given) {
       MH_CreateHook(natives.torch_light_update, reinterpret_cast<void*>(&hooked_light_update),
                     reinterpret_cast<void**>(&original_light_update)) == MH_OK &&
       MH_EnableHook(natives.torch_light_update) == MH_OK;
+  const bool toggle_hooked =
+      natives.torch_toggle && natives.torch_draw &&
+      MH_CreateHook(natives.torch_toggle, reinterpret_cast<void*>(&hooked_torch_toggle),
+                    reinterpret_cast<void**>(&original_torch_toggle)) == MH_OK &&
+      MH_EnableHook(natives.torch_toggle) == MH_OK;
   if (natives.log) {
     natives.log(
         "WEAPONS torch kept in the hand while crouched: %s; torch light only with the "
-        "torch: %s",
-        usage_hooked ? "installed" : "unavailable", light_hooked ? "installed" : "unavailable");
+        "torch: %s; torch drawn while crouched: %s",
+        usage_hooked ? "installed" : "unavailable", light_hooked ? "installed" : "unavailable",
+        toggle_hooked ? "installed" : "unavailable");
   }
   if (natives.log) {
     natives.log("WEAPONS set actions installed; torch %s",
