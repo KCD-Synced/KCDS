@@ -11,7 +11,9 @@
 #include <string>
 #include <vector>
 
+#include "../core/log.hpp"
 #include "../native_ui/native_ui.hpp"
+#include "knockout_clips.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 #include "speaker_name.hpp"
 
@@ -122,6 +124,8 @@ bool trespass_allowed = false;
 // the dimmed view.
 const std::string kVignetteClip = "Vignette";
 bool knocked_out = false;
+// The player woke since the engine thread looked: the fight clips wake hidden (knockout_clips.hpp).
+bool woke = false;
 
 // Elements a resource shows only while the local player aims, while it aims ('rangedOnly',
 // Client/resources/hud.cjs): drawn again every frame, as the game takes its cursor away while a
@@ -536,6 +540,7 @@ void set_knocked_out(bool down) {
   }
   knocked_out = down;
   if (!down) {
+    woke = true;
     // Given back, except what a resource or the server's markers still hide (frame keeps those).
     for (const std::string& element : kElements) {
       if (element != kVignetteClip && !hidden.count(element)) {
@@ -595,8 +600,11 @@ void frame(bool in_world) {
   std::set<std::string> show;
   std::set<std::string> release;
   std::map<std::string, double> screen;
+  bool waking = false;
   {
     std::lock_guard<std::mutex> lock(queue_mutex);
+    waking = woke;
+    woke = false;
     calls.swap(queued);
     if (!in_world) {
       // Outside a world the calls are dropped; screen effects wait for a world.
@@ -650,6 +658,15 @@ void frame(bool in_world) {
   held_before.clear();
   for (const auto& [element, visible] : held) {
     held_before.insert(element);
+  }
+  if (waking) {
+    for (auto& [element, visible] : shown_before) {
+      if (visible && !visible_on_waking(element, visible)) {
+        visible = false;
+        game_client::log("HUD woke from the knock-out: %s given back hidden, the fight is over",
+                         element.c_str());
+      }
+    }
   }
   keep_clips(held, release);
   set_screen(screen);
