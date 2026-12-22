@@ -296,6 +296,8 @@ class ResourceHud {
     this.storyCutscenes = false;
     // The game's own XP notices: off until a resource enables them for the session.
     this.xpNotices = false;
+    // How close a person must be for the HUD to name them (setNpcNameRange): null, the game's.
+    this.npcNameRange = null;
     // The horse inspect screen compares with the player's horse (setHorseCompare).
     this.horseCompare = true;
     // The character panel's rows a resource set (setCharacterStats), null for the game's own.
@@ -428,6 +430,7 @@ class ResourceHud {
       this.monologue = false;
       this.storyCutscenes = false;
       this.xpNotices = false;
+      this.npcNameRange = null;
     }
     // A new session compares with the player's horse again, as the game does.
     if (!this.ready && ready && !this.horseCompare) {
@@ -453,6 +456,11 @@ class ResourceHud {
   setXpNotices(enabled) {
     this.xpNotices = enabled;
     this.send({ op: 'hudXpNotices', enabled });
+  }
+
+  setNpcNameRange(range) {
+    this.npcNameRange = range;
+    this.send({ op: 'hudNpcNameRange', range });
   }
 
   // { op: 'hudStoryCutsceneSuppressed', cutscene }: a quest's cutscene was kept from playing (its
@@ -657,6 +665,17 @@ class ResourceHud {
       },
       xpNoticesOn() {
         return hud.xpNotices;
+      },
+      // How close (metres) a person the player looks at must be for the HUD's corner to name
+      // them; null for the game's own reach (again for each session). Their prompts stay.
+      setNpcNameRange(range) {
+        if (range !== null && (typeof range !== 'number' || !(range >= 0.5 && range <= 50))) {
+          throw new TypeError('Hud.setNpcNameRange: range must be 0.5 to 50 metres, or null');
+        }
+        hud.setNpcNameRange(range);
+      },
+      npcNameRange() {
+        return hud.npcNameRange;
       },
       // Whether the horse inspect screen shows the player's own horse beside the one looked at
       // (KCDS addition; on by default, again for each session).

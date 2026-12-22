@@ -237,6 +237,24 @@
       "exampleLua": "-- client\nkcds.ui.Hud.setXpNotices(true)",
       "exampleCs": "// client\nHud.SetXpNotices(true);"
     },
+    "setNpcNameRange": {
+      "summary": "How close a person (an NPC or another player) the player looks at must be for the HUD to name them in its bottom right corner, so on a roleplay server a name is learnt up close. Further away the corner shows no name, and the prompts (talk, ...) stay at the game's reach. null gives the game's own reach again; a new session starts with it. Npc.nameShown false still hides a name at any distance.",
+      "since": "1.3.3",
+      "params": {
+        "range": "Metres, 0.5 to 50, or null."
+      },
+      "example": "// client\nkcds.ui.Hud.setNpcNameRange(2);",
+      "exampleLua": "-- client\nkcds.ui.Hud.setNpcNameRange(2)",
+      "exampleCs": "// client\nHud.SetNpcNameRange(2);"
+    },
+    "npcNameRange": {
+      "summary": "The distance set by setNpcNameRange, in metres, or null for the game's own reach.",
+      "since": "1.3.3",
+      "returns": "number | null",
+      "example": "// client\nconsole.log(kcds.ui.Hud.npcNameRange());",
+      "exampleLua": "-- client\nprint(kcds.ui.Hud.npcNameRange())",
+      "exampleCs": "// client\nLog.Info(Hud.NpcNameRange());"
+    },
     "xpNoticesOn": {
       "summary": "Whether the game's own XP notices show. False by default.",
       "since": "1.0.5",

@@ -3,9 +3,13 @@
 
 #include "action_hints_install.hpp"
 
+#include <cmath>
+#include <cstdint>
+
 #include "../core/client_state.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
+#include "../props/prop_entity.hpp"
 #include "resource_action_hints.hpp"
 
 namespace kcds::game_client {
@@ -35,6 +39,28 @@ void install_action_hints() {
   hud_text_localize = natives.hud_localize;
   natives.string_assign = string_assign;
   natives.menu_open = [] { return game_menu_open(); };
+  // Hud.setNpcNameRange: how far the local player stands from a person looked at (an NPC's or a
+  // player's body, the NPC classes; the local actor's entity at + 56).
+  natives.person_distance = [](unsigned id, float* metres) {
+    namespace prop = kcds::runtime::props::entity;
+    void* entity = prop::by_id(id);
+    auto actor = static_cast<std::uint8_t*>(local_combat_actor.load());
+    void* local = actor ? *reinterpret_cast<void**>(actor + 56) : nullptr;
+    if (!entity || !local ||
+        !(prop::is_of_class(entity, "NPC") || prop::is_of_class(entity, "NPC_Female"))) {
+      return false;
+    }
+    float at[3] = {};
+    float from[3] = {};
+    float turn[4] = {};
+    prop::world_pose(entity, at, turn);
+    prop::world_pose(local, from, turn);
+    const float dx = at[0] - from[0];
+    const float dy = at[1] - from[1];
+    const float dz = at[2] - from[2];
+    *metres = std::sqrt(dx * dx + dy * dy + dz * dz);
+    return true;
+  };
   const bool hints = kcds::runtime::action_hints::install(natives, log);
   log("ACTIONHINT %s", hints ? "installed" : "unavailable");
 }
