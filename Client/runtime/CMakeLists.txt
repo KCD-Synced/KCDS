@@ -1,6 +1,8 @@
 # Native multiplayer client and launchers. Shared contracts come from Backend/integration.
 option(KCD2S_BUILD_GAME_CLIENT "Build native experimental multiplayer adapter" OFF)
 if(KCD2S_BUILD_TESTS)
+  kcd2s_add_test(NAME runtime.collision_source TARGET test_runtime_collision_source
+    SOURCES combat/collision_source_test.cpp)
   kcd2s_add_test(NAME runtime.material_capacity TARGET test_runtime_material_capacity
     SOURCES characters/tests/material_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.interior_rooms TARGET test_runtime_interior_rooms

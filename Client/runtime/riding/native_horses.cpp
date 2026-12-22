@@ -923,6 +923,31 @@ void* ridden_horse_actor(core::EntityId rider) {
   }
   return nullptr;
 }
+core::EntityId horse_of_soul(const void* soul) {
+  if (!soul) {
+    return core::kInvalidEntity;
+  }
+  for (const auto& [id, horse] : native_horses) {
+    if (horse.actor &&
+        *reinterpret_cast<void**>(static_cast<std::uint8_t*>(horse.actor) + 1640) == soul) {
+      return id;
+    }
+  }
+  return core::kInvalidEntity;
+}
+std::vector<std::pair<core::EntityId, float>> horses_near(const core::Vec3& at, float radius) {
+  std::vector<std::pair<core::EntityId, float>> nearby;
+  for (const auto& [id, horse] : native_horses) {
+    const float dx = horse.position.x - at.x;
+    const float dy = horse.position.y - at.y;
+    const float dz = horse.position.z - at.z;
+    const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (horse.engine_id && distance <= radius) {
+      nearby.emplace_back(id, distance);
+    }
+  }
+  return nearby;
+}
 
 // The horse's health, death and knock-out. The simulator's game decides: it reports
 // its body's health and state (HORSE_HEALTH) when they change, and a horse spawned to be knocked

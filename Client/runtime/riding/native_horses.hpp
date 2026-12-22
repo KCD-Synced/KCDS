@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../../../Backend/integration/local/runtime.hpp"
@@ -156,6 +157,11 @@ bool pull_down_ordered(std::uint32_t attacker, std::uint32_t rider);
 // Every frame in the world: a pulled-down local rider leaves the saddle.
 void tick_pull_down();
 void* ridden_horse_actor(core::EntityId rider);
+// For a collision's harm of the local player (combat/collision_source.hpp), engine thread: the
+// synced horse whose soul is `soul` (0 for none), and each synced horse within `radius` metres
+// of a point with its distance.
+core::EntityId horse_of_soul(const void* soul);
+std::vector<std::pair<core::EntityId, float>> horses_near(const core::Vec3& at, float radius);
 void horse_walk_finished(core::EntityId id, std::uint32_t sequence, std::uint8_t status,
                          double now);
 // Detach departing/changed native rider pairs before either body is retired; never mounts.
