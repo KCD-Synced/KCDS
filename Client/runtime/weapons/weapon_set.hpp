@@ -14,6 +14,10 @@
 // input (actor + 2952). The torch is drawn while the left hand holds an item of the torch kind
 // (IsTorchItem). Its toggle tells nothing back: the hand is watched for up to kTorchSeconds.
 //
+// The torch stays in the hand while the local player crouches: the game's taking it out of the left
+// hand for the crouch is skipped, unless the torch key, a resource's toggle or an interaction asked
+// for it, and the torch light burns only with a torch in the hand (torch_crouch.hpp).
+//
 // The calls are synchronous requests ({ op: 'syncRequest', id, request: { op: 'weapons...' } },
 // Client/resources/weapons.cjs), answered on the engine frame; an action's end goes to the
 // runtime as { op: 'weaponsEvent', action, ok, reason }.
@@ -30,7 +34,14 @@ using RuntimeSender = std::function<bool(const kcd2s::sdk::Value&)>;
 
 struct Natives {
   void* torch_toggle = nullptr;  // (player input)
-  void* is_torch = nullptr;      // (item) -> bool
+  // The hand helper's answer to its hands' usage (HandsUsageChanged: helper, usage, flag) and its
+  // torch light's update (TorchLightUpdate: helper), hooked so the local player's torch stays in
+  // the hand while crouched and no light burns without it; the light put out (TorchLightOff: the
+  // helper's light). See torch_crouch.hpp.
+  void* hands_usage = nullptr;
+  void* torch_light_update = nullptr;
+  void* torch_light_off = nullptr;
+  void* is_torch = nullptr;  // (item) -> bool
   // The slot's action under the manager's slot 72 / 8: (slot, result, actor, animated, selected,
   // done), its result's first byte 0 once started, else the game's reason. Hooked to read it.
   void* run_slot = nullptr;
@@ -61,7 +72,8 @@ void frame(void* local_actor);
 // game draws or holsters only when its draw key (toggle_holster_qam_weapon, B) is held past the
 // key's hold delay, so a tap of it did nothing. A tap (released within the hold delay) is
 // carried out here as Weapons.toggle, unless the game itself drew or holstered by
-// kKeyWaitSeconds after the release.
+// kKeyWaitSeconds after the release. A press of the torch key (toggle_torch, xi_toggle_torch)
+// marks what the left hand does next as the player's own (torch_crouch.hpp).
 void on_action(void* local_actor, const char* action, unsigned mode);
 
 // Sends the answers and the actions' ends to the runtime (network_mutex held).

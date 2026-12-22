@@ -1,5 +1,6 @@
 #include "weapon_set.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -8,10 +9,12 @@
 #include <typeinfo>
 #include <vector>
 
+#include "../body_state/body_readings.hpp"
 #include "../core/game_layouts.hpp"
 #include "../input/cuffs.hpp"
 #include "../input/frozen.hpp"
 #include "drawn_weapons.hpp"
+#include "torch_crouch.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 
 #include "MinHook.h"
@@ -169,6 +172,27 @@ bool key_drawn_before = false;
 double key_check_at = -1;
 double started_at = 0.0;
 bool torch_wanted = false;
+// The torch while crouched (torch_crouch.hpp): the local player as the last frame saw them,
+// their stance then, and when the crouch key, the torch key and an interaction's key were last
+// pressed (negative: never). The game's hooks may run on another thread than the frame's.
+std::atomic<void*> torch_actor{nullptr};
+std::atomic<bool> torch_actor_crouched{false};
+std::atomic<double> crouch_key_at{-1.0};
+std::atomic<double> torch_key_at{-1.0};
+std::atomic<double> interaction_at{-1.0};
+// The torch took out of the left hand by an interaction while crouched: it stays away until the
+// left hand holds a torch again (torch_crouch.hpp).
+std::atomic<bool> torch_taken_by_interaction{false};
+// The actor's hand helper (C_HumanHandHelper) and, in it, its torch light.
+constexpr std::size_t kActorHandHelper = 0xa58;
+constexpr std::size_t kHandHelperLight = 0x68;
+// The helper's answer to its hands' usage (0 both free, 1 the left, 2 the right, 3 both): (helper,
+// usage, flag); its torch light's update and putting the light out.
+using HandsUsage = void(__fastcall*)(void* helper, int usage, std::uint8_t flag);
+using TorchLightUpdate = void(__fastcall*)(void* helper);
+using TorchLightOff = void(__fastcall*)(void* light);
+HandsUsage original_hands_usage = nullptr;
+TorchLightUpdate original_light_update = nullptr;
 
 void raise(const std::string& name, bool ok, const char* reason) {
   std::lock_guard<std::mutex> lock(queue_mutex);
@@ -345,6 +369,8 @@ const char* run_torch(void* actor, const std::string& wanted) {
   if (wanted == "holster" && !drawn) {
     return "notDrawn";
   }
+  // A resource's toggle is the torch key's: the torch goes away while crouched too.
+  torch_key_at = seconds_now();
   reinterpret_cast<TorchToggle>(natives.torch_toggle)(input);
   action = drawn ? "torchHolster" : "torchDraw";
   torch_wanted = !drawn;
@@ -419,6 +445,73 @@ void watch(void* actor) {
   }
 }
 
+double since(const std::atomic<double>& at_time, double now) {
+  const double then = at_time.load();
+  return then < 0 ? -1.0 : now - then;
+}
+
+// The local player's torch in the left hand, or null (any other actor, no torch, no test of one).
+void* local_left_torch(void* helper) {
+  void* actor = torch_actor.load();
+  if (!actor || !helper || !natives.is_torch || at<void*>(actor, kActorHandHelper) != helper) {
+    return nullptr;
+  }
+  void* left = item_in_hand(actor, true);
+  return left && reinterpret_cast<IsTorch>(natives.is_torch)(left) ? left : nullptr;
+}
+
+// The hands' usage: while the local player crouches the torch stays in the left hand, unless the
+// torch key or an interaction asked for it (torch_crouch.hpp). Every other actor's, and every
+// usage that leaves the left hand, runs as the game asked.
+void __fastcall hooked_hands_usage(void* helper, int usage, std::uint8_t flag) {
+  void* actor = torch_actor.load();
+  const bool own = actor && helper && at<void*>(actor, kActorHandHelper) == helper;
+  if (!own) {
+    original_hands_usage(helper, usage, flag);
+    return;
+  }
+  const bool torch = local_left_torch(helper) != nullptr;
+  if (torch) {
+    torch_taken_by_interaction = false;
+  }
+  if (!torch || !takes_left_hand(usage)) {
+    original_hands_usage(helper, usage, flag);
+    return;
+  }
+  const double now = seconds_now();
+  TorchHolster holster;
+  holster.local_torch = !torch_taken_by_interaction.load();
+  holster.crouched = torch_actor_crouched.load();
+  holster.since_crouch_key = since(crouch_key_at, now);
+  holster.since_torch_key = since(torch_key_at, now);
+  holster.since_interaction = since(interaction_at, now);
+  const bool keep = keep_torch_in_hand(holster);
+  if (!keep && holster.crouched && recent(holster.since_interaction, kInteractionSeconds)) {
+    torch_taken_by_interaction = true;
+  }
+  if (natives.log) {
+    natives.log(
+        "TORCH hands usage %d: crouched=%u crouch key %.2f s, torch key %.2f s, interaction "
+        "%.2f s ago: %s",
+        usage, unsigned(holster.crouched), holster.since_crouch_key, holster.since_torch_key,
+        holster.since_interaction, keep ? "kept in the hand" : "taken out");
+  }
+  original_hands_usage(helper, keep ? left_hand_left_alone(usage) : usage, flag);
+}
+
+// The torch light: the game keeps it burning for a torch it took out of the hand for a while; the
+// local player's goes out whenever their left hand holds no torch.
+void __fastcall hooked_light_update(void* helper) {
+  original_light_update(helper);
+  void* actor = torch_actor.load();
+  if (!natives.torch_light_off || !actor || !helper ||
+      at<void*>(actor, kActorHandHelper) != helper || local_left_torch(helper)) {
+    return;
+  }
+  reinterpret_cast<TorchLightOff>(natives.torch_light_off)(static_cast<std::uint8_t*>(helper) +
+                                                           kHandHelperLight);
+}
+
 // A tap of the draw key the game did not act on by now: the selected set drawn or holstered as
 // Weapons.toggle does.
 void carry_out_key_tap(void* actor) {
@@ -467,6 +560,22 @@ bool select_slot(void* actor, unsigned index) {
 }
 
 void on_action(void* local_actor, const char* name, unsigned mode) {
+  if (name && mode == 1) {
+    const double now = seconds_now();
+    if (is_crouch_action(name)) {
+      crouch_key_at = now;
+    } else if (is_torch_action(name)) {
+      torch_key_at = now;
+    } else if (is_interaction_action(name)) {
+      interaction_at = now;
+      // Which keys the player pressed with a torch in the hand while crouched: what counts as an
+      // interaction here.
+      if (natives.log && local_actor && torch_actor_crouched.load() &&
+          state_of(local_actor).torch) {
+        natives.log("TORCH crouched: action %s pressed, counts as an interaction", name);
+      }
+    }
+  }
   if (!name || std::strcmp(name, kDrawKeyAction) != 0) {
     return;
   }
@@ -492,6 +601,22 @@ void install(const Natives& given) {
                       MH_EnableHook(natives.run_slot) == MH_OK;
   if (natives.log && !hooked) {
     natives.log("WEAPONS the game's reasons for a refused set action are unavailable");
+  }
+  const bool usage_hooked =
+      natives.hands_usage &&
+      MH_CreateHook(natives.hands_usage, reinterpret_cast<void*>(&hooked_hands_usage),
+                    reinterpret_cast<void**>(&original_hands_usage)) == MH_OK &&
+      MH_EnableHook(natives.hands_usage) == MH_OK;
+  const bool light_hooked =
+      natives.torch_light_update && natives.torch_light_off &&
+      MH_CreateHook(natives.torch_light_update, reinterpret_cast<void*>(&hooked_light_update),
+                    reinterpret_cast<void**>(&original_light_update)) == MH_OK &&
+      MH_EnableHook(natives.torch_light_update) == MH_OK;
+  if (natives.log) {
+    natives.log(
+        "WEAPONS torch kept in the hand while crouched: %s; torch light only with the "
+        "torch: %s",
+        usage_hooked ? "installed" : "unavailable", light_hooked ? "installed" : "unavailable");
   }
   if (natives.log) {
     natives.log("WEAPONS set actions installed; torch %s",
@@ -532,6 +657,9 @@ void frame(void* local_actor) {
   }
   watch(local_actor);
   carry_out_key_tap(local_actor);
+  torch_actor = local_actor;
+  torch_actor_crouched =
+      local_actor && kcds::runtime::body_state::read_tags(local_actor, false).crouched;
   std::lock_guard<std::mutex> lock(queue_mutex);
   for (Reply& reply : answered) {
     replies.push_back(std::move(reply));
