@@ -495,12 +495,13 @@ constexpr auto kPinLongest = std::chrono::seconds(3);
 // get its model, since when (the game makes the pickable a little after the stack is laid).
 std::mutex ground_models_mutex;
 std::map<std::array<std::uint8_t, 16>, std::string> ground_models;
+std::map<std::array<std::uint8_t, 16>, GroundDefault> ground_defaults;
 std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> shaping;
 constexpr auto kShapeLongest = std::chrono::seconds(3);
 
-// A laid stack's entity shows the server's model of its class, or the item sack when its class
-// has none of its own (the game made it with no mesh and no body: it hung in the air, unseen,
-// and no one could take it up).
+// A laid stack's entity shows the server's model of its class, or the catalog's (a shield) or
+// else the item sack when its class has none of its own (the game made it with no mesh and no
+// body: it hung in the air, unseen, and no one could take it up).
 void shape_laid() {
   const auto now = std::chrono::steady_clock::now();
   for (auto it = shaping.begin(); it != shaping.end();) {
@@ -511,11 +512,16 @@ void shape_laid() {
     int shaped = 0;
     if (entity && natives.shape && as != laid_as.end()) {
       std::string wanted;
+      GroundDefault fallback{kDefaultGroundModel, ""};
       {
         std::lock_guard<std::mutex> lock(ground_models_mutex);
         const auto model = ground_models.find(as->second.item);
         if (model != ground_models.end()) {
           wanted = model->second;
+        }
+        const auto dressed = ground_defaults.find(as->second.item);
+        if (dressed != ground_defaults.end()) {
+          fallback = dressed->second;
         }
       }
       float mass = 1.0f;
@@ -523,7 +529,8 @@ void shape_laid() {
         using Weight = float(__fastcall*)(void* item);
         mass = std::clamp(reinterpret_cast<Weight>(natives.item_weight)(item), 0.1f, 50.0f);
       }
-      shaped = natives.shape(entity, wanted.c_str(), kDefaultGroundModel, mass);
+      shaped = natives.shape(entity, wanted.c_str(), fallback.model.c_str(),
+                             fallback.material.c_str(), mass);
     }
     if (shaped != 0 || found == laid.end() || now - it->second >= kShapeLongest) {
       if (log_line && shaped == 1) {
@@ -684,9 +691,58 @@ void set_ground_models(const GroundModels& models) {
   }
 }
 
+namespace {
+
+// A part of the catalog's ground models (GroundDefault): [[class GUID, model, material], ...].
+void take_ground_defaults(const kcd2s::sdk::Value& message) {
+  namespace integration = kcd2s::integration;
+  constexpr std::size_t kMostDefaults = 4096;
+  constexpr std::size_t kLongestPath = 256;
+  const kcd2s::sdk::Value* first = integration::script_field(message, "first");
+  const kcd2s::sdk::Value* list = integration::script_field(message, "models");
+  std::size_t taken = 0;
+  std::lock_guard<std::mutex> lock(ground_models_mutex);
+  if (first && first->tag() == kcd2s::sdk::Tag::Bool && first->as_bool()) {
+    ground_defaults.clear();
+  }
+  if (list && list->tag() == kcd2s::sdk::Tag::Array) {
+    for (const auto& entry : list->as_array()) {
+      if (ground_defaults.size() >= kMostDefaults || entry.tag() != kcd2s::sdk::Tag::Array ||
+          entry.as_array().size() != 3) {
+        continue;
+      }
+      const auto& guid = entry.as_array()[0];
+      const auto& model = entry.as_array()[1];
+      const auto& material = entry.as_array()[2];
+      integration::Guid id{};
+      if (guid.tag() != kcd2s::sdk::Tag::Str || model.tag() != kcd2s::sdk::Tag::Str ||
+          material.tag() != kcd2s::sdk::Tag::Str || model.as_str().empty() ||
+          model.as_str().size() > kLongestPath || material.as_str().size() > kLongestPath ||
+          !integration::parse_guid(guid.as_str(), id)) {
+        continue;
+      }
+      std::array<std::uint8_t, 16> item{};
+      std::memcpy(item.data(), id.data(), item.size());
+      ground_defaults[item] = GroundDefault{model.as_str(), material.as_str()};
+      ++taken;
+    }
+  }
+  if (log_line) {
+    log_line("GROUND %zu class(es) with a catalog ground model (%zu in all)", taken,
+             ground_defaults.size());
+  }
+}
+
+}  // namespace
+
 bool handle_runtime_message(const kcd2s::sdk::Value& message) {
   namespace integration = kcd2s::integration;
-  if (integration::script_operation(message) != "groundModels") {
+  const auto operation = integration::script_operation(message);
+  if (operation == "groundDefaults") {
+    take_ground_defaults(message);
+    return true;
+  }
+  if (operation != "groundModels") {
     return false;
   }
   constexpr std::size_t kMostModels = 4096;

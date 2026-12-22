@@ -15,12 +15,16 @@ hold, each with
   ammunition, money); every unit of the others is an item of its own;
 - qualityBands: its health carries its quality (gear: weapons, armour, helmets, hoods, ammunition,
   belts and pouches). A class whose table gives no MaxQuality has none.
-- model: the mesh it lies on the ground as: its Model, else (a worn class) its
-  clothing's nearest DropModel in CharacterComponent.xml; under objects/, '' when neither is given;
+- model: the mesh it lies on the ground as: its Model, else (a class dressed from a clothing:
+  worn pieces, shields) its clothing's nearest DropModel in CharacterComponent.xml; under
+  objects/, '' when neither is given;
 - weaponClass: a weapon's class from Libs/Tables/item/weapon_class.xml, camel case
   (dagger, sword, sabre, axe, longsword, mace, flail, halberd, shield, huntingSword, bow,
   crossbowLight, ...), null for anything else; attackModSlash, attackModStab, attackModSmash: its
-  AttackModSlash, AttackModStab and AttackModSmash (0 for anything else).
+  AttackModSlash, AttackModStab and AttackModSmash (0 for anything else);
+- modelMaterial: the material its model is drawn with when the model is its clothing's DropModel:
+  the clothing's nearest DropMaterial (a painted shield), '' when none is given or the model is
+  its own.
 
 The game's own NPC tools (props NPCs hold) are not inventory items and are left out, as are the
 test and deprecated tables.
@@ -62,7 +66,6 @@ import xml.etree.ElementTree as ElementTree
 import zipfile
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / "Backend/scripting/runtimes/js/inventory/catalog.json"
 TABLES = "Libs/Tables/item/"
@@ -87,6 +90,7 @@ COLUMNS = [
     "attackModSlash",
     "attackModStab",
     "attackModSmash",
+    "modelMaterial",
 ]
 WEAPON_ELEMENTS = {"MeleeWeapon", "MissileWeapon"}
 SLOT_COLUMNS = ["name", "equipmentPart", "bodyLayer", "requiresFilled", "requiresEmpty"]
@@ -190,30 +194,36 @@ def equipment_slots(pak):
     return rows, slot_of_type
 
 
-def collect_clothing(element, armor_type, archetype, drop_model, found):
-    """Adds each clothing under element with its nearest armour type, archetype and drop model."""
+def collect_clothing(element, armor_type, archetype, drop_model, drop_material, found):
+    """Adds each clothing under element with its nearest armour type, archetype, drop model and
+    drop material."""
     for child in element:
         child_type = armor_type
         child_archetype = archetype
         child_drop = drop_model
+        child_material = drop_material
         if child.tag == "Clothing":
             child_type = child.get("ArmorType", armor_type)
             child_archetype = child.get("ArmorArchetypeId", archetype)
             child_drop = child.get("DropModel", drop_model)
+            child_material = child.get("DropMaterial", drop_material)
             if child.get("Name"):
-                found.setdefault(child.get("Name"), (child_type, child_archetype, child_drop))
-        collect_clothing(child, child_type, child_archetype, child_drop, found)
+                found.setdefault(
+                    child.get("Name"), (child_type, child_archetype, child_drop, child_material)
+                )
+        collect_clothing(child, child_type, child_archetype, child_drop, child_material, found)
 
 
 def clothing_definitions(pak):
-    """Clothing name -> (armour type, armour archetype, drop model), each None when never given."""
+    """Clothing name -> (armour type, armour archetype, drop model, drop material), each None when
+    never given."""
     table = ElementTree.fromstring(pak.read(CHARACTER_COMPONENTS))
     components = {
         component.get("Name"): component for component in table.find("CharacterComponents")
     }
     found = {}
     for name in CLOTHING_COMPONENTS:
-        collect_clothing(components[name], None, None, None, found)
+        collect_clothing(components[name], None, None, None, None, found)
     return found
 
 
@@ -226,7 +236,7 @@ def worn_slot(element, clothing, slot_of_type):
         return None, False, "no Clothing attribute"
     if name not in clothing:
         return None, False, f"clothing not defined under {' or '.join(CLOTHING_COMPONENTS)}"
-    armor_type, archetype, _ = clothing[name]
+    armor_type, archetype, _, _ = clothing[name]
     if armor_type is None:
         return None, False, "clothing without an armour type"
     slot = slot_of_type.get(armor_type)
@@ -247,17 +257,18 @@ def mesh_path(path):
 
 
 def ground_model(element, clothing):
-    """The mesh a class lies on the ground as: its own Model, else (a worn class) its
-    clothing's nearest DropModel; '' when the tables give it none (the game draws nothing)."""
+    """(mesh, material) a class lies on the ground as: its own Model, else (a class dressed from a
+    clothing: worn pieces, and shields, which the tables give no Model) its clothing's nearest
+    DropModel with its nearest DropMaterial; '' when the tables give none (the game draws
+    nothing)."""
     model = element.attrib.get("Model", "")
     if model:
-        return mesh_path(model)
-    if element.tag in WORN_ELEMENTS:
-        name = element.attrib.get("Clothing")
-        drop_model = clothing.get(name, (None, None, None))[2] if name else None
-        if drop_model:
-            return mesh_path(drop_model)
-    return ""
+        return mesh_path(model), ""
+    name = element.attrib.get("Clothing")
+    _, _, drop_model, drop_material = clothing.get(name, (None, None, None, None))
+    if drop_model:
+        return mesh_path(drop_model), mesh_path(drop_material) if drop_material else ""
+    return "", ""
 
 
 def weapon_classes(pak):
@@ -289,6 +300,7 @@ def classes(pak, clothing, slot_of_type):
             guid = attributes["Id"].lower()
             maximum_quality = int(number(attributes.get("MaxQuality"), 1)) or 1
             slot, covers_feet, why_not = worn_slot(element, clothing, slot_of_type)
+            model, model_material = ground_model(element, clothing)
             unslotted.pop(guid, None)
             if why_not:
                 unslotted[guid] = why_not
@@ -305,7 +317,7 @@ def classes(pak, clothing, slot_of_type):
                 "MaxQuality" in attributes,
                 slot,
                 covers_feet,
-                ground_model(element, clothing),
+                model,
                 (
                     weapon_class_names.get(attributes.get("Class"))
                     if element.tag in WEAPON_ELEMENTS
@@ -314,6 +326,7 @@ def classes(pak, clothing, slot_of_type):
                 number(attributes.get("AttackModSlash")) if element.tag in WEAPON_ELEMENTS else 0,
                 number(attributes.get("AttackModStab")) if element.tag in WEAPON_ELEMENTS else 0,
                 number(attributes.get("AttackModSmash")) if element.tag in WEAPON_ELEMENTS else 0,
+                model_material,
             ]
     return sorted(found.values(), key=lambda row: row[1].lower()), unslotted
 
@@ -385,7 +398,7 @@ CLOTHING_COLUMNS = ["name", "armorType", "coversFeet", "dropModel"]
 def clothing_rows(clothing):
     """The game's clothing with an armour type or a drop model, as CLOTHING_COLUMNS, by name."""
     rows = []
-    for name, (armor_type, archetype, drop_model) in sorted(clothing.items()):
+    for name, (armor_type, archetype, drop_model, _) in sorted(clothing.items()):
         if not armor_type and not drop_model:
             continue
         rows.append(

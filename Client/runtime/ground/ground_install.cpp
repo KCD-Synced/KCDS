@@ -74,15 +74,18 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
     return entity && kcds::runtime::props::entity::physicalize(
                          entity, kcds::runtime::props::entity::Physics::None, 0.0f);
   };
-  ground.shape = [](std::uint32_t id, const char* model, const char* fallback, float mass) -> int {
+  ground.shape = [](std::uint32_t id, const char* model, const char* fallback,
+                    const char* fallback_material, float mass) -> int {
     namespace prop = kcds::runtime::props::entity;
     void* entity = prop::by_id(id);
     if (!entity) {
       return 0;
     }
     std::string wanted = model ? model : "";
+    std::string material;
     if (wanted.empty() && prop::mesh_file(entity, 512).empty()) {
       wanted = fallback ? fallback : "";
+      material = fallback_material ? fallback_material : "";
     }
     if (wanted.empty()) {
       return 2;
@@ -90,6 +93,8 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
     if (!prop::show_mesh(entity, wanted)) {
       return 2;
     }
+    // A shield's drop model is a blank one, painted by its clothing's material.
+    prop::draw_with_material(entity, material);
     prop::physicalize(entity, prop::Physics::Rigid, mass);
     return 1;
   };
