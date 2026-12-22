@@ -11,6 +11,7 @@
 #include "kcd2s/integration/control_chunks.hpp"
 #include "kcd2s/integration/combat_capabilities.hpp"
 #include "kcd2s/integration/knockout.hpp"
+#include "kcd2s/integration/lead_rope.hpp"
 #include "kcd2s/integration/player_identity.hpp"
 #include "kcd2s/integration/posture.hpp"
 #include "kcd2s/integration/protocol.hpp"
@@ -3303,6 +3304,7 @@ EntityId Server::spawn_npc(const NpcSpawn& spawn, EntityId reserved) {
   world_.write(npc, NpcLevelGuid, std::string{});
   world_.write(npc, NpcNameShown, true);
   world_.write(npc, NpcNameInHud, true);
+  world_.write(npc, NpcTether, std::string{});
   world_.write(npc, NpcCarcassClosed, false);
   world_.write(npc, NpcTalking, std::string{});
   world_.write(npc, NpcFace, std::string{});
@@ -3376,6 +3378,11 @@ bool Server::set_npc_interactable(EntityId npc, bool interactable) {
 
 bool Server::set_npc_name_shown(EntityId npc, bool shown) {
   return npcs_.count(npc) && world_.write(npc, NpcNameShown, shown);
+}
+
+bool Server::set_npc_tether(EntityId npc, const std::string& tether) {
+  return npcs_.count(npc) && (tether.empty() || tether_of(tether).has_value()) &&
+         world_.write(npc, NpcTether, tether);
 }
 
 bool Server::set_npc_name_in_hud(EntityId npc, bool named) {

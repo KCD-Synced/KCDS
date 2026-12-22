@@ -95,7 +95,7 @@ const { Carts } = require('./carts/carts.cjs');
 const { Vfxs } = require('./vfx/vfx.cjs');
 const { ServerAudio } = require('./audio/server_audio.cjs');
 const { WebAudio } = require('./web/web_audio.cjs');
-const { leadRopeOf, leadRopeField } = require('./props/lead_rope.cjs');
+const { leadRopeOf, leadRopeField, tetherOf, tetherField } = require('./props/lead_rope.cjs');
 const { Lights } = require('./lights/lights.cjs');
 const { Lanterns } = require('./lanterns/lanterns.cjs');
 const { SmartObjects } = require('./smart_objects/smart_objects.cjs');
@@ -287,6 +287,8 @@ const MAX_HORSE_RIDERS = 32;
 const horseDirt = Symbol('kcds.horseDirt');
 // Horse.speedScale: the share of its pace it moves at, set by a script.
 const horseSpeedScale = Symbol('kcds.horseSpeedScale');
+// Horse.setTether: the rope tying it to a point in the world.
+const horseTether = Symbol('kcds.horseTether');
 const SPEED_SCALE_MIN = 0.1;
 const SPEED_SCALE_MAX = 2;
 // How long player.opponents remembers a swing between two players.
@@ -3156,6 +3158,26 @@ class ResourceHost {
           id: this.id,
           scale: value === null ? -1 : value,
         });
+      }
+      // The rope tying it to a point in the world (setTether): { at, position, length }, or null.
+      get tether() {
+        const tether = this[horseTether];
+        return tether ? { ...tether, position: { ...tether.position } } : null;
+      }
+      // Ties it with a rope from its head (or the joint `at`) to a point in the world, a post or
+      // a fence, which every client draws like a lead rope; null unties it. Drawing only: it
+      // does not hold the horse, freeze it or tell it to stay.
+      setTether(point, options) {
+        if (point === null) {
+          if (!host.horses.has(this.id)) return;
+          this[horseTether] = null;
+          host.bridge.send({ op: 'horseTether', id: this.id, tether: '' });
+          return;
+        }
+        const tether = tetherOf(point, options, 'Horse.setTether');
+        if (!host.horses.has(this.id)) return;
+        this[horseTether] = tether;
+        host.bridge.send({ op: 'horseTether', id: this.id, tether: tetherField(tether) });
       }
       // Makes it dirtier by `amount` (0 to 1, default 0.25), up to fully dirty. Returns its dirt.
       soil(amount = 0.25) {

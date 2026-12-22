@@ -287,7 +287,9 @@ inline replication::SchemaRegistry player_schema() {
       // The share of its pace it moves at (horse.hpp HorseSpeedScale).
       .field("speedScale", FieldKind::F32, Priority::Low, Authority::Server)
       // Where on the horse its lead rope is tied (horse.hpp HorseLeadAt).
-      .field("leadAt", FieldKind::Str, Priority::Low, Authority::Server);
+      .field("leadAt", FieldKind::Str, Priority::Low, Authority::Server)
+      // The rope tying it to a point in the world (horse.hpp HorseTether).
+      .field("tether", FieldKind::Str, Priority::Low, Authority::Server);
   // An NPC a resource spawned (Npc.create; kcd2s/integration/npc.hpp, whose
   // NpcField names these ids). One player's client simulates it; the server writes every field.
   s.define("NetworkNpc")
@@ -348,7 +350,9 @@ inline replication::SchemaRegistry player_schema() {
       // Whether the HUD names it when a player looks at it (npc.hpp NpcNameShown).
       .field("nameShown", FieldKind::Bool, Priority::Med, Authority::Server)
       // Whether the HUD names it by its name or by its soul's (npc.hpp NpcNameInHud).
-      .field("nameInHud", FieldKind::Bool, Priority::Med, Authority::Server);
+      .field("nameInHud", FieldKind::Bool, Priority::Med, Authority::Server)
+      // The rope tying it to a point in the world (npc.hpp NpcTether).
+      .field("tether", FieldKind::Str, Priority::Low, Authority::Server);
   // A stack of items lying in the world (kcd2s/integration/ground_items.hpp).
   s.define("NetworkGroundItem")
       .field("position", FieldKind::Vec3, Priority::High, Authority::Server)

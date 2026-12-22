@@ -49,6 +49,7 @@ const {
 const { Inventory, propsOf } = require('../inventory/inventories.cjs');
 const { MAX_STASH_ROWS } = require('../stash/stashes.cjs');
 const { damageOf } = require('../combat/player_damage.cjs');
+const { tetherOf, tetherField } = require('../props/lead_rope.cjs');
 const { AnimalPopulation } = require('../animals/population.cjs');
 const {
   GLOBAL_WORLD,
@@ -598,6 +599,17 @@ class Npcs {
       set nameShown(value) {
         registry.setNameShown(this, booleanOf(value, 'Npc.nameShown'));
       }
+      // The rope tying it to a point in the world (setTether): { at, position, length }, or null.
+      get tether() {
+        const tether = this[npcState].tether;
+        return tether ? { ...tether, position: { ...tether.position } } : null;
+      }
+      // Ties it (an animal at a post, a cow at the butcher's block) with a rope from its head (or
+      // the joint `at`) to a point in the world, which every client draws like a lead rope; null
+      // unties it. Drawing only: freeze it or give it orders to keep it there.
+      setTether(point, options) {
+        registry.setTether(this, point === null ? null : tetherOf(point, options, 'Npc.setTether'));
+      }
       get frozen() {
         return this[npcState].frozen;
       }
@@ -1045,6 +1057,7 @@ class Npcs {
       interactable,
       nameShown,
       nameInHud: true,
+      tether: null,
       brain,
       targetable,
       attackable,
@@ -1663,6 +1676,17 @@ class Npcs {
     }
     npc[npcState].nameShown = shown;
     this.sendNameShown(npc);
+  }
+
+  // Npc.setTether: { op: 'npcTether', id, tether }, the field's text, '' for none.
+  setTether(npc, tether) {
+    this.requireLive(npc);
+    npc[npcState].tether = tether;
+    this.host.bridge.send({
+      op: 'npcTether',
+      id: npc.id,
+      tether: tether ? tetherField(tether) : '',
+    });
   }
 
   sendNameShown(npc) {
