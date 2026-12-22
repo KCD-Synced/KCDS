@@ -896,7 +896,7 @@
       }
     },
     "moveTo": {
-      "summary": "Walks to a position, with `speed` 'walk', 'jog' or 'run', and `radius`.",
+      "summary": "Walks to a position, with `speed` 'walk', 'jog' or 'run', and `radius`. The way is planned on the game's navmesh and walked in short legs; when the navmesh does not lead all the way to the position, the NPC walks to where the way ends nearest it and npcIntentDone reports 'blocked' there, or 'reached' when that end lies within `radius`; when no way leads on from where it stands (behind a fence, a closed yard), it stays and npcIntentDone reports 'blocked' at once.",
       "example": "guard.moveTo(new kcds.math.Vector3(1660, 2150, 37), { speed: 'run', radius: 1 });",
       "exampleLua": "guard:moveTo(kcds.math.Vector3.new(1660, 2150, 37), { speed = \"run\", radius = 1 })",
       "exampleCs": "guard.MoveTo(new Vector3(1660, 2150, 37), new { speed = \"run\", radius = 1 });",

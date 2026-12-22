@@ -30,6 +30,7 @@
 #include "../../../Backend/integration/local/runtime.hpp"
 #include "kcd2s/integration/player_animation.hpp"
 #include "../replicas/motion_capture.hpp"
+#include "npc_route.hpp"
 #include "npc_walk.hpp"
 #include "combat_mode.hpp"
 
@@ -166,6 +167,12 @@ struct NativeNpc {
   core::Vec3 walk_goal{};
   bool walk_goal_set{};
   bool detouring{};
+  // A moveTo's way as KCDS planned it on the navmesh (npc_route.hpp): the ends of its legs and the
+  // one walked now; empty when the game's movement plans the whole walk itself.
+  std::vector<kcds::runtime::npcs::route::Point> route;
+  std::size_t route_at{};
+  // The route ends short of the goal (no way leads there): its end is reported blocked.
+  bool route_short{};
   double next_avoid{};
   // When the order's walk began (-1: just given, taken on the next look) and the last way around
   // another body began (tick_npc_avoid).

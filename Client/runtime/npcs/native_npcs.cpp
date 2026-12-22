@@ -43,6 +43,7 @@
 #include "../riding/native_horses.hpp"
 #include "../riding/trample.hpp"
 #include "../world/navmesh_holes.hpp"
+#include "../world/navmesh_paths.hpp"
 #include "MinHook.h"
 #include "kcd2s/bridge/sigscan.hpp"
 #include "kcd2s/integration/animation_props.hpp"
@@ -1049,6 +1050,98 @@ bool order_holds_brain(const kcds::runtime::npcs::walk::Order& order) {
          order.kind == "patrol";
 }
 
+// Where the order's walk goes now: the end of the leg walked when KCDS planned its way, else its
+// goal.
+core::Vec3 walk_target(const NativeNpc& npc) {
+  if (npc.route_at < npc.route.size()) {
+    const auto& leg = npc.route[npc.route_at];
+    return core::Vec3{leg.x, leg.y, leg.z};
+  }
+  return npc.walk_goal;
+}
+
+// The body walks on to the next leg of its route, from where it stands. False when the game
+// refused the walk (the route is then left as it was) or no leg is left.
+bool walk_next_leg(core::EntityId id, NativeNpc& npc, void* entity) {
+  namespace walk = kcds::runtime::npcs::walk;
+  if (npc.route_at + 1 >= npc.route.size()) {
+    return false;
+  }
+  const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+  const float from[3] = {tm[3], tm[7], tm[11]};
+  const auto& leg = npc.route[npc.route_at + 1];
+  const float to[3] = {leg.x, leg.y, leg.z};
+  if (!walk::walk_to(entity, id, npc.order.sequence, from, to, npc.order.speed)) {
+    return false;
+  }
+  ++npc.route_at;
+  return true;
+}
+
+// A moveTo's way planned on the navmesh (npc_route.hpp): its legs into npc.route, and
+// npc.route_short when it ends short of the goal (the walk then ends blocked at its end). False
+// when no way leads from where the body stands (it stays, the walk ends blocked); true with the
+// route left empty when the navmesh is not known here (no navmesh, the body off it): the game's
+// movement then plans the whole walk, as before.
+bool plan_route(core::EntityId id, NativeNpc& npc, const float from[3], const float goal[3]) {
+  namespace paths = kcds::runtime::world::navmesh_paths;
+  namespace route = kcds::runtime::npcs::route;
+  npc.route.clear();
+  npc.route_at = 0;
+  npc.route_short = false;
+  const auto search_began = std::chrono::steady_clock::now();
+  const paths::Path path = paths::find(from, goal);
+  const double search_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - search_began)
+          .count();
+  if (path.status == paths::Path::Status::NoNavmesh ||
+      path.status == paths::Path::Status::StartOff) {
+    log("NPC order npc=%u moveTo: no navmesh known under the body (status %d), the game plans it",
+        id, int(path.status));
+    return true;
+  }
+  route::Planned planned;
+  planned.reaches = path.reaches;
+  planned.complete = path.complete;
+  for (std::size_t at = 0; at + 2 < path.points.size(); at += 3) {
+    planned.points.push_back(
+        route::Point{path.points[at], path.points[at + 1], path.points[at + 2]});
+  }
+  const route::Point target{goal[0], goal[1], goal[2]};
+  const float length = route::length_of(planned.points);
+  const float end_gap =
+      planned.points.empty()
+          ? route::ground_distance(route::Point{from[0], from[1], from[2]}, target)
+          : route::ground_distance(planned.points.back(), target);
+  const route::Plan plan = path.status == paths::Path::Status::Found
+                               ? route::plan_of(planned, target, npc.order.radius)
+                               : route::Plan::Stay;
+  if (plan == route::Plan::Stay) {
+    log("NPC order npc=%u moveTo to (%.2f %.2f %.2f) from (%.2f %.2f %.2f): no way leads there "
+        "(status %d, %zu corner(s), %.1f m, ends %.1f m from it, reaches=%d complete=%d, %d "
+        "nodes searched in %.1f ms, flags 0x%02x); stays, reported blocked",
+        id, goal[0], goal[1], goal[2], from[0], from[1], from[2], int(path.status),
+        planned.points.size(), length, end_gap, int(planned.reaches), int(planned.complete),
+        path.iterations, search_ms, unsigned(path.detail));
+    return false;
+  }
+  npc.route = route::legs_of(planned.points);
+  npc.route_at = route::first_leg(npc.route, route::Point{from[0], from[1], from[2]},
+                                  route::handover_for(npc.order.speed));
+  npc.route_short = plan == route::Plan::Short;
+  log("NPC order npc=%u moveTo: way of %zu corner(s), %.1f m, in %zu leg(s), %d nodes searched in "
+      "%.1f ms%s",
+      id, planned.points.size(), length, npc.route.size(), path.iterations, search_ms,
+      npc.route_short ? ", ends short of the goal (blocked there)" : "");
+  if (npc.route_short) {
+    log("NPC order npc=%u moveTo to (%.2f %.2f %.2f): the way ends %.1f m from it (reaches=%d "
+        "complete=%d, flags 0x%02x)",
+        id, goal[0], goal[1], goal[2], end_gap, int(planned.reaches), int(planned.complete),
+        unsigned(path.detail));
+  }
+  return true;
+}
+
 // Carries out the resource's order on the simulator's body (npc.hpp NpcIntent): a moveTo walks
 // it there on the game's navmesh, any other order stops its walk. The orders the body does not
 // carry out yet (patrol, follow, flee, lookAt, attack) are logged.
@@ -1067,6 +1160,9 @@ void apply_npc_intent(core::EntityId id, NativeNpc& npc, void* entity, const std
   npc.gliding = false;
   npc.walk_goal_set = false;
   npc.detouring = false;
+  npc.route.clear();
+  npc.route_at = 0;
+  npc.route_short = false;
   npc.order = walk::Order{};
   npc.following = false;
   npc.caught_up = false;
@@ -1150,7 +1246,19 @@ void apply_npc_intent(core::EntityId id, NativeNpc& npc, void* entity, const std
   npc.detouring = false;
   npc.walk_started_at = -1.0;
   npc.stall_since = -1.0;
-  const bool started = move_body(id, npc, entity, from, destination, order.speed);
+  if (order.kind == "moveTo" && !npc.kinematic && !plan_route(id, npc, from, destination)) {
+    walk::stop(entity);
+    npc.walk_goal_set = false;
+    send_npc_intent_done(id, npc.epoch, order.sequence, integration::kNpcIntentBlocked);
+    return;
+  }
+  float first[3] = {destination[0], destination[1], destination[2]};
+  if (npc.route_at < npc.route.size()) {
+    first[0] = npc.route[npc.route_at].x;
+    first[1] = npc.route[npc.route_at].y;
+    first[2] = npc.route[npc.route_at].z;
+  }
+  const bool started = move_body(id, npc, entity, from, first, order.speed);
   const char* how = npc.kinematic ? "glides" : "walks";
   log("NPC order npc=%u %s to (%.2f %.2f %.2f) speed=%d %s", id, order.kind.c_str(), destination[0],
       destination[1], destination[2], order.speed, started ? how : "refused by the game");
@@ -1691,8 +1799,9 @@ void tick_npc_avoid(const Entities& entities, core::EntityId id, NativeNpc& npc,
   }
   const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
   const float here[3] = {tm[3], tm[7], tm[11]};
-  const float gx = npc.walk_goal.x - here[0];
-  const float gy = npc.walk_goal.y - here[1];
+  const core::Vec3 target = walk_target(npc);
+  const float gx = target.x - here[0];
+  const float gy = target.y - here[1];
   const float left = std::sqrt(gx * gx + gy * gy);
   if (left < 1.0f) {
     return;
@@ -1740,6 +1849,22 @@ void tick_npc_avoid(const Entities& entities, core::EntityId id, NativeNpc& npc,
     }
     return;
   }
+}
+
+// A moveTo walked leg by leg (npc_route.hpp): near the end of its leg the body is given the next,
+// so it walks on without stopping; the last leg's end is reported as the game reports it.
+void tick_npc_route(core::EntityId id, NativeNpc& npc, void* entity) {
+  namespace route = kcds::runtime::npcs::route;
+  if (npc.order.kind != "moveTo" || !npc.walk_goal_set || npc.kinematic || npc.detouring ||
+      !npc.authority || npc.route.empty()) {
+    return;
+  }
+  const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+  if (!route::hand_over(npc.route, npc.route_at, route::Point{tm[3], tm[7], tm[11]},
+                        route::handover_for(npc.order.speed))) {
+    return;
+  }
+  walk_next_leg(id, npc, entity);
 }
 
 // A follow on the simulator's body: twice a second, while the target is farther than `radius`,
@@ -2357,8 +2482,25 @@ void report_finished_walks(void* entity_system, double now) {
       if (void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr) {
         const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
         const float from[3] = {tm[3], tm[7], tm[11]};
-        const float goal[3] = {npc.walk_goal.x, npc.walk_goal.y, npc.walk_goal.z};
+        const core::Vec3 target = walk_target(npc);
+        const float goal[3] = {target.x, target.y, target.z};
         if (walk::walk_to(entity, done.npc, done.sequence, from, goal, npc.order.speed)) {
+          continue;
+        }
+      }
+    }
+    // A leg of a planned route ended at its end: on to the next (tick_npc_route). Only when the
+    // body stands at the end of the leg it walks now: the end of one already handed over does not
+    // skip the next.
+    if (done.status == walk::kWalkReached && npc.order.kind == "moveTo" &&
+        npc.order.sequence == done.sequence && npc.route_at + 1 < npc.route.size()) {
+      if (void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr) {
+        namespace route = kcds::runtime::npcs::route;
+        const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+        const bool at_leg_end =
+            route::ground_distance(route::Point{tm[3], tm[7], tm[11]}, npc.route[npc.route_at]) <=
+            route::handover_for(npc.order.speed) + route::kLegEndSlack;
+        if (!at_leg_end || walk_next_leg(done.npc, npc, entity)) {
           continue;
         }
       }
@@ -2369,9 +2511,16 @@ void report_finished_walks(void* entity_system, double now) {
       npc.fight_walking = false;
       continue;
     }
-    const auto status = done.status == walk::kWalkReached  ? integration::kNpcIntentReached
-                        : done.status == walk::kWalkNoPath ? integration::kNpcIntentFailed
-                                                           : integration::kNpcIntentBlocked;
+    auto status = done.status == walk::kWalkReached  ? integration::kNpcIntentReached
+                  : done.status == walk::kWalkNoPath ? integration::kNpcIntentFailed
+                                                     : integration::kNpcIntentBlocked;
+    // A planned way that ends short of the goal: at its end the walk is blocked, not arrived.
+    if (status == integration::kNpcIntentReached && npc.route_short && npc.order.kind == "moveTo" &&
+        npc.order.sequence == done.sequence) {
+      status = integration::kNpcIntentBlocked;
+      log("NPC walk npc=%u order=%u: at the end of its way, short of the goal: blocked", done.npc,
+          done.sequence);
+    }
     send_npc_intent_done(done.npc, npc.epoch, done.sequence, status);
   }
 }
@@ -3054,6 +3203,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       if (entity && alive) {
         tick_npc_follow(entities, id, npc, entity, now);
         tick_npc_avoid(entities, id, npc, entity, now);
+        tick_npc_route(id, npc, entity);
         tick_npc_stall(id, npc, entity, now);
         tick_npc_glide(id, npc, entity, now);
         if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,

@@ -36,6 +36,13 @@ struct Path {
   Status status = Status::Failed;
   // Whether the path ends at the goal (else it ends where the navmesh comes nearest to it).
   bool reaches = false;
+  // False when the search ran out of nodes or room for polygons: a path that does not reach the
+  // goal then says nothing about whether it can be reached.
+  bool complete = true;
+  // The search's iterations (one node each) and Detour's detail flags of its end (0x20 out of
+  // nodes, 0x40 partial: the goal not reached), for the log.
+  int iterations = 0;
+  std::uint32_t detail = 0;
   // The way from the start to its end: x, y, z each, at most kMostPoints.
   std::vector<float> points;
 };
