@@ -3,6 +3,8 @@
 
 #include "trample.hpp"
 
+#include "ragdoll_pose.hpp"
+
 #include "../core/game_layouts.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -21,6 +23,7 @@
 namespace kcds::game_client {
 
 namespace integration = kcd2s::integration;
+namespace ragdoll_pose = kcds::runtime::ragdoll_pose;
 
 // Horse trample: the engine id of the horse the local player rides while this
 // client simulates it (0 otherwise), set by the horse tick; and the last relay per victim.
@@ -316,10 +319,13 @@ bool set_physics_profile(void* actor, PhysicsProfile profile) {
 // face down for the owner, sitting on the rider's client). While the owner is a ragdoll (an
 // articulated physical entity) its client sends the position and rotation of every physics part
 // relative to the entity (pe_params_part, read with GetParams); the replica's parts are set to
-// them (SetParams), with its owner's position and rotation.
-// entity vfunc 632 is its physical entity; physical entity vtable [1] GetType (articulated 6),
-// [4] SetParams (CPhysicalEntity::SetParams), [5] GetParams (type 6 copies
-// part pos +16, q +28, scale +44); builds a pe_params_part (160 bytes, unused marks).
+// them (SetParams), with its owner's position and rotation. The pose's forms are
+// ragdoll_pose.hpp's. entity vfunc 632 is its physical entity; physical entity vtable [1] GetType
+// (articulated 6), [4] SetParams (CPhysicalEntity::SetParams), [5] GetParams (type 6 copies part
+// pos +16, q +28, scale +44); builds a pe_params_part (160 bytes, unused marks). GetParams of a
+// part by its index (+ 8) also writes the part's id (+ 4); SetParams with the index left unused
+// finds the part by that id (CArticulatedEntity::SetParams looks it up among its parts, and sets
+// nothing when the body has no such part).
 PartParamsInit native_part_params_init = nullptr;
 constexpr std::size_t kEntityPhysics = 632 / sizeof(void*);
 constexpr std::size_t kPhysicsGetType = 1;
@@ -327,10 +333,11 @@ constexpr std::size_t kPhysicsSetParams = 4;
 constexpr std::size_t kPhysicsGetParams = 5;
 constexpr int kPhysicsArticulated = 6;
 constexpr std::size_t kPartParamsSize = 160;
+constexpr std::size_t kPartParamsId = 4;
 constexpr std::size_t kPartParamsIndex = 8;
 constexpr std::size_t kPartParamsTransform = 16;
 constexpr unsigned kRagdollPartsMax = 48;
-constexpr char kRagdollPoseTag[] = "KSR1";
+static_assert(kPartTransformSize == ragdoll_pose::kTransformSize);
 
 void* articulated_physics(void* entity) {
   void* physics =
@@ -342,12 +349,13 @@ void* articulated_physics(void* entity) {
   return physics;
 }
 
-std::string capture_ragdoll_pose(void* entity) {
+std::string capture_ragdoll_pose(void* entity, bool by_part_id) {
   void* physics = native_part_params_init ? articulated_physics(entity) : nullptr;
   if (!physics) {
     return {};
   }
-  std::string pose = kRagdollPoseTag;
+  const auto form = by_part_id ? ragdoll_pose::Form::ById : ragdoll_pose::Form::ByOrder;
+  std::string pose = ragdoll_pose::begin(form);
   for (unsigned part = 0; part < kRagdollPartsMax; ++part) {
     alignas(16) std::uint8_t params[kPartParamsSize] = {};
     native_part_params_init(params);
@@ -355,32 +363,36 @@ std::string capture_ragdoll_pose(void* entity) {
     if (!slot<int(__fastcall*)(void*, void*)>(physics, kPhysicsGetParams)(physics, params)) {
       break;
     }
-    pose.append(reinterpret_cast<const char*>(params + kPartParamsTransform), kPartTransformSize);
+    std::int32_t id = 0;
+    std::memcpy(&id, params + kPartParamsId, sizeof(id));
+    ragdoll_pose::append(pose, form, id, params + kPartParamsTransform);
   }
-  return pose.size() > sizeof(kRagdollPoseTag) - 1 ? pose : std::string{};
+  return ragdoll_pose::form_of(pose) != ragdoll_pose::Form::Invalid ? pose : std::string{};
 }
 
 bool valid_ragdoll_pose(const std::string& pose) {
-  const std::size_t tag = sizeof(kRagdollPoseTag) - 1;
-  return pose.size() > tag && pose.compare(0, tag, kRagdollPoseTag) == 0 &&
-         (pose.size() - tag) % kPartTransformSize == 0;
+  return ragdoll_pose::form_of(pose) != ragdoll_pose::Form::Invalid;
 }
 
-// Returns the number of parts set.
+// Returns the number of parts set. A pose by part id sets each part the body has by its id (the
+// index left unused); a pose by order sets the body's parts in order.
 unsigned apply_ragdoll_pose(void* entity, const std::string& pose) {
   void* physics = native_part_params_init ? articulated_physics(entity) : nullptr;
   if (!physics || !valid_ragdoll_pose(pose)) {
     return 0;
   }
-  const std::size_t tag = sizeof(kRagdollPoseTag) - 1;
-  const unsigned parts = unsigned((pose.size() - tag) / kPartTransformSize);
+  const unsigned parts = ragdoll_pose::part_count(pose);
   unsigned set = 0;
-  for (unsigned part = 0; part < parts; ++part) {
+  for (unsigned index = 0; index < parts; ++index) {
+    ragdoll_pose::Part part;
+    if (!ragdoll_pose::part_at(pose, index, part)) {
+      break;
+    }
     alignas(16) std::uint8_t params[kPartParamsSize] = {};
     native_part_params_init(params);
-    std::memcpy(params + kPartParamsIndex, &part, sizeof(part));
-    std::memcpy(params + kPartParamsTransform, pose.data() + tag + part * kPartTransformSize,
-                kPartTransformSize);
+    std::memcpy(params + (part.by_id ? kPartParamsId : kPartParamsIndex), &part.key,
+                sizeof(part.key));
+    std::memcpy(params + kPartParamsTransform, part.transform, kPartTransformSize);
     if (slot<int(__fastcall*)(void*, void*, int)>(physics, kPhysicsSetParams)(physics, params, 0)) {
       ++set;
     }

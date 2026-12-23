@@ -155,6 +155,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES combat/refused_pair_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.owned_horse TARGET test_runtime_owned_horse
     SOURCES riding/owned_horse_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.ragdoll_pose TARGET test_runtime_ragdoll_pose
+    SOURCES riding/ragdoll_pose_test.cpp)
+  kcd2s_add_test(NAME runtime.dead_body TARGET test_runtime_dead_body
+    SOURCES npcs/dead_body_test.cpp)
   kcd2s_add_test(NAME runtime.dodges TARGET test_runtime_dodges
     SOURCES combat/dodges_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.priced_hits TARGET test_runtime_priced_hits
