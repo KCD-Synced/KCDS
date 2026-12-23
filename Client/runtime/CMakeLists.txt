@@ -153,6 +153,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES combat/held_attack_presses_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.refused_pair TARGET test_runtime_refused_pair
     SOURCES combat/refused_pair_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.reaction_return TARGET test_runtime_reaction_return
+    SOURCES combat/reaction_return_test.cpp)
   kcd2s_add_test(NAME runtime.owned_horse TARGET test_runtime_owned_horse
     SOURCES riding/owned_horse_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.dodges TARGET test_runtime_dodges
