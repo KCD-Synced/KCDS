@@ -29,10 +29,15 @@ public static class World
     /// by its mesh, or at a position. A player aiming at it within `radius` metres sees the hint, and
     /// using it runs your handler. It returns an object with setEnabled, setText, setPlayers, where
     /// null means everyone, and remove. A resource's interactions end when it stops. Several on one
-    /// target show together, one per key, as the game shows "E talk, R pickpocket" on its people. A
-    /// player's game gets at most 255 of the interactions they can see: when there are more, the 255
-    /// nearest to them, picked again every second as they move (one on a level entity, whose place the
-    /// server does not know, comes after those whose place it knows). (Server only.)
+    /// target show together, one per key, as the game shows "E talk, R pickpocket" on its people. Press
+    /// interactions that meet on one key, on that target or on another the player aims at with it, show
+    /// as a choice on the key's hint, as an ActionMenu does: "Load · [Unload] · Lock", the mouse wheel
+    /// moves the mark and the key's press uses the marked one, at most 6, that target's first, then in
+    /// the order they were added. A hold interaction keeps a hint of its own, and an ActionHint of a
+    /// client resource on the same key takes the key instead. A player's game gets at most 255 of the
+    /// interactions they can see: when there are more, the 255 nearest to them, picked again every
+    /// second as they move (one on a level entity, whose place the server does not know, comes after
+    /// those whose place it knows). (Server only.)
     /// </summary>
     /// <param name="options">`entity`, a level entity's name, a Player, an Npc, a Horse, a Prop or a Cart (its body: the hint shows beside the cart's own), or `position`; `text`, one line; `radius`, metres, default 2; `key`, an ActionHint key, default 'primary_action', where 'script_action' is KCDS's free key, U; `mode`, 'press' or 'hold', with `holdDuration`, seconds, default 1; `targetRadius` and `targetHeight`, the aimed cylinder for targets with no box, default 0.6 and 1.8.</param>
     /// <param name="handler">(player, interaction) =&gt; void, run when a player uses it.</param>

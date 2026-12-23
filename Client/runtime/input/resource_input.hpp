@@ -43,6 +43,10 @@ bool key_down(const std::string& name);
 bool controls_disabled();
 bool controls_cursor();
 
+// Whether an ActionMenu is open in the resource runtime, which then takes the mouse wheel (its
+// notches go to the runtime). Any thread.
+bool wheel_wanted_by_runtime();
+
 // Whether a resource holds this game action off (Controls.blockAction). Any thread.
 bool action_disabled(const char* action);
 

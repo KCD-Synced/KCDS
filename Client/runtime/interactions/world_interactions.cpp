@@ -3,12 +3,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <mutex>
 #include <string>
 #include <utility>
 
 #include "../action_hints/resource_action_hints.hpp"
+#include "../chat/chat_overlay.hpp"
+#include "../input/resource_input.hpp"
 #include "../physics/line_of_sight.hpp"
+#include "interaction_menu.hpp"
 
 namespace kcds::runtime::interactions {
 namespace {
@@ -17,7 +21,7 @@ using kcd2s::integration::Interaction;
 using kcd2s::integration::kInteractionKeys;
 
 // The engine hints' ids (negative: the client's own): the interactions on the aimed target show
-// together, each with its key, at most this many.
+// together, one hint for each key and mode, at most this many.
 constexpr std::int64_t kInteractionHints[] = {-60, -64, -65, -66};
 constexpr std::size_t kHintsAtOnce = sizeof(kInteractionHints) / sizeof(kInteractionHints[0]);
 // Two positions within this many metres are one target.
@@ -50,11 +54,16 @@ using LocalBounds = void(__fastcall*)(void* render, float* bounds);
 Natives natives;
 Logger log_line = nullptr;
 std::vector<Interaction> interactions;
-// The interaction whose hint shows first, 0 for none, the interactions shown with it, and when the
-// camera last aimed at it.
+// The interaction whose hint shows first, 0 for none, and when the camera last aimed at it.
 std::uint32_t shown = 0;
-std::vector<std::uint32_t> shown_group;
 std::chrono::steady_clock::time_point shown_aimed;
+// When the camera last aimed at each interaction, by its id.
+std::map<std::uint32_t, std::chrono::steady_clock::time_point> last_aimed;
+// While a choice shows, the wheel is its own (turn_wheel), and the part of a notch turned since
+// the last whole one (a fine-step wheel).
+bool wheel_taken = false;
+int wheel_rest = 0;
+constexpr int kWheelNotch = 120;
 std::mutex fired_mutex;
 std::vector<std::uint32_t> fired;
 
@@ -233,17 +242,77 @@ float aimed_at(const Ray& ray, const Interaction& interaction, float scene_hit) 
   return aim_at_cylinder(ray, base, interaction, hit);
 }
 
+// The interactions shown on one hint (shown_slots[k] draws on kInteractionHints[k]).
+struct ShownSlot {
+  menu::Slot slot;
+  // The entry the choice marks, for a slot of two or more.
+  std::size_t marked = 0;
+};
+std::vector<ShownSlot> shown_slots;
+// The slots shown before the server's new list took them away: their marks, for the next show.
+std::vector<ShownSlot> remembered_slots;
+
+const Interaction* find_interaction(std::uint32_t id) {
+  for (const Interaction& interaction : interactions) {
+    if (interaction.id == id) {
+      return &interaction;
+    }
+  }
+  return nullptr;
+}
+
+// Logs and records a use of the interaction, for the server.
+void use(std::uint32_t id) {
+  if (log_line) {
+    log_line("INTERACTION used id=%u", id);
+  }
+  std::lock_guard<std::mutex> lock(fired_mutex);
+  if (fired.size() < 16) {
+    fired.push_back(id);
+  }
+}
+
+// Draws shown_slots[slot_index] on its hint: one interaction's own text, or the choice's line;
+// its press uses the marked interaction.
+void put_slot(std::size_t slot_index) {
+  const ShownSlot& shown_slot = shown_slots[slot_index];
+  std::vector<std::string> texts;
+  const Interaction* marked = nullptr;
+  for (std::size_t k = 0; k < shown_slot.slot.ids.size(); ++k) {
+    const Interaction* interaction = find_interaction(shown_slot.slot.ids[k]);
+    texts.push_back(interaction ? interaction->text : std::string());
+    if (k == shown_slot.marked) {
+      marked = interaction;
+    }
+  }
+  if (!marked) {
+    action_hints::clear_engine_hint(kInteractionHints[slot_index]);
+    return;
+  }
+  action_hints::EngineHint hint;
+  hint.id = kInteractionHints[slot_index];
+  hint.key = kInteractionKeys[shown_slot.slot.key];
+  hint.text = menu::line(texts, shown_slot.marked);
+  hint.hold = marked->hold;
+  hint.hold_seconds = marked->hold_seconds;
+  const std::uint32_t id = marked->id;
+  hint.on_fire = [id] { use(id); };
+  action_hints::set_engine_hint(hint);
+}
+
 void withdraw() {
-  if (shown) {
-    for (std::size_t k = 0; k < shown_group.size(); ++k) {
+  if (!shown_slots.empty()) {
+    for (std::size_t k = 0; k < shown_slots.size(); ++k) {
       action_hints::clear_engine_hint(kInteractionHints[k]);
     }
     if (log_line) {
       log_line("INTERACTION hint %u withdrawn", shown);
     }
-    shown = 0;
-    shown_group.clear();
   }
+  shown = 0;
+  shown_slots.clear();
+  wheel_taken = false;
+  wheel_rest = 0;
 }
 
 // Whether two interactions are on one target: the same body, the same level entity, or the same
@@ -260,45 +329,88 @@ bool same_target(const Interaction& a, const Interaction& b) {
          std::fabs(a.position.z - b.position.z) <= kSamePlace;
 }
 
-void show_one(std::size_t slot_index, const Interaction& interaction) {
-  action_hints::EngineHint hint;
-  hint.id = kInteractionHints[slot_index];
-  hint.key = kInteractionKeys[interaction.key];
-  hint.text = interaction.text;
-  hint.hold = interaction.hold;
-  hint.hold_seconds = interaction.hold_seconds;
-  const std::uint32_t id = interaction.id;
-  hint.on_fire = [id] {
-    if (log_line) {
-      log_line("INTERACTION used id=%u", id);
+// The mark a slot had among these, matched by its key and mode; 0 when it had none.
+std::size_t mark_from(const std::vector<ShownSlot>& before, const menu::Slot& slot) {
+  for (const ShownSlot& old : before) {
+    if (old.slot.key == slot.key && old.slot.hold == slot.hold) {
+      return menu::keep_mark(old.slot.ids, old.marked, slot.ids);
     }
-    std::lock_guard<std::mutex> lock(fired_mutex);
-    if (fired.size() < 16) {
-      fired.push_back(id);
-    }
-  };
-  action_hints::set_engine_hint(hint);
-  if (log_line) {
-    log_line("INTERACTION hint %u shown", id);
   }
+  return 0;
 }
 
-// Shows the hints of these interactions (one target's, the first the nearest) in place of the
-// ones shown.
-void show(const std::vector<const Interaction*>& group) {
-  std::vector<std::uint32_t> ids;
-  for (const Interaction* interaction : group) {
-    ids.push_back(interaction->id);
+// Shows these slots (best's target first) in place of the ones shown. A choice keeps its mark
+// on the interaction it marked while that one is still in it.
+void show(std::uint32_t best, const std::vector<menu::Slot>& slots) {
+  bool same = slots.size() == shown_slots.size();
+  for (std::size_t k = 0; same && k < slots.size(); ++k) {
+    same = slots[k] == shown_slots[k].slot;
   }
-  if (ids == shown_group) {
+  if (same) {
+    shown = best;
     return;
   }
-  withdraw();
-  for (std::size_t k = 0; k < group.size(); ++k) {
-    show_one(k, *group[k]);
+  const std::vector<ShownSlot> before = shown_slots.empty() ? remembered_slots : shown_slots;
+  remembered_slots.clear();
+  const bool had_choice = wheel_taken;
+  // A hint that goes, or that changes its key or mode, is taken away first (with any hold on it).
+  for (std::size_t k = 0; k < shown_slots.size(); ++k) {
+    const bool kept = k < slots.size() && slots[k].key == shown_slots[k].slot.key &&
+                      slots[k].hold == shown_slots[k].slot.hold;
+    if (!kept) {
+      action_hints::clear_engine_hint(kInteractionHints[k]);
+    }
   }
-  shown = ids.front();
-  shown_group = std::move(ids);
+  shown_slots.clear();
+  bool choice = false;
+  for (const menu::Slot& slot : slots) {
+    shown_slots.push_back(ShownSlot{slot, mark_from(before, slot)});
+    choice = choice || slot.ids.size() > 1;
+  }
+  for (std::size_t k = 0; k < shown_slots.size(); ++k) {
+    put_slot(k);
+  }
+  if (choice && !had_choice) {
+    // The wheel turned before the choice showed is not the choice's.
+    kcd2s::native_chat::take_wheel();
+    wheel_rest = 0;
+  }
+  wheel_taken = choice;
+  if (log_line && best != shown) {
+    log_line("INTERACTION hint %u shown", best);
+  }
+  if (log_line && choice) {
+    for (const ShownSlot& shown_slot : shown_slots) {
+      if (shown_slot.slot.ids.size() > 1) {
+        log_line("INTERACTION choice of %zu on %s", shown_slot.slot.ids.size(),
+                 kInteractionKeys[shown_slot.slot.key]);
+      }
+    }
+  }
+  shown = best;
+}
+
+// The mouse wheel moves the mark of the first choice shown, while no ActionMenu of a resource
+// has it (a resource's menu keeps the wheel; this choice then uses its marked entry).
+void turn_wheel() {
+  if (!wheel_taken || input::wheel_wanted_by_runtime()) {
+    wheel_rest = 0;
+    return;
+  }
+  const int turned = wheel_rest + kcd2s::native_chat::take_wheel();
+  const int notches = turned / kWheelNotch;
+  wheel_rest = turned - notches * kWheelNotch;
+  if (notches == 0) {
+    return;
+  }
+  for (std::size_t k = 0; k < shown_slots.size(); ++k) {
+    ShownSlot& shown_slot = shown_slots[k];
+    if (shown_slot.slot.ids.size() > 1) {
+      shown_slot.marked = menu::turn(shown_slot.marked, shown_slot.slot.ids.size(), notches);
+      put_slot(k);
+      return;
+    }
+  }
 }
 
 }  // namespace
@@ -309,9 +421,14 @@ void install(const Natives& given, Logger logger) {
 }
 
 void set_list(std::vector<Interaction> list) {
+  // The choices' marks stay for the hints the new list shows again.
+  if (!shown_slots.empty()) {
+    remembered_slots = shown_slots;
+  }
   interactions = std::move(list);
   // A hint whose interaction is gone or changed goes; the next frame shows it again when it fits.
   withdraw();
+  last_aimed.clear();
   if (log_line) {
     log_line("INTERACTION list of %zu", interactions.size());
   }
@@ -334,6 +451,7 @@ void frame(const float* view, bool allowed) {
   for (float& component : ray.direction) {
     component /= length;
   }
+  const auto now = std::chrono::steady_clock::now();
   const Interaction* best = nullptr;
   float best_t = 1e9f;
   const Interaction* current = nullptr;
@@ -362,6 +480,7 @@ void frame(const float* view, bool allowed) {
       continue;
     }
     aimed.push_back(&interaction);
+    last_aimed[interaction.id] = now;
     if (interaction.id == shown) {
       current = &interaction;
       current_t = t;
@@ -371,27 +490,46 @@ void frame(const float* view, bool allowed) {
       best_t = t;
     }
   }
-  const auto now = std::chrono::steady_clock::now();
   // The shown target keeps its place unless another is clearly nearer.
   if (current && current_t <= best_t + kHintStickiness) {
     best = current;
   }
   if (!best) {
     if (shown && now - shown_aimed < kHintHold) {
+      turn_wheel();
       return;
     }
     withdraw();
     return;
   }
-  // Every key of the target at once, the chosen one first.
-  std::vector<const Interaction*> group = {best};
-  for (const Interaction* other : aimed) {
-    if (other != best && group.size() < kHintsAtOnce && same_target(*best, *other)) {
-      group.push_back(other);
+  // A choice's entry missed for single frames (an animated target) stays in it a while, so the
+  // choice neither blinks nor loses its mark.
+  std::vector<const Interaction*> considered = aimed;
+  for (const ShownSlot& shown_slot : shown_slots) {
+    for (const std::uint32_t id : shown_slot.slot.ids) {
+      const Interaction* interaction = find_interaction(id);
+      const auto seen = last_aimed.find(id);
+      const bool lingers =
+          interaction && seen != last_aimed.end() && now - seen->second < kHintHold;
+      if (lingers &&
+          std::find(considered.begin(), considered.end(), interaction) == considered.end()) {
+        considered.push_back(interaction);
+      }
     }
   }
-  show(group);
+  // In the order they were added (the list's order), the chosen one first.
+  std::sort(considered.begin(), considered.end());
+  std::vector<menu::Candidate> candidates = {
+      menu::Candidate{best->id, best->key, best->hold, true}};
+  for (const Interaction* other : considered) {
+    if (other != best) {
+      candidates.push_back(
+          menu::Candidate{other->id, other->key, other->hold, same_target(*best, *other)});
+    }
+  }
+  show(best->id, menu::arrange(candidates, kHintsAtOnce));
   shown_aimed = now;
+  turn_wheel();
 }
 
 std::vector<std::uint32_t> take_fired() {
