@@ -526,7 +526,10 @@ public static class Hud
     /// Changes the stats on the character panel of the inventory. The panel shows each stat in a fixed
     /// place with its own icon. `hide` takes a stat off the panel, icon and all, and the stats below it
     /// in its column move up, and `set` shows your label and whole number in a stat's place instead of
-    /// the game's. The stat names are 'lvl' (main level), 'health', 'exhaust' (energy), 'hunger'
+    /// the game's, and with `icon` your picture in the row's icon (a .dds your resource ships, 64 by 64
+    /// as the game's stat icons, or an img:// or imgps:// address of the game's files; the game's own
+    /// icon comes back when a row has none). Icons are for the panel only: the Player screen's list has
+    /// none. The stat names are 'lvl' (main level), 'health', 'exhaust' (energy), 'hunger'
     /// (nourishment), 'charisma', 'rsb' (speed), 'evi' (visibility), 'con' (conspicuousness), 'noi'
     /// (noise), 'strength', 'agility', 'vitality' and 'speech'; the client log lists them the first
     /// time the panel fills (`HUD character stats: the game's inventory panel rows`). The Player
@@ -537,10 +540,10 @@ public static class Hud
     /// the next time the game fills the panel or the list, which it does each time the screen opens, so
     /// call it again when a value changes. null brings the game's own panel back, as each new session
     /// does. Throws a TypeError for an unknown key, a name or label that is not text of 1 to 64
-    /// characters, or more than 64 entries in a list, and a RangeError for a value past 9999. (Client
-    /// only.)
+    /// characters, an icon that is neither a .dds nor an img:// address or one in `list`, or more than
+    /// 64 entries in a list, and a RangeError for a value past 9999. (Client only.)
     /// </summary>
-    /// <param name="rows">{ hide, set, list } or null: hide is a list of stat names, set a list of { stat, label, value }, and the optional list the Player screen's own { hide, set } or null.</param>
+    /// <param name="rows">{ hide, set, list } or null: hide is a list of stat names, set a list of { stat, label, value, icon? }, and the optional list the Player screen's own { hide, set } (without icons) or null.</param>
     /// <returns>void</returns>
     public static void SetCharacterStats(object? rows) => Sdk.Call("ui", "Hud", "setCharacterStats", rows);
 
@@ -1724,9 +1727,11 @@ public partial class NativeElement : JsObject
     /// <summary>
     /// Loads a picture or a movie into a clip of the game's screen, such as a stat row's icon. picture
     /// is a .dds your resource ships (sent and mounted as Book.image does), an img:// or imgps://
-    /// address, or a movie path in the game's archives. Returns false when the element has no such
-    /// clip. The game fills its screens each time they open, so load after nativeScreenOpened names the
-    /// screen. (Client only.)
+    /// address, or a movie path in the game's archives. Every instance of the element that has the clip
+    /// loads it; returns true when one had it, false when none has such a clip. For a stat row's icon
+    /// on the inventory's character panel, Hud.setCharacterStats with `icon` is surer: it loads the
+    /// picture on the panel the game has just filled. The game fills its screens each time they open,
+    /// so load after nativeScreenOpened names the screen. (Client only.)
     /// </summary>
     /// <param name="clip">The clip's path below the movie's _root, with dots, such as 'main.stats.soulProperties.soulProperty12.icon' (the speech row's icon on the inventory's character panel).</param>
     /// <param name="picture">A .dds your resource ships, an img:// or imgps:// address, or a movie path in the game's archives.</param>

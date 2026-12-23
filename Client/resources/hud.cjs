@@ -10,6 +10,7 @@ const NEAR_PLANE = 0.01;
 const STAT_MOST = 64;
 const STAT_LABEL_MOST = 64;
 const STAT_VALUE_MOST = 9999;
+const STAT_ICON_MOST = 1024;
 
 function statName(name) {
   return typeof name === 'string' && name.length > 0 && name.length <= STAT_LABEL_MOST;
@@ -30,7 +31,7 @@ function characterStatsOf(rows) {
       throw new TypeError(`Hud.setCharacterStats: unknown key ${key}`);
     }
   }
-  const panel = statRowsOf(rows);
+  const panel = statRowsOf(rows, true);
   if (rows.list === undefined) {
     return panel;
   }
@@ -45,11 +46,23 @@ function characterStatsOf(rows) {
       throw new TypeError(`Hud.setCharacterStats: unknown key list.${key}`);
     }
   }
-  return { ...panel, list: statRowsOf(rows.list) };
+  return { ...panel, list: statRowsOf(rows.list, false) };
 }
 
-// { hide, set } checked and copied.
-function statRowsOf(rows) {
+// A set row's icon: a .dds the resource ships, or an img:// / imgps:// address of the game's files.
+function statIcon(icon) {
+  if (typeof icon !== 'string' || icon.length === 0 || icon.length > STAT_ICON_MOST) {
+    return false;
+  }
+  if (icon.includes('..') || icon.includes('\\')) {
+    return false;
+  }
+  return /^img(ps)?:\/\/./i.test(icon) || /\.dds$/i.test(icon);
+}
+
+// { hide, set } checked and copied; a set row's `icon` only on the panel (`icons`), whose rows have
+// icons (the Player screen's list has none).
+function statRowsOf(rows, icons) {
   const hide = rows.hide ?? [];
   if (!Array.isArray(hide) || hide.length > STAT_MOST || !hide.every(statName)) {
     throw new TypeError(`Hud.setCharacterStats: hide is up to ${STAT_MOST} stat names`);
@@ -76,7 +89,35 @@ function statRowsOf(rows) {
           `Hud.setCharacterStats: a set row's value is a number up to ${STAT_VALUE_MOST}`,
         );
       }
-      return { stat, label, value: Math.trunc(value) };
+      if (row.icon === undefined || row.icon === null) {
+        return { stat, label, value: Math.trunc(value) };
+      }
+      if (!icons) {
+        throw new TypeError("Hud.setCharacterStats: an icon is for the panel's rows, not list's");
+      }
+      if (!statIcon(row.icon)) {
+        throw new TypeError(
+          "Hud.setCharacterStats: a set row's icon is a shipped .dds or an img:// address",
+        );
+      }
+      return { stat, label, value: Math.trunc(value), icon: row.icon };
+    }),
+  };
+}
+
+// The rows as the game client takes them: a set row's shipped .dds icon as the img:// address the
+// game mounts it at (as NativeElement.load does).
+function characterStatsMessage(rows, shipImage) {
+  if (rows === null || !rows.set.some((row) => row.icon !== undefined)) {
+    return rows;
+  }
+  return {
+    ...rows,
+    set: rows.set.map((row) => {
+      if (row.icon === undefined || /^img(ps)?:\/\//i.test(row.icon)) {
+        return row;
+      }
+      return { ...row, icon: `img://Libs/UI/Textures/Books/Unique/${shipImage(row.icon)}_ui.dds` };
     }),
   };
 }
@@ -285,8 +326,11 @@ class ResourceHud {
     screenSize = () => ({ width: 0, height: 0 }),
     emit = () => {},
     ask = () => null,
+    shipImage = null,
   }) {
     this.send = send;
+    // (resource, path): a .dds the resource ships mounted for the game's movies; its name.
+    this.shipImage = shipImage;
     // A synchronous request to the game client (Hud.rect reads the HUD movie).
     this.ask = ask;
     this.emit = emit;
@@ -473,9 +517,9 @@ class ResourceHud {
 
   // The inventory's character panel: the game's stats hidden, and a resource's label and value in
   // a stat's place, from the next time the game fills the panel.
-  setCharacterStats(rows) {
+  setCharacterStats(rows, sent = rows) {
     this.characterStats = rows;
-    this.send({ op: 'hudCharacterStats', rows });
+    this.send({ op: 'hudCharacterStats', rows: sent });
   }
 
   // { op: 'hudMonologueSuppressed', textKey, text }: a remark of the local character was kept
@@ -670,10 +714,17 @@ class ResourceHud {
         return hud.horseCompare;
       },
       // The inventory's character panel (KCDS addition): { hide, set } hides the game's stats
-      // named in hide and shows { stat, label, value } in a stat's place; null brings the game's
-      // own panel back. Again the game's own for each session.
+      // named in hide and shows { stat, label, value, icon } in a stat's place; null brings the
+      // game's own panel back. Again the game's own for each session.
       setCharacterStats(rows) {
-        hud.setCharacterStats(characterStatsOf(rows));
+        const checked = characterStatsOf(rows);
+        const sent = characterStatsMessage(checked, (path) => {
+          if (!hud.shipImage) {
+            throw new Error('Hud.setCharacterStats: shipped icons are not available here');
+          }
+          return hud.shipImage(owner, path);
+        });
+        hud.setCharacterStats(checked, sent);
       },
       characterStats() {
         return hud.characterStats === null ? null : JSON.parse(JSON.stringify(hud.characterStats));

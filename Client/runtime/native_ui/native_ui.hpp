@@ -179,6 +179,11 @@ struct ClipPlace {
 };
 bool element_clip(void* element, const std::string& clip, ClipPlace& out);
 bool place_element_clip(void* element, const std::string& clip, const ClipPlace& place);
+// Engine thread: the address a clip of such an element was last loaded from (its _url, as the
+// movie reports it), and a picture or movie loaded into it (loadMovie). False when the clip is not
+// there.
+bool element_clip_url(void* element, const std::string& clip, std::string& out);
+bool load_into_element_clip(void* element, const std::string& clip, const std::string& address);
 
 // Network thread: sends the answers and the element events to the runtime of session.
 void pump(const void* session, const RuntimeSender& send);

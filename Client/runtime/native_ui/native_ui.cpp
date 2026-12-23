@@ -1067,6 +1067,17 @@ sdk::Value clip_op(void* element, const sdk::Value& body) {
     }
     return invoke(target, method, field(body, "args"));
   }
+  if (action == "load") {
+    // loadMovie answers undefined, so the answer is whether the clip was there to load into
+    // (NativeElement.load answered false for every clip when it went as an invoke).
+    const std::string address = text_field(body, "address");
+    if (address.empty() || address.size() > 1024) {
+      return sdk::Value(false);
+    }
+    const sdk::Value args(sdk::Value::Array{sdk::Value(address)});
+    invoke(target, "loadMovie", &args);
+    return sdk::Value(true);
+  }
   if (action == "draw") {
     // Drawing commands run together: the pen position does not last until the next frame.
     const sdk::Value* commands = field(body, "commands");
@@ -3085,6 +3096,37 @@ bool place_element_clip(void* element, const std::string& clip, const ClipPlace&
                                         {"visible", sdk::Value(place.visible)}});
   const sdk::Value done = set_clip(element, body);
   return done.tag() == sdk::Tag::Bool && done.as_bool();
+}
+
+bool element_clip_url(void* element, const std::string& clip, std::string& out) {
+  if (!element) {
+    return false;
+  }
+  void* target = movie_clip(element, sdk::Value(sdk::Value::Map{{"clip", sdk::Value(clip)}}));
+  if (!target) {
+    return false;
+  }
+  FlashValue flash;
+  if (!slot<GetValueCall>(target, kGetMemberValue)(target, "_url", &flash)) {
+    out.clear();
+    return true;
+  }
+  const sdk::Value url = from_flash(flash);
+  out = url.tag() == sdk::Tag::Str ? url.as_str() : std::string();
+  return true;
+}
+
+bool load_into_element_clip(void* element, const std::string& clip, const std::string& address) {
+  if (!element) {
+    return false;
+  }
+  void* target = movie_clip(element, sdk::Value(sdk::Value::Map{{"clip", sdk::Value(clip)}}));
+  if (!target) {
+    return false;
+  }
+  const sdk::Value args(sdk::Value::Array{sdk::Value(address)});
+  invoke(target, "loadMovie", &args);
+  return true;
 }
 
 bool world_covered_by_screen() {

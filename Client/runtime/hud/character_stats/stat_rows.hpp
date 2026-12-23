@@ -20,6 +20,8 @@ struct StatRow {
   std::string stat;
   std::string label;
   int value = 0;
+  // The picture in the row's icon, an img:// address; empty for the game's own.
+  std::string icon;
 };
 
 struct StatRows {
@@ -84,6 +86,72 @@ inline std::string fitted_label(std::string_view label) {
     --end;
   }
   return std::string(label.substr(0, end));
+}
+
+// An icon address the panel's movie may load: an img:// or imgps:// address of the game's file
+// system (a resource's shipped picture is mounted there first), nothing that climbs out of it.
+constexpr std::size_t kMostIconBytes = 512;
+inline bool icon_address(std::string_view address) {
+  if (address.empty() || address.size() > kMostIconBytes ||
+      address.find("..") != std::string_view::npos ||
+      address.find('\\') != std::string_view::npos) {
+    return false;
+  }
+  return address.rfind("img://", 0) == 0 || address.rfind("imgps://", 0) == 0;
+}
+
+// The game's own icon of a panel clip (soulProperty<clip>, ApseCharacter.gfx LoadStatsIcons and
+// Enum.GetSoulPropertyIconName); empty for a clip of no player stat.
+inline std::string game_icon(int clip) {
+  static constexpr const char* kNames[] = {
+      "health",          "rest",  "nourishment", "charisma", "speed",    "visibility",
+      "conspicuousness", "noise", "strength",    "agility",  "vitality", "speech",
+  };
+  if (clip < 1 || clip > static_cast<int>(sizeof(kNames) / sizeof(kNames[0]))) {
+    return {};
+  }
+  return std::string("img://Libs/UI/Textures/Icons/RPG/character_") + kNames[clip - 1] +
+         "_icon.dds";
+}
+
+// Whether the clip's _url (as the movie reports it, with characters such as '_' escaped as %5F)
+// names the picture of this address, case aside.
+inline bool same_picture(std::string_view url, std::string_view address) {
+  const auto hex = [](char digit) -> int {
+    if (digit >= '0' && digit <= '9') {
+      return digit - '0';
+    }
+    if (digit >= 'a' && digit <= 'f') {
+      return digit - 'a' + 10;
+    }
+    if (digit >= 'A' && digit <= 'F') {
+      return digit - 'A' + 10;
+    }
+    return -1;
+  };
+  const auto lower = [](char letter) {
+    return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+  };
+  std::string decoded;
+  decoded.reserve(url.size());
+  for (std::size_t index = 0; index < url.size(); ++index) {
+    if (url[index] == '%' && index + 2 < url.size() && hex(url[index + 1]) >= 0 &&
+        hex(url[index + 2]) >= 0) {
+      decoded += static_cast<char>(hex(url[index + 1]) * 16 + hex(url[index + 2]));
+      index += 2;
+    } else {
+      decoded += url[index];
+    }
+  }
+  if (decoded.size() != address.size()) {
+    return false;
+  }
+  for (std::size_t index = 0; index < address.size(); ++index) {
+    if (lower(decoded[index]) != lower(address[index])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 inline int fitted_value(double value) {
