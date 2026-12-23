@@ -177,6 +177,34 @@ test('holdItem(groundItem) takes a carryable one up without asking; others are r
   assert.deepEqual(chat(), []);
 });
 
+test('a ground item destroyed while it is taken up goes from the arms, not laid again', async () => {
+  const { host, report, chat, orders } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const sack = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(sack), true);
+  sack.destroy();
+  // The client took it up all the same: it is told to let go at once.
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.deepEqual(orders().at(-1), { op: 'carryOrder', id: 7, kind: 3 });
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  report(7, { carry: '' });
+  assert.equal(GroundItem.all().length, 0);
+  assert.equal(p.heldItem, null);
+  assert.deepEqual(chat(), [`gone ${sack.id}`]);
+  // The next carry is an ordinary one again.
+  const next = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(next), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  assert.equal(GroundItem.all().length, 1);
+});
+
 test('a put-down lays a carryable ground item where the item fell', async () => {
   const { host, report, chat } = await fixture();
   const { GroundItem } = host.makeAPI();

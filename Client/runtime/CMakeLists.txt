@@ -52,6 +52,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/replica_drift_test.cpp)
   kcd2s_add_test(NAME runtime.ladder_hold TARGET test_runtime_ladder_hold
     SOURCES movement/tests/ladder_hold_test.cpp)
+  kcd2s_add_test(NAME runtime.carry_guard TARGET test_runtime_carry_guard
+    SOURCES carry/tests/carry_guard_test.cpp)
   kcd2s_add_test(NAME runtime.resources_wait TARGET test_runtime_resources_wait
     SOURCES session/tests/resources_wait_test.cpp)
   kcd2s_add_test(NAME runtime.arm_ik TARGET test_runtime_arm_ik

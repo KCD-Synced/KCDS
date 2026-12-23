@@ -80,6 +80,12 @@ struct Natives {
   // its pickable is let through, for the landing to report. An arrow's own item goes into the
   // world this way when it lands, and refused, it vanished where it hit.
   bool (*lands_as_shot)(const void* item) = nullptr;
+  // Whether a carry action of the local player holds an item (carry::holds): the game's carry
+  // reads its item while it runs, and an item taken out from under it crashed the game. Such an
+  // item is not taken away; a laid stack's is handed to the carry (carry::take_over), which takes
+  // it away once the carry is over.
+  bool (*carry_holds)(void* item) = nullptr;
+  void (*carry_take_over)(void* item) = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "../carry/carry_items.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "../inventory/kettles.hpp"
@@ -105,6 +106,13 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
   ground.place_in_world = resolve_unique(
       "PlaceItemInWorld", "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 41 8B F8 48 8B 89 98 00 00 00");
   ground.lands_as_shot = &kcds::runtime::ranged::lands_as_shot;
+  // The local player's carry (local_combat_actor: the frame's actor, none between worlds).
+  ground.carry_holds = [](void* item) {
+    return kcds::runtime::carry::holds(local_combat_actor.load(), item);
+  };
+  ground.carry_take_over = [](void* item) {
+    kcds::runtime::carry::take_over(local_combat_actor.load(), item);
+  };
   ground.hide_entity = [](std::uint32_t id, bool hidden) {
     kcds::runtime::props::entity::hide(kcds::runtime::props::entity::by_id(id), hidden);
   };

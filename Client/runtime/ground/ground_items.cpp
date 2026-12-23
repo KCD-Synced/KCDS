@@ -597,6 +597,25 @@ void watch_settling() {
   }
 }
 
+// A laid stack whose item a carry action of the local player holds (the game's own carry took it
+// up) is not taken away or laid again: the carry takes the item over, and the stack is left to it
+// as a claimed one's. True when it was.
+bool carried_away(std::uint32_t id, std::uint64_t handle, void* item) {
+  if (!natives.carry_holds || !natives.carry_take_over || !natives.carry_holds(item)) {
+    return false;
+  }
+  natives.carry_take_over(item);
+  claimed_handles.insert(handle);
+  laid.erase(id);
+  laid_as.erase(id);
+  settling.erase(id);
+  claimed.insert(id);
+  if (log_line) {
+    log_line("GROUND stack %u is carried: left to the carry", id);
+  }
+  return true;
+}
+
 }  // namespace
 
 void sync(const std::vector<Seen>& seen) {
@@ -619,6 +638,9 @@ void sync(const std::vector<Seen>& seen) {
         continue;
       }
       void* item = item_of(found->second);
+      if (item && carried_away(stack.id, found->second, item)) {
+        continue;
+      }
       if (item) {
         take_away(item);
       }
@@ -658,6 +680,10 @@ void sync(const std::vector<Seen>& seen) {
       continue;
     }
     void* item = item_of(it->second);
+    if (item && carried_away(it->first, it->second, item)) {
+      it = laid.begin();
+      continue;
+    }
     if (item) {
       take_away(item);
     }
@@ -1216,6 +1242,10 @@ void sweep_world() {
     // Not a stack of ours, nor one a carry took up: the carry's action (taking it up, putting it
     // down) looks its item up by handle as it starts, and an item taken away meanwhile crashed it.
     if (!item || !lies_in_level(item) || stack_of(item) || own_item(item)) {
+      continue;
+    }
+    // Nor one the local player's carry holds now (the game's own carry of a level's item).
+    if (natives.carry_holds && natives.carry_holds(item)) {
       continue;
     }
     // Only an item of a class among the taken ones is placed; with the level's items off, every

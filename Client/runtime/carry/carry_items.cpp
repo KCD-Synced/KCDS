@@ -4,7 +4,9 @@
 
 #include <cstring>
 #include <unordered_map>
+#include <vector>
 
+#include "carry_guard.hpp"
 #include "kcd2s/integration/carry.hpp"
 
 namespace kcds::runtime::carry {
@@ -37,10 +39,6 @@ constexpr std::size_t kAddReference = 8 / 8;
 constexpr std::size_t kReleaseReference = 16 / 8;
 constexpr std::size_t kActionItem = 80;
 constexpr std::size_t kActionPhase = 144;
-constexpr std::uint8_t kPhaseTakingUp = 1;
-constexpr std::uint8_t kPhaseCarried = 3;
-constexpr std::uint8_t kPhasePuttingDown = 4;
-constexpr std::uint8_t kPhasePutDown = 5;
 // The actor's human (+ 0x990) keeps its restrictions at + 0x370; restriction 13 forbids a carry
 // (as asks).
 constexpr std::size_t kActorHuman = 0x990;
@@ -70,6 +68,8 @@ struct Shown {
   std::uint64_t item = 0;
   int tries = 0;
   std::uint64_t tried_at = 0;
+  // Waiting for a carry action still on the actor to end before the next try (logged once).
+  bool waiting = false;
 };
 constexpr int kMaxTries = 3;
 constexpr std::uint64_t kRetryMs = 2000;
@@ -85,6 +85,18 @@ std::string held_field;
 std::uint64_t held_until = 0;
 constexpr std::uint64_t kHoldMs = 300;
 std::unordered_map<std::uint32_t, Shown> shown;
+
+// Items laid for a carry that is over, kept until the carry action that still holds them is gone
+// (carry_guard.hpp): whose they were (a replica's player, or kLocal) and the item's handle.
+struct Leftover {
+  std::uint32_t player = 0;
+  std::uint64_t item = 0;
+};
+constexpr std::uint32_t kLocal = 0xFFFFFFFFu;
+// A carry action lets go of its item within seconds; more than this many waiting means something
+// keeps them, and further ones are left in the world rather than taken away under a live action.
+constexpr std::size_t kMaxLeftovers = 64;
+std::vector<Leftover> leftovers;
 
 template <class Value>
 Value at(const void* object, std::size_t offset) {
@@ -136,6 +148,20 @@ bool restricted(void* actor) {
                                                                      kCarryRestriction);
 }
 
+// The actor's carry action as the guard sees it: none, or its phase and its item's handle.
+RunningCarry running_carry(void* actor) {
+  RunningCarry running;
+  void* action = carry_action(actor);
+  if (!action) {
+    return running;
+  }
+  running.exists = true;
+  running.phase = at<std::uint8_t>(action, kActionPhase);
+  running.item = at<std::uint64_t>(action, kActionItem);
+  release(action);
+  return running;
+}
+
 // The handle of the item the actor carries, 0 for none.
 std::uint64_t carried_handle(void* actor) {
   void* action = carry_action(actor);
@@ -152,6 +178,76 @@ std::uint64_t carried_handle(void* actor) {
 void take_away_laid(std::uint64_t handle) {
   if (void* item = item_of(handle)) {
     natives.take_away(item);
+  }
+}
+
+// Lets the actor's carry go at once: the game's own end of the put-down (the action
+// lets its item go where it is if it has not, ends, and clears its clip and the clip's callbacks).
+// Also for an action that has let go and still plays its put-down clip, so that the clip cannot
+// call back into it later. False when there is none to let go.
+bool let_go_at_once(void* actor) {
+  void* action = installed ? carry_action(actor) : nullptr;
+  if (!action) {
+    return false;
+  }
+  const auto phase = at<std::uint8_t>(action, kActionPhase);
+  bool done = false;
+  if (phase >= kPhaseTakingUp && phase <= kPhasePutDown) {
+    reinterpret_cast<ActionStep>(natives.let_go)(action);
+    done = true;
+  }
+  release(action);
+  return done;
+}
+
+// An item laid for a carry that is over goes: at once when no carry action of the actor holds it,
+// else once the action is gone. `let_go`: a replica's carry holding it is let go first.
+void release_laid(std::uint32_t player, void* actor, std::uint64_t handle, bool let_go) {
+  if (handle == 0) {
+    return;
+  }
+  Release step = release_step(running_carry(actor), handle, let_go);
+  if (step == Release::LetGoFirst) {
+    let_go_at_once(actor);
+    step = release_step(running_carry(actor), handle, false);
+  }
+  if (step == Release::TakeAway) {
+    take_away_laid(handle);
+    return;
+  }
+  for (const Leftover& leftover : leftovers) {
+    if (leftover.item == handle) {
+      return;
+    }
+  }
+  if (leftovers.size() >= kMaxLeftovers) {
+    if (log_line) {
+      log_line("CARRY item left in the world: too many carries still holding theirs");
+    }
+    return;
+  }
+  leftovers.push_back(Leftover{player, handle});
+  if (log_line) {
+    log_line("CARRY item kept until the carry action holding it ends");
+  }
+}
+
+// Takes away the player's leftovers that no carry action of the actor holds any more.
+void sweep_leftovers(std::uint32_t player, void* actor) {
+  if (leftovers.empty()) {
+    return;
+  }
+  const RunningCarry running = running_carry(actor);
+  for (auto it = leftovers.begin(); it != leftovers.end();) {
+    if (it->player != player || holds(running, it->item)) {
+      ++it;
+      continue;
+    }
+    take_away_laid(it->item);
+    it = leftovers.erase(it);
+    if (log_line) {
+      log_line("CARRY kept item taken away: no carry action holds it any more");
+    }
   }
 }
 
@@ -253,16 +349,16 @@ bool carry_laid(void* actor, void* item) {
 }
 
 bool put_down(void* actor, bool at_once) {
+  if (at_once) {
+    return let_go_at_once(actor);
+  }
   void* action = installed ? carry_action(actor) : nullptr;
   if (!action) {
     return false;
   }
   const auto phase = at<std::uint8_t>(action, kActionPhase);
   bool done = false;
-  if (at_once && phase >= kPhaseTakingUp && phase <= kPhasePuttingDown) {
-    reinterpret_cast<ActionStep>(natives.let_go)(action);
-    done = true;
-  } else if (!at_once && phase == kPhaseCarried) {
+  if (phase == kPhaseCarried) {
     reinterpret_cast<ActionStep>(natives.put_down)(action);
     done = true;
   }
@@ -271,6 +367,9 @@ bool put_down(void* actor, bool at_once) {
 }
 
 std::string capture(void* actor) {
+  if (installed) {
+    sweep_leftovers(kLocal, actor);
+  }
   const std::uint64_t handle = installed ? carried_handle(actor) : 0;
   if (own_item != 0 && handle != own_item) {
     // The carry is over: an item let go in the world is reported where it lies, then goes.
@@ -284,7 +383,8 @@ std::string capture(void* actor) {
         log_line("CARRY let go at %.2f %.2f %.2f", position[0], position[1], position[2]);
       }
     }
-    take_away_laid(own_item);
+    // Its action may still be putting it down: the item goes once the action is gone.
+    release_laid(kLocal, actor, own_item, false);
     own_item = 0;
   }
   Guid item_class{};
@@ -303,10 +403,10 @@ void keep_replica(std::uint32_t player, void* actor, const float* position,
   Guid wanted{};
   const bool carries = integration::parse_carry_field(field, wanted);
   auto found = shown.find(player);
+  sweep_leftovers(player, actor);
   if (!carries) {
     if (found != shown.end()) {
-      put_down(actor, true);
-      take_away_laid(found->second.item);
+      release_laid(player, actor, found->second.item, true);
       shown.erase(found);
       if (log_line) {
         log_line("CARRY replica %u put down", player);
@@ -316,8 +416,7 @@ void keep_replica(std::uint32_t player, void* actor, const float* position,
   }
   if (found == shown.end() || found->second.item_class != wanted) {
     if (found != shown.end()) {
-      put_down(actor, true);
-      take_away_laid(found->second.item);
+      release_laid(player, actor, found->second.item, true);
     }
     found = shown.insert_or_assign(player, Shown{wanted}).first;
   }
@@ -329,14 +428,23 @@ void keep_replica(std::uint32_t player, void* actor, const float* position,
   if (replica.tries >= kMaxTries || (replica.tries > 0 && now - replica.tried_at < kRetryMs)) {
     return;
   }
+  // A carry action still on the actor (one that has put its item down and plays its put-down
+  // clip, or one taking up another item) is waited for: a second one started now replaces it, and
+  // its clip then calls back into an action that is gone. The try is not used up meanwhile.
+  if (!may_start(running_carry(actor))) {
+    if (!replica.waiting && log_line) {
+      log_line("CARRY replica %u waits for its last carry action to end", player);
+    }
+    replica.waiting = true;
+    return;
+  }
+  replica.waiting = false;
   replica.tries += 1;
   replica.tried_at = now;
-  take_away_laid(replica.item);
+  release_laid(player, actor, replica.item, true);
   replica.item = 0;
   const char* refusal = nullptr;
-  if (carried_handle(actor) != 0) {
-    refusal = "carries already";
-  } else if (restricted(actor)) {
+  if (restricted(actor)) {
     refusal = "restricted";
   }
   void* item = refusal ? nullptr : natives.lay(wanted, position);
@@ -360,7 +468,25 @@ void keep_replica(std::uint32_t player, void* actor, const float* position,
   }
 }
 
-void forget(std::uint32_t player) {
+void forget(std::uint32_t player, void* actor) {
+  // The replica goes with its actions: a carry this module started on it is ended first (which
+  // clears its clip's callbacks, so that no clip calls back into the action once it is gone), then
+  // its items go.
+  bool had_carry = shown.count(player) > 0;
+  for (const Leftover& leftover : leftovers) {
+    had_carry = had_carry || leftover.player == player;
+  }
+  if (installed && actor && had_carry) {
+    let_go_at_once(actor);
+  }
+  for (auto it = leftovers.begin(); it != leftovers.end();) {
+    if (it->player == player) {
+      take_away_laid(it->item);
+      it = leftovers.erase(it);
+    } else {
+      ++it;
+    }
+  }
   auto found = shown.find(player);
   if (found == shown.end()) {
     return;
@@ -369,8 +495,34 @@ void forget(std::uint32_t player) {
   shown.erase(found);
 }
 
+bool holds(void* actor, void* item) {
+  if (!installed || !actor || !item) {
+    return false;
+  }
+  return carry::holds(running_carry(actor), at<std::uint64_t>(item, kItemHandle));
+}
+
+void take_over(void* actor, void* item) {
+  if (!holds(actor, item)) {
+    return;
+  }
+  const auto handle = at<std::uint64_t>(item, kItemHandle);
+  void* class_object = at<void*>(item, kItemClass);
+  if (own_item == 0 && class_object) {
+    own_item = handle;
+    std::memcpy(own_class.data(), static_cast<const std::uint8_t*>(class_object) + kClassGuid,
+                own_class.size());
+  } else if (own_item != handle) {
+    release_laid(kLocal, actor, handle, false);
+  }
+  if (log_line) {
+    log_line("CARRY the local carry holds an item that was to go: kept until the carry is over");
+  }
+}
+
 void reset() {
   shown.clear();
+  leftovers.clear();
   own_item = 0;
 }
 
