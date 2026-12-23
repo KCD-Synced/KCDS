@@ -153,6 +153,10 @@ inline constexpr unsigned kScriptClipLayer = 12;
 // clip on kScriptClipLayer, the legs kept from the walk.
 bool upper_body_running();
 
+// Whether the running request plays a fragment or a clip of its own on the body; false for one that
+// only puts tags (a walk style, a carried item) or props on it, or one put back after it ended.
+bool plays_on_body_running();
+
 // Whether the running request keeps the body without gravity (playAnimation gravity: false).
 bool no_gravity_running();
 

@@ -2,6 +2,7 @@
 
 #include "paired_start.hpp"
 #include "tag_groups.hpp"
+#include "../camera/script_pitch.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1906,6 +1907,15 @@ void forget_replica_speed(std::uint32_t holder) {
 
 bool upper_body_running() {
   return running && running->order.upper_body;
+}
+
+bool plays_on_body_running() {
+  if (!running) {
+    return false;
+  }
+  const AnimationOrder& order = running->order;
+  return kcds::runtime::camera::script_pitch::plays_on_body(!order.fragment.empty(),
+                                                            !order.clip.empty(), order.restore);
 }
 
 bool no_gravity_running() {
