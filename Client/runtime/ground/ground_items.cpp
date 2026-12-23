@@ -1158,6 +1158,12 @@ void sweep_world() {
   unsigned back = 0;
   std::vector<std::uint32_t> forget;
   const std::vector<std::array<float, 3>> stations = station_places();
+  std::unordered_set<std::uint32_t> pieces;
+  if (natives.minigame_pieces) {
+    for (const std::uint32_t id : natives.minigame_pieces()) {
+      pieces.insert(id);
+    }
+  }
   for (const std::uint32_t entity : entities) {
     float position[3] = {};
     if (!natives.entity_position || !natives.entity_position(entity, position)) {
@@ -1170,8 +1176,9 @@ void sweep_world() {
     // script's removed places say: the minigame takes them up and puts them back (one hidden or
     // taken away, the smith's hammer vanished from the hand on every screen).
     // So does an item hung on something (a hand, a body: the inventory's figure of the player
-    // wears the player's weapons as item entities): it lies loose nowhere.
-    if (near_station(stations, position) || hangs_on_something(entity) ||
+    // wears the player's weapons as item entities): it lies loose nowhere. And a piece of a
+    // minigame the local player plays (a dice match's dice and cup, made or moved by the game).
+    if (near_station(stations, position) || pieces.count(entity) || hangs_on_something(entity) ||
         equipped(item_of_entity(entity))) {
       const auto hidden = hidden_level_items.find(entity);
       if (hidden != hidden_level_items.end() || removed_hidden.count(entity)) {
