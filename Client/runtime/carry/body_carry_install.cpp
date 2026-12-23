@@ -6,6 +6,7 @@
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "body_carry.hpp"
+#include "carried_slave_hook.hpp"
 
 namespace kcds::game_client {
 
@@ -19,6 +20,8 @@ void install_body_carry() {
           log)
           ? "installed"
           : "unavailable");
+  // A carried player's body hangs on the shoulder by the carry's slave animation.
+  install_carried_slave();
 }
 
 }  // namespace kcds::game_client

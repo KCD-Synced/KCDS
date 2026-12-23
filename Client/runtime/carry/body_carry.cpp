@@ -115,6 +115,20 @@ std::uint32_t carried_entity(void* actor) {
   return *reinterpret_cast<std::uint32_t*>(carry + kCarriedEntity);
 }
 
+bool corpse_carry_state(void* actor, CorpseCarryState& state) {
+  if (!actor) {
+    return false;
+  }
+  auto* carry =
+      *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(actor) + kActorCorpseCarry);
+  if (!carry) {
+    return false;
+  }
+  state.state = *reinterpret_cast<std::uint32_t*>(carry + kCarryState);
+  state.entity = *reinterpret_cast<std::uint32_t*>(carry + kCarriedEntity);
+  return true;
+}
+
 void pick_up(void* actor, std::uint32_t entity) {
   if (corpse_carry && actor && entity) {
     grab(actor, entity);

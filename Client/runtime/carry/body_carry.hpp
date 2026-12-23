@@ -30,6 +30,15 @@ bool install_body_carry(void* corpse_carry, BodyLogger logger);
 // The entity whose body an actor carries, 0 for none (does not create the corpse carry).
 std::uint32_t carried_entity(void* actor);
 
+// How far an actor's corpse carry is: its state (0 idle, 4 picking up, 5 carrying, 6 and 7
+// putting down) and the body it was given, in any state. False without a corpse carry (does not
+// create it).
+struct CorpseCarryState {
+  std::uint32_t state = 0;
+  std::uint32_t entity = 0;
+};
+bool corpse_carry_state(void* actor, CorpseCarryState& state);
+
 // Whether a player's body is held by a carry in this game, so that nothing else moves or
 // animates it: the actor's corpse carry (the local player's) is picking it up or carrying it, or
 // the server says someone carries this player.

@@ -48,6 +48,9 @@ enum class PhysicsProfile : std::uint8_t {
   Sleep = 3,
 };
 bool set_physics_profile(void* actor, PhysicsProfile profile);
+// The actor's physicalization profile, as GetPhysicalizationProfile reads it; -1 without its
+// physics controller.
+int physics_profile(void* actor);
 
 // The ragdoll pose: one articulated part's transform is this many bytes.
 inline constexpr std::size_t kPartTransformSize = 28;
