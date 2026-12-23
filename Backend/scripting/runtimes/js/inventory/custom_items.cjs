@@ -245,8 +245,12 @@ class CustomItems {
     }
     const index = this.views.size + 1;
     const guid = guidOf(`row:${key}`);
+    // A registered type's row keeps the type's own icon and mesh: without them its game would
+    // show the visual's (a renamed bowl showed the duck it looks like).
+    const registered = base.custom ? this.types.get(base.name) : undefined;
     const definition = Object.freeze({
       visual,
+      model: registered?.definition.model ?? '',
       weight: base.weight ?? 0,
       price: base.price ?? 0,
       stackable: base.stackable === true,
@@ -261,7 +265,7 @@ class CustomItems {
       descriptionKey: custom.description !== undefined ? `kcds_in_row_${index}` : ownDescriptionKey,
       useLabelKey: base.useLabelKey ?? 'ui_hud_use',
     });
-    const view = { guid, index, definition, itemClass, icon: null };
+    const view = { guid, index, definition, itemClass, icon: registered?.icon ?? null };
     this.views.set(key, view);
     this.send(0, false, [view]);
     const names = [];
