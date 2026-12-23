@@ -255,17 +255,25 @@ void send_local_state(const Frame& frame, bool& sent) {
     // upper-body request's mark, so every other client keeps the legs.
     const std::string pointing =
         kcds::runtime::animation::pointing::local_mark().value_or(std::string());
+    // The script's facial expression follows the talking style: the face clips are not in the
+    // clip sync, so every other client plays the same fragment on the replica's face.
+    std::string face_fragment;
+    std::string face_tags;
+    kcds::runtime::player_animation::expression(face_fragment, face_tags);
     input.emplace_back(
         local::AnimationProps,
         kcd2s::integration::speed_field(
             kcds::runtime::player_animation::speed_mark(),
             kcd2s::integration::pointing_field(
-                pointing, kcd2s::integration::upper_body_field(
-                              kcds::runtime::player_animation::upper_body_running(),
-                              kcd2s::integration::talking_field(
-                                  kcds::runtime::player_animation::talking_style(),
-                                  kcd2s::integration::animation_field(
-                                      kcds::runtime::player_animation::shipped_clip(), props))))));
+                pointing,
+                kcd2s::integration::upper_body_field(
+                    kcds::runtime::player_animation::upper_body_running(),
+                    kcd2s::integration::talking_field(
+                        kcds::runtime::player_animation::talking_style(),
+                        kcd2s::integration::face_field(
+                            face_fragment, face_tags,
+                            kcd2s::integration::animation_field(
+                                kcds::runtime::player_animation::shipped_clip(), props)))))));
   }
   input.emplace_back(local::StationAction, std::move(station_action));
   {

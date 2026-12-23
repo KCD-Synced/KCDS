@@ -25,6 +25,7 @@
 #include "../camera/third_person.hpp"
 #include "../pose_animation/clip_in_place.hpp"
 #include "../appearance/components.hpp"
+#include "../body_state/body_readings.hpp"
 #include "../appearance/disguise.hpp"
 #include "../appearance/grime.hpp"
 #include "../appearance/head_pieces.hpp"
@@ -435,6 +436,7 @@ void retire_remote_players(const Frame& frame) {
     kcds::runtime::crafting::grinding::forget(it->first);
     kcds::runtime::player_animation::forget_replica_clip(it->first);
     kcds::runtime::player_animation::forget_replica_talking(it->first);
+    kcds::runtime::player_animation::forget_replica_face(it->first);
     kcds::runtime::player_animation::forget_replica_speed(it->first);
     kcds::runtime::appearance::outfit::forget(it->first);
     kcds::runtime::appearance::grime::forget(it->first);
@@ -800,8 +802,17 @@ void tick_replicas(const Frame& frame, bool& finished) {
         (latest.fields.size() > local::RagdollPose &&
          valid_ragdoll_pose(std::get<std::string>(latest.fields[local::RagdollPose]))) ||
         (overlay_movement && paired_action(native_action_type(overlay_movement)));
+    // The owner's script expression (Player.setExpression) plays on the replica's own face
+    // through its action controller (keep_replica_face below): the face layer is left to it, as
+    // owned it refused the expression's clips and cleared them as unexpected.
+    std::string owner_face;
+    std::string owner_face_tags;
+    const bool owner_expression = latest.fields.size() > local::AnimationProps &&
+                                  kcd2s::integration::face_of_animation_field(
+                                      std::get<std::string>(latest.fields[local::AnimationProps]),
+                                      owner_face, owner_face_tags);
     bool overlay_owned = false;
-    if (native_overlay_body) {
+    if (native_overlay_body || owner_expression) {
       release_remote_human_overlay(it->second);
     } else {
       overlay_owned = keep_remote_human_overlay(id, it->second, latest);
@@ -1237,6 +1248,13 @@ void tick_replicas(const Frame& frame, bool& finished) {
         if (kcd2s::integration::split_talking_field(field, talking, rest)) {
           field = rest;
         }
+        // The owner's expression (Player.setExpression) after the talking word: the same fragment
+        // and tags on the replica's face; none hands it back to the game.
+        std::string face_fragment;
+        std::string face_tags;
+        if (kcd2s::integration::split_face_field(field, face_fragment, face_tags, rest)) {
+          field = rest;
+        }
         if (!kcd2s::integration::split_animation_field(field, shipped, props_field)) {
           props_field = field;
         }
@@ -1250,6 +1268,9 @@ void tick_replicas(const Frame& frame, bool& finished) {
           talking = "neutral";
         }
         kcds::runtime::player_animation::keep_replica_talking(id, entity, talking);
+        kcds::runtime::player_animation::keep_replica_face(
+            id, kcds::runtime::body_state::action_controller(it->second.actor), face_fragment,
+            face_tags);
         replaying_animation = previous_replay;
         // The owner's script clip layer plays the cuffed pose: it moves only the upper body, the
         // legs walk (animation/upper_body.hpp).

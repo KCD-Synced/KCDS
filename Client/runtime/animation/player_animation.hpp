@@ -125,6 +125,24 @@ void forget_body(std::uint32_t body);
 bool face_on_body(std::uint32_t body, void* controller, const std::string& fragment,
                   const std::string& tags);
 
+// Player.setExpression on a replica: the expression its owner holds (its field
+// "animationProps", face_of_animation_field), played on the replica's own face through its action
+// controller as the owner's game plays it; "" (or no controller) hands the face back to the game.
+// Queued once a change of expression or body; a body without the fragment keeps its own face.
+void keep_replica_face(std::uint32_t holder, void* controller, const std::string& fragment,
+                       const std::string& tags);
+
+// The replica is gone: forgets its expression without touching its body.
+void forget_replica_face(std::uint32_t holder);
+
+// Whether the replica's face plays its owner's expression now (the caller leaves the replica's
+// face layer to it meanwhile).
+bool replica_face_held(std::uint32_t holder);
+
+// The local body's expression (Player.setExpression) for the field "animationProps": its
+// fragment and tags; false (and "") while it holds none.
+bool expression(std::string& fragment, std::string& tags);
+
 // The props of the request the body holds, from its start until it is stopped or replaced (also
 // after its fragment ended); none without one.
 const std::vector<kcd2s::integration::AnimationProp>& props();
