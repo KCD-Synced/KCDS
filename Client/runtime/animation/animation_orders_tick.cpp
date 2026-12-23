@@ -15,8 +15,10 @@
 #include "../native_ui/native_ui.hpp"
 #include "../carts/placed_carts.hpp"
 #include "../core/log.hpp"
+#include "../input/cuffs.hpp"
 #include "../noclip/free_camera.hpp"
 #include "animation_props.hpp"
+#include "feet_lock.hpp"
 #include "kcd2s/integration/animation_props.hpp"
 #include "no_gravity.hpp"
 #include "pointing.hpp"
@@ -92,6 +94,12 @@ void tick_animation_orders(const Frame& frame) {
     log("CART the climb ended: the seat's pose (%s) plays at once", tags.c_str());
     break;
   }
+  // A clip on the whole body moves its legs too: the game's feet lock, which held a man's feet
+  // where the idle under it stands, is off meanwhile (animation/feet_lock.hpp). Not under an
+  // upper-body request or the cuffed pose, whose legs walk.
+  kcds::runtime::animation::feet_lock::hold_local_clip(
+      kcds::runtime::player_animation::full_body_clip_running() &&
+      !kcds::runtime::input::cuffs::cuffed());
   // An upper-body request keeps the walk's legs under it (animation/upper_body.hpp).
   if (kcds::runtime::player_animation::upper_body_running()) {
     kcds::runtime::animation::upper_body::keep_legs(

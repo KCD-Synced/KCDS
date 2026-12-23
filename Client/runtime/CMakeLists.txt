@@ -199,6 +199,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
     SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.feet_lock_holds TARGET test_runtime_feet_lock_holds
+    SOURCES animation/feet_lock_holds_test.cpp)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
@@ -892,6 +894,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE animation/player_animation.cpp
                                            animation/animation_props.cpp
                                            animation/upper_body.cpp
+                                           animation/feet_lock.cpp
                                            animation/no_gravity.cpp
                                            animation/pointing.cpp
                                            animation/hand_targets.cpp

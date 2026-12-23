@@ -153,6 +153,10 @@ inline constexpr unsigned kScriptClipLayer = 12;
 // clip on kScriptClipLayer, the legs kept from the walk.
 bool upper_body_running();
 
+// Whether the running request plays a clip on kScriptClipLayer on the whole body (a clip without
+// upperBody): its legs too, so the game's feet lock is held off meanwhile (feet_lock.hpp).
+bool full_body_clip_running();
+
 // Whether the running request keeps the body without gravity (playAnimation gravity: false).
 bool no_gravity_running();
 

@@ -1908,6 +1908,10 @@ bool upper_body_running() {
   return running && running->order.upper_body;
 }
 
+bool full_body_clip_running() {
+  return running && running->clip >= 0 && !running->order.upper_body;
+}
+
 bool no_gravity_running() {
   return running && running->order.no_gravity;
 }
