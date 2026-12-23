@@ -61,6 +61,7 @@ class ReplicaWake {
     observed_exit_ = false;
     attempted_ = false;
     completion_consumed_ = false;
+    stray_ = false;
   }
 
   bool observe_owner(const ReplicaWakeScope& scope, bool down) {
@@ -69,6 +70,7 @@ class ReplicaWake {
     }
     if (down && (!owner_known_ || !owner_down_)) {
       stage_ = Stage::Down;
+      stray_ = false;
       observed_getup_ = false;
       observed_fallen_ = false;
       observed_exit_ = false;
@@ -92,6 +94,11 @@ class ReplicaWake {
     const bool exited = native_known_ && native_.scope9 && !value.scope9;
     native_ = value;
     native_known_ = true;
+    // A stray fall the game ended itself before its wake was asked for: nothing is left to wake.
+    if (stray_ && stage_ == Stage::Pending && !attempted_ && !value.scope7 && !value.scope9) {
+      stage_ = Stage::Idle;
+      stray_ = false;
+    }
     if (stage_ == Stage::Unmanaged && value.scope7 && !owner_down_) {
       stage_ = Stage::Pending;
     }
@@ -129,6 +136,30 @@ class ReplicaWake {
     attempted_ = true;
     stage_ = Stage::Requested;
     return true;
+  }
+
+  // The game laid the body down itself (its fallen action, see StrayFall) while its owner
+  // stood throughout, so no owner transition will ever ask for its wake: the same native
+  // wake takes it over, as after its owner's knock-out. False while another lifecycle owns it.
+  bool adopt_stray_fall(const ReplicaWakeScope& scope) {
+    if (!matches(scope) || !owner_standing() || !native_known_ || native_.native_ko ||
+        !native_.scope7 || native_.scope9 ||
+        (stage_ != Stage::Idle && stage_ != Stage::Complete && stage_ != Stage::Unmanaged)) {
+      return false;
+    }
+    stage_ = Stage::Pending;
+    stray_ = true;
+    observed_fallen_ = true;
+    observed_getup_ = false;
+    observed_exit_ = false;
+    attempted_ = false;
+    completion_consumed_ = false;
+    return true;
+  }
+
+  // Whether the owner's last report said it is up.
+  bool owner_standing() const {
+    return owner_known_ && !owner_down_;
   }
 
   bool owns_body() const {
@@ -180,6 +211,8 @@ class ReplicaWake {
   bool observed_exit_ = false;
   bool attempted_ = false;
   bool completion_consumed_ = false;
+  // The lifecycle is a stray fall's (adopt_stray_fall), not an owner's knock-out.
+  bool stray_ = false;
 };
 
 }  // namespace kcds::runtime::knockout

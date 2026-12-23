@@ -252,3 +252,81 @@ KCD2S_TEST(replica_wake, up_only_binding_cannot_manufacture_a_wake_and_clear_ret
   KCD2S_CHECK(!wake.bind({}));
   KCD2S_CHECK(!wake.owns_body());
 }
+
+KCD2S_TEST(replica_wake, stray_fall_of_a_standing_owner_is_woken_through_the_native_lifecycle) {
+  ReplicaWake wake;
+  wake.bind(body);
+  wake.observe_owner(body, false);
+  // The game laid the body down without its owner going down: no owner transition asks.
+  wake.observe_native(body, {false, true, false});
+  KCD2S_CHECK(!wake.owns_body());
+  KCD2S_CHECK(!wake.request(body, true));
+  KCD2S_CHECK(wake.owner_standing());
+  KCD2S_CHECK(wake.adopt_stray_fall(body));
+  KCD2S_CHECK(wake.pending());
+  KCD2S_CHECK(!wake.adopt_stray_fall(body));
+  KCD2S_CHECK(!wake.request(body, false));
+  KCD2S_CHECK(wake.request(body, true));
+  wake.observe_native(body, {false, false, true});
+  KCD2S_CHECK(wake.owns_body());
+  wake.observe_native(body, {false, false, false});
+  KCD2S_CHECK(wake.complete());
+  KCD2S_CHECK(wake.take_completion(body));
+  // A later stray fall is taken over again.
+  wake.observe_native(body, {false, true, false});
+  KCD2S_CHECK(wake.adopt_stray_fall(body));
+}
+
+KCD2S_TEST(replica_wake, stray_fall_is_refused_while_the_owner_is_down_or_unknown_or_ko_native) {
+  ReplicaWake unknown;
+  unknown.bind(body);
+  unknown.observe_native(body, {false, true, false});
+  KCD2S_CHECK(!unknown.adopt_stray_fall(body));
+
+  ReplicaWake down;
+  down.bind(body);
+  down.observe_owner(body, true);
+  down.observe_native(body, {false, true, false});
+  KCD2S_CHECK(!down.adopt_stray_fall(body));
+
+  ReplicaWake knocked;
+  knocked.bind(body);
+  knocked.observe_owner(body, false);
+  knocked.observe_native(body, {true, true, false});
+  KCD2S_CHECK(!knocked.adopt_stray_fall(body));
+
+  ReplicaWake standing;
+  standing.bind(body);
+  standing.observe_owner(body, false);
+  standing.observe_native(body, {false, false, false});
+  KCD2S_CHECK(!standing.adopt_stray_fall(body));
+  // Already getting up natively: nothing to ask for.
+  standing.observe_native(body, {false, true, true});
+  KCD2S_CHECK(!standing.adopt_stray_fall(body));
+  auto stale = body;
+  ++stale.epoch;
+  standing.observe_native(body, {false, true, false});
+  KCD2S_CHECK(!standing.adopt_stray_fall(stale));
+}
+
+KCD2S_TEST(replica_wake, owner_knockout_takes_a_stray_fall_over_and_a_fall_ended_by_game_releases) {
+  ReplicaWake wake;
+  wake.bind(body);
+  wake.observe_owner(body, false);
+  wake.observe_native(body, {false, true, false});
+  KCD2S_CHECK(wake.adopt_stray_fall(body));
+  wake.observe_owner(body, true);
+  KCD2S_CHECK(!wake.owns_body());
+  KCD2S_CHECK(!wake.request(body, true));
+  wake.observe_owner(body, false);
+  KCD2S_CHECK(wake.pending());
+
+  ReplicaWake ended;
+  ended.bind(body);
+  ended.observe_owner(body, false);
+  ended.observe_native(body, {false, true, false});
+  KCD2S_CHECK(ended.adopt_stray_fall(body));
+  ended.observe_native(body, {false, false, false});
+  KCD2S_CHECK(!ended.owns_body());
+  KCD2S_CHECK(!ended.request(body, true));
+}
