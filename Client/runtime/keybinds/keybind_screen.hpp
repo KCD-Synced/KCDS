@@ -92,4 +92,8 @@ struct Binding {
 };
 std::map<std::string, Binding> bindings();
 
+// The current keyboard and mouse inputs of a game superaction ("companion_interaction": "x"),
+// the player's choice; empty while C_Keybinds is not known or the superaction is unbound.
+std::vector<std::string> game_inputs(const std::string& superaction);
+
 }  // namespace kcds::runtime::keybinds::screen

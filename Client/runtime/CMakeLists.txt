@@ -185,6 +185,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES voice/listener_place_test.cpp)
   kcd2s_add_test(NAME runtime.hint_width_movie TARGET test_runtime_hint_width_movie
     SOURCES action_hints/hint_width_movie_test.cpp action_hints/hint_width_movie.cpp)
+  kcd2s_add_test(NAME runtime.held_map_keys TARGET test_runtime_held_map_keys
+    SOURCES action_hints/held_map_keys_test.cpp)
   kcd2s_add_test(NAME runtime.discord_activity TARGET test_runtime_discord_activity
     SOURCES discord/discord_activity_test.cpp)
   kcd2s_add_test(NAME runtime.discord_login TARGET test_runtime_discord_login

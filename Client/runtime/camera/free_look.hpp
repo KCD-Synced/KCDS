@@ -45,6 +45,11 @@ void keep(void* local_entity, bool wanted, bool in_world, bool hold_controls = t
 
 bool active();
 
+// Whether the game's player controls (the action map "player") are held off by the look now. A
+// script's hints on the keys of that map are read from the keyboard meanwhile
+// (action_hints/held_map_keys.hpp).
+bool controls_held();
+
 // How far the view turns, in degrees: `yaw` to each side of where the body faces, `up` and `down`
 // from level (playAnimation lockRotation { yaw, up, down }). A yaw of 0 brings back the
 // defaults, kYawLimit and kPitchLimit. With limits of its own the view begins facing the body's
