@@ -84,9 +84,8 @@ for (const building of WORK.buildings) {
 }
 
 // A whole ladder model is one of the game's climbable ladders, of the kind its height gives
-// (ladder_rustic_350: 3.5 m, short). Players climb it and nobody pushes it over. A broken or
-// burned one stays a model.
-const ladders = new Set();
+// (ladder_rustic_350: 3.5 m, short). Players climb it and nobody pushes it over: it is not usable,
+// so nobody is offered the push either. A broken or burned one stays a model.
 function ladderKind(name) {
   const stem = name.slice(name.lastIndexOf('/') + 1).replace(/\\.cgf$/, '');
   if (!name.includes('/ladders/') || /broken|burned/.test(stem)) {
@@ -113,11 +112,6 @@ function ladderShape(name) {
   }
   return shape;
 }
-if (typeof SiegeLadder?.spawn === 'function') {
-  kcds.core.Events.on('siegeLadderUse', (player, ladder, action) => {
-    return !(action === 'push' && ladders.has(ladder.id));
-  });
-}
 // One of the game's door leaves is hung as a working door (Door.spawn): players open, close, lock
 // and pick it as the level's own; its place is its hinge.
 const { Door } = kcds.world;
@@ -133,9 +127,9 @@ for (const prop of WORK.props) {
   if (kind) {
     attempt('props', () => {
       const shape = ladderShape(prop.name);
-      ladders.add(
-        SiegeLadder.spawn(kind, point(prop.at), turnOf(prop.rotation), undefined, shape).id,
-      );
+      const turn = turnOf(prop.rotation);
+      const ladder = SiegeLadder.spawn(kind, point(prop.at), turn, undefined, shape);
+      ladder.usable = false;
     });
     continue;
   }

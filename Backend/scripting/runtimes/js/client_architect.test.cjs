@@ -5419,8 +5419,9 @@ test('an export builds the prefabs people use as smart objects and whole ladders
       },
       SiegeLadder: {
         spawn: (kind) => {
-          ladders.push(kind);
-          return { id: 40 + ladders.length };
+          const ladder = { id: 40 + ladders.length, kind, usable: true };
+          ladders.push(ladder);
+          return ladder;
         },
       },
       LevelEdit: { apply() {} },
@@ -5448,11 +5449,17 @@ test('an export builds the prefabs people use as smart objects and whole ladders
     'prefab:living/houses/house_1s_2r_a',
     'objects/manmade/common_fixtures/ladders/ladder_rustic_350_broken.cgf',
   ]);
-  assert.deepEqual(ladders, ['short', 'tall']);
-  // Nobody pushes the work's ladders over; other ladders are as their resource has them.
-  assert.equal(handlers.siegeLadderUse(null, { id: 41 }, 'push'), false);
-  assert.equal(handlers.siegeLadderUse(null, { id: 41 }, 'climb'), true);
-  assert.equal(handlers.siegeLadderUse(null, { id: 99 }, 'push'), true);
+  assert.deepEqual(
+    ladders.map((ladder) => ladder.kind),
+    ['short', 'tall'],
+  );
+  // Nobody pushes the work's ladders over, and nobody is offered the push: they are not usable.
+  // Other ladders are as their resource has them: the export listens to no ladder use.
+  assert.deepEqual(
+    ladders.map((ladder) => ladder.usable),
+    [false, false],
+  );
+  assert.equal(handlers.siegeLadderUse, undefined);
 });
 
 test("the game's door leaves are in Game doors, and an export hangs them as working doors", () => {

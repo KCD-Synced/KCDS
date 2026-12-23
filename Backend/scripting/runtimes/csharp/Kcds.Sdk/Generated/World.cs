@@ -5087,7 +5087,8 @@ public partial class SiegeLadder : Kcds.Players.Entity
     }
 
     /// <summary>
-    /// Whether players can push or raise it, true by default. You can assign to it. (Server only.)
+    /// Whether players can push or raise it, true by default. While it is false their game does not
+    /// offer the push or the raise at all; the climb stays. You can assign to it. (Server only.)
     /// </summary>
     public bool Usable
     {
@@ -5130,7 +5131,8 @@ public partial class SiegeLadder : Kcds.Players.Entity
     public void Repair() => CallMember("repair");
 
     /// <summary>
-    /// Removes the ladder, firing siegeLadderDestroy. (Server only.)
+    /// Removes the ladder, firing siegeLadderDestroy. A player climbing it is let go; one the game
+    /// loses at the world's origin is put at its foot. (Server only.)
     /// </summary>
     /// <returns>void</returns>
     public void Destroy() => CallMember("destroy");
