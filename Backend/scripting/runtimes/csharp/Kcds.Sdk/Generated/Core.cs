@@ -1304,6 +1304,16 @@ public static class EventNames
     public const string MonologueSuppressed = "monologueSuppressed";
 
     /// <summary>
+    /// The game showed or hid a part of its own HUD in this game: 'hud' (the whole HUD), 'vitals' (the
+    /// health and stamina frame) or 'compass', as Hud.isShown reads it. The game hides its parts
+    /// itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them
+    /// out (told once faded out); a resource's setHudPart counts too. It is checked every frame and
+    /// comes only on a change; on joining, each part already shown comes once. Arguments: (part,
+    /// shown). (Client only.)
+    /// </summary>
+    public const string NativeHudShown = "nativeHudShown";
+
+    /// <summary>
     /// The game's Esc menu closed in this game, after `nativeMenuOpened`. (Client only.)
     /// </summary>
     public const string NativeMenuClosed = "nativeMenuClosed";

@@ -118,6 +118,13 @@ function project(camera, size, point) {
 //
 // Screen effects (screen_effects.cjs) need no HUD; they go when the level changes, which is
 // when the HUD goes away.
+//
+// Whether the game draws a part of its HUD (isShown, nativeHudShown) comes from the game client,
+// which looks at the HUD movie every frame and tells each change ({ op: 'hudShown', part, shown },
+// every part to a new session): reading it never waits for the game, unlike rect.
+
+// The HUD parts isShown tells of: the whole HUD, the health and stamina frame, the compass.
+const SHOWN_PARTS = Object.freeze(['hud', 'vitals', 'compass']);
 
 // The HUD movie's clips a resource may hide, by the game's own names.
 const ELEMENTS = new Set([
@@ -316,6 +323,29 @@ class ResourceHud {
     this.aiming = false;
     // The elements last sent to the game client, hidden and shown, as one string (none at first).
     this.published = '|';
+    // part -> whether the game draws it, as the game client last told (none shown at first).
+    this.partsShown = new Map();
+  }
+
+  // { op: 'hudShown', part, shown }: the game client saw a HUD part shown or hidden, raised as
+  // nativeHudShown(part, shown) when it changes what scripts knew.
+  receiveShown({ part, shown }) {
+    if (!SHOWN_PARTS.includes(part) || typeof shown !== 'boolean') {
+      return;
+    }
+    if ((this.partsShown.get(part) === true) === shown) {
+      return;
+    }
+    this.partsShown.set(part, shown);
+    this.emit('nativeHudShown', [part, shown]);
+  }
+
+  // Whether the game draws a HUD part now, as the game client last told (no wait for the game).
+  isShown(part) {
+    if (!SHOWN_PARTS.includes(part)) {
+      throw new TypeError(`Hud.isShown part is one of ${SHOWN_PARTS.join(', ')}`);
+    }
+    return this.partsShown.get(part) === true;
   }
 
   // The elements hidden now: those a resource hides, and while the local player does not aim,
@@ -519,6 +549,10 @@ class ResourceHud {
       rect(part) {
         return hudRect(part, hud.ask);
       },
+      // Whether the game draws a part of its HUD now: 'hud', 'vitals' or 'compass'.
+      isShown(part) {
+        return hud.isShown(part);
+      },
       notifyPerkUse(iconName, name) {
         return hud.call('notifyPerkUse', [text(iconName, 'iconName'), text(name, 'name')]);
       },
@@ -703,4 +737,4 @@ class ResourceHud {
   }
 }
 
-module.exports = { ResourceHud, project, HUD_ELEMENTS: ELEMENTS };
+module.exports = { ResourceHud, project, HUD_ELEMENTS: ELEMENTS, HUD_SHOWN_PARTS: SHOWN_PARTS };

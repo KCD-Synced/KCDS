@@ -3091,4 +3091,30 @@ bool world_covered_by_screen() {
   return world_covered.load();
 }
 
+bool look_down(const char* element_name, const std::vector<std::string>& path,
+               std::vector<ClipLook>& out) {
+  out.clear();
+  void* element = natives.element ? element_of(element_name ? element_name : "", 0) : nullptr;
+  if (!element || !slot<bool(__fastcall*)(void*)>(element, kIsVisible)(element)) {
+    return false;
+  }
+  // _root is the element's own clip (not released); each clip below is GetMember's, released by
+  // the ClipRef once the next one is taken.
+  ClipRef clip;
+  clip.take(slot<MovieClip>(element, kMovieClip)(element, "_root", nullptr), false);
+  for (std::size_t depth = 0; clip.get(); ++depth) {
+    DisplayInfo info{};
+    void* current = clip.get();
+    slot<DisplayCall>(current, kGetDisplayInfo)(current, &info);
+    out.push_back(ClipLook{info.visible, static_cast<double>(info.alpha) / 100.0});
+    if (depth == path.size()) {
+      break;
+    }
+    void* child = nullptr;
+    slot<GetObjectCall>(current, kGetMemberObject)(current, path[depth].c_str(), &child);
+    clip.take(child, true);
+  }
+  return true;
+}
+
 }  // namespace kcds::runtime::native_ui
