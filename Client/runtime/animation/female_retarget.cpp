@@ -20,6 +20,7 @@
 #include "../look/native_look.hpp"
 #include "../ranged/aim.hpp"
 #include "arm_ik.hpp"
+#include "quiver_place.hpp"
 #include "upper_body.hpp"
 
 namespace kcds::runtime::animation::female_retarget {
@@ -382,19 +383,9 @@ const char* const kWeaponSlots[] = {
     "LeftWeaponSlot",          "BackSlot_bow",     "BackSlot_crossbow",
     "BackSlot_quiver",         "BackSlot_shield"};
 
-// How much farther out to her side than on a man the quiver hangs: at the male offset from her
-// hips it hung where her arm hangs, and her hand went into it.
-constexpr float kQuiverClearance = 0.10f;
-
-// How much farther behind her the quiver hangs (metres).
-constexpr float kQuiverBehind = 0.05f;
-
-// The male joint moved in the character's space (x across the body, y forward, z up):
-// kQuiverClearance out to the side it hangs on, and kQuiverBehind back, without hanging lower.
-QuatT clear_of_her_hand(const QuatT& anchor, QuatT joint) {
-  const float side = joint.t[0] >= anchor.t[0] ? 1.0f : -1.0f;
-  joint.t[0] += side * kQuiverClearance;
-  joint.t[1] -= kQuiverBehind;
+// The male quiver joint moved for her (quiver_place.hpp): on her hip, just behind her arm.
+QuatT onto_her_hip(const QuatT& anchor, QuatT joint) {
+  place_quiver(anchor.t, joint.t);
   return joint;
 }
 
@@ -569,7 +560,7 @@ std::shared_ptr<const Retarget> learn_female(void* skeleton, const MaleBind& mal
           slot.anchor = anchor;
           const QuatT& anchor_at = male_anchor->second.absolute;
           const QuatT joint_at = std::strcmp(names[node], "BackSlot_quiver") == 0
-                                     ? clear_of_her_hand(anchor_at, male_joint->second.absolute)
+                                     ? onto_her_hip(anchor_at, male_joint->second.absolute)
                                      : male_joint->second.absolute;
           slot.from_anchor = compose(inverse(anchor_at), joint_at);
           float flipped[4];
