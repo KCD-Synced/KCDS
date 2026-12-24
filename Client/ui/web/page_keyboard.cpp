@@ -1,5 +1,6 @@
 #include "page_keyboard.hpp"
 
+#include "above_game.hpp"
 #include "key_tracker.hpp"
 
 #ifndef NOMINMAX
@@ -133,6 +134,7 @@ std::atomic<bool> stopping{false};
 std::thread worker;
 
 void run() {
+  kcds::web::run_above_game();
   KeyTracker keys;
   MouseState mouse;
   while (!stopping.load()) {

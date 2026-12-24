@@ -43,6 +43,7 @@
 #include "include/cef_scheme.h"
 #include "include/wrapper/cef_stream_resource_handler.h"
 #include "include/wrapper/cef_helpers.h"
+#include "above_game.hpp"
 #include "frame_slots.hpp"
 #include "key_text.hpp"
 #include "page_keyboard.hpp"
@@ -1535,6 +1536,7 @@ FrameThread& frame_thread() {
 // frame waiting for a free texture) is looked at again after kFramePoll, the others only when they
 // hand over something new. It holds a view only while it has work for it.
 void frame_loop() {
+  run_above_game();
   FrameThread& shared = frame_thread();
   std::vector<CefRefPtr<ViewClient>> busy;
   while (!stopping.load()) {
@@ -1671,6 +1673,10 @@ const KcdsLoaderApi* cef_loader() {
   return api && api->version >= 4 ? api : nullptr;
 }
 
+// CEF's UI and IO threads (they carry the pages' input and frames) above the game's (defined after
+// FunctionTask).
+void raise_cef_threads();
+
 // How long the loader's CEF may take to be ready.
 constexpr ULONGLONG kLoaderCefWaitMs = 60000;
 
@@ -1699,6 +1705,7 @@ DWORD WINAPI loader_cef_thread(void*) {
     return 1;
   }
   register_scheme_handlers();
+  raise_cef_threads();
   is_ready.store(true);
   note("WEB CEF ready (the loader's)");
   return 0;
@@ -1732,6 +1739,7 @@ DWORD WINAPI cef_thread(void*) {
     has_failed.store(true);
     return 1;
   }
+  raise_cef_threads();
   note("WEB CEF initialized");
   return 0;  // the multi-threaded message loop keeps CEF running on its own UI thread
 }
@@ -1754,6 +1762,11 @@ class FunctionTask : public CefTask, private CefLife {
 
 void post_to_cef(std::function<void()> work) {
   CefPostTask(TID_UI, new FunctionTask(std::move(work)));
+}
+
+void raise_cef_threads() {
+  CefPostTask(TID_UI, new FunctionTask(run_above_game));
+  CefPostTask(TID_IO, new FunctionTask(run_above_game));
 }
 
 // A file's answer is awaited until its deadline; a check runs every kTimeOutCheckMs while files

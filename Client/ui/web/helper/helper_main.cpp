@@ -9,7 +9,9 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
 
+#include <cwchar>
 #include <map>
 
 #include "include/cef_app.h"
@@ -20,6 +22,44 @@
 namespace {
 
 namespace protocol = kcds::web::protocol;
+
+// A page's threads in its renderer run above the game's busy threads
+// (Client/ui/web/above_game.hpp): its main thread (script, layout, the input), its compositor (the
+// frames) and its IO thread (the messages to and from the game). Chromium moves the whole process
+// between normal and idle priority as its views show and hide, so the threads themselves are
+// raised; they keep it.
+void raise_page_threads() {
+  static const wchar_t* const kNames[] = {L"CrRendererMain", L"Compositor",
+                                          L"Chrome_ChildIOThread"};
+  HANDLE threads = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+  if (threads == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  const DWORD self = GetCurrentProcessId();
+  THREADENTRY32 entry{};
+  entry.dwSize = sizeof(entry);
+  for (BOOL more = Thread32First(threads, &entry); more; more = Thread32Next(threads, &entry)) {
+    if (entry.th32OwnerProcessID != self) {
+      continue;
+    }
+    HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION | THREAD_SET_LIMITED_INFORMATION,
+                               FALSE, entry.th32ThreadID);
+    if (!thread) {
+      continue;
+    }
+    PWSTR name = nullptr;
+    if (SUCCEEDED(GetThreadDescription(thread, &name)) && name) {
+      for (const wchar_t* wanted : kNames) {
+        if (std::wcscmp(name, wanted) == 0) {
+          SetThreadPriority(thread, THREAD_PRIORITY_HIGHEST);
+        }
+      }
+      LocalFree(name);
+    }
+    CloseHandle(thread);
+  }
+  CloseHandle(threads);
+}
 
 // window.sendToGame(name, json)
 class PageEventCall : public CefV8Handler {
@@ -74,6 +114,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
                         CefRefPtr<CefV8Context> context) override {
     (void)browser;
     (void)frame;
+    raise_page_threads();
     CefRefPtr<CefV8Value> function = CefV8Value::CreateFunction("sendToGame", new PageEventCall());
     context->GetGlobal()->SetValue("sendToGame", function, V8_PROPERTY_ATTRIBUTE_READONLY);
   }
@@ -103,6 +144,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler {
 }  // namespace
 
 int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
+  // Above the game's busy threads (above_game.hpp): a page's renderer otherwise ran only every few
+  // seconds while the game took every core, and typed keys and clicks showed that late. Chromium
+  // sets a renderer's priority again (raise_page_threads); its GPU and utility processes keep this.
+  SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
   CefMainArgs arguments(instance);
   CefRefPtr<HelperApp> application = new HelperApp();
   return CefExecuteProcess(arguments, application, nullptr);
