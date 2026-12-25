@@ -8,6 +8,11 @@
 
 #include "../physics/line_of_sight.hpp"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 namespace kcds::runtime::animation::no_gravity {
 namespace {
 
@@ -34,6 +39,10 @@ void* physics_component = nullptr;
 Logger log_line = nullptr;
 // The body whose physics this module switched off, null for none.
 void* switched_off = nullptr;
+// Since when no request wants the body without gravity (GetTickCount64, 0 while one does), and
+// how long that lasts before it lands and gets its physics back.
+ULONGLONG unwanted_since = 0;
+constexpr ULONGLONG kGraceMs = 600;
 
 // Releases a shared_ptr the game handed out (its control block's use count at + 8).
 void release(const SharedPointer& pointer) {
@@ -103,7 +112,20 @@ void keep(void* entity, bool wanted) {
     }
     return;
   }
+  if (wanted) {
+    unwanted_since = 0;
+  }
   if (!wanted && switched_off == entity) {
+    // The next request may come a moment later (the server's idle after a sit-down that ended):
+    // landed in between, a seated body was put on the chair's seat and sat above it.
+    const ULONGLONG now = GetTickCount64();
+    if (unwanted_since == 0) {
+      unwanted_since = now;
+    }
+    if (now - unwanted_since < kGraceMs) {
+      return;
+    }
+    unwanted_since = 0;
     land(entity);
     set_physics(entity, true);
     switched_off = nullptr;

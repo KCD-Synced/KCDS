@@ -4,7 +4,9 @@
 // The game's whistle (WHGame 1.5.5): the companion key's "call" action runs the player's horse
 // call component (C_Player + 0xD68; the key's own path, which calls the horse); its
 // sound and the AI's hearing of it are (component + 32 is the player), hooked here to
-// tell the server when the local player whistled. The sound is the voice trigger
+// tell the server when the local player whistled. While the server has not allowed horseWhistle
+// the hook keeps the local player's whistle silent and unreported, unless the server itself asked
+// for it (Player.whistle). The sound is the voice trigger
 // "v_horse_whistle" executed on the player's entity audio proxy (as plays the player's
 // feedback sounds): the audio system's trigger id by name (its slot 7), the entity's audio proxy
 // (IEntity slot 76, type 3, a shared pointer) and the proxy's ExecuteTrigger (slot 30, with the

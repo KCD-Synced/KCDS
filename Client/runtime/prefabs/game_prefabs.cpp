@@ -2,17 +2,24 @@
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <set>
 #include <string>
+#include <utility>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <vector>
 
 #include "../core/natives.hpp"
+#include "../props/model_collision.hpp"
 #include "../props/prop_entity.hpp"
+#include "../props/prop_physics.hpp"
+#include "brush_pose.hpp"
+#include "clip_volumes.hpp"
 #include "prefab_interiors.hpp"
 #include "prefab_links.hpp"
 
@@ -23,6 +30,8 @@ namespace kcds::runtime::prefabs {
 namespace {
 
 namespace entity = props::entity;
+namespace physics = props::physics;
+namespace model_collision = props::model_collision;
 using kcds::game_client::resolve_unique;
 
 // The script binding Game.SpawnPrefab: its calls give the GUID reader (+ 39), the
@@ -68,6 +77,10 @@ constexpr std::size_t kBrushEntryFlags = 16;
 // (ERF_CASTSHADOWMAPS: the house casts its shadow as in the level).
 constexpr std::uint32_t kSaturatedFlags = 0xFFFFFFFFu;
 constexpr std::uint32_t kBrushFlags = 0x8;
+// Of the template's own flags such a brush keeps ERF_RAIN_OCCLUDER (bit 29): the game's rain stops
+// at the brushes that have it, and a placed house without it let the rain in through its roof.
+// The template's whole value (a house's 0x29ec699098) hides the brush in this game.
+constexpr std::uint32_t kKeptTemplateFlags = 1u << 29;
 
 // The manager's runtime prefabs by entity id: a map at + 8, found (the spawner's
 // call at + 66), which returns the map's head when there is none; a node keeps the runtime prefab
@@ -83,6 +96,25 @@ constexpr char kBrushClass[] = ".?AVCBrush@@";
 constexpr char kOwnedBrushClass[] = ".?AVCOwnedBrush@@";
 constexpr std::size_t kBrushPhysicalize = 33;
 constexpr std::size_t kBrushPhysics = 128;
+// A brush's GetName (slot 9, its mesh's path), Dephysicalize(keep if referenced) (slot 48), its
+// render flags (+ 40; ERF_HIDDEN 0x100, ERF_NO_PHYSICS 0x20000, which CBrush::Physicalize
+// honours), its world matrix (3x4 by rows, + 80), the material drawn in place of its mesh's own
+// (+ 136, null for its mesh's own; IMaterial GetName, slot 8) and its mesh (CStatObj, + 152),
+// which has physics geometry when its list at + 296 (to + 304) holds one or its flags at + 376
+// have 0x20 (a compound mesh), as CBrush::Physicalize checks.
+constexpr std::size_t kBrushName = 9;
+constexpr std::size_t kBrushDephysicalize = 48;
+constexpr std::size_t kBrushRenderFlags = 40;
+constexpr std::uint64_t kHiddenFlag = 0x100;
+constexpr std::uint64_t kNoPhysicsFlag = 0x20000;
+constexpr std::size_t kBrushMatrix = 80;
+constexpr std::size_t kBrushMaterial = 136;
+constexpr std::size_t kMaterialName = 8;
+constexpr std::size_t kBrushMesh = 152;
+constexpr std::size_t kMeshPhysicsBegin = 296;
+constexpr std::size_t kMeshPhysicsEnd = 304;
+constexpr std::size_t kMeshFlags = 376;
+constexpr std::uint8_t kMeshCompound = 0x20;
 // The builder's calls to the template registry (+ 138) and to its find by GUID (+ 149);
 // a registry template keeps the XML node of its objects at + 24.
 constexpr std::size_t kRegistryCall = 138;
@@ -118,6 +150,9 @@ using Builder = std::uint8_t*(__fastcall*)(void* manager, const Guid* guid);
 using Delete = void(__fastcall*)(void* manager, std::uint32_t id);
 using FindRuntime = std::uint8_t*(__fastcall*)(void* map, const std::uint32_t* id);
 using Physicalize = void(__fastcall*)(void* brush, bool instant);
+using Dephysicalize = void(__fastcall*)(void* brush, bool keep);
+using BrushName = const char*(__fastcall*)(void* brush);
+using MaterialName = const char*(__fastcall*)(void* material);
 using GetId = std::uint32_t(__fastcall*)(void* entity);
 using Registry = void*(__fastcall*)();
 using FindTemplate = std::uint8_t*(__fastcall*)(void* registry, const Guid* guid);
@@ -161,6 +196,20 @@ std::set<std::string> decal_templates;
 // The names of the prefabs built inside each placed one, so they go with it.
 std::map<std::string, std::vector<std::string>> inner_names;
 
+// A brush of a placed prefab that gets its collision from an unseen copy of its mesh, made once
+// the whole prefab stands (make_solids).
+struct SolidOrder {
+  std::string prefab;
+  void* brush = nullptr;
+  std::string mesh;
+  std::string material;
+  brush_pose::Pose pose;
+};
+std::vector<SolidOrder> solid_orders;
+// The unseen solids made for each placed prefab (each nested one under its own name), so they go
+// with it.
+std::map<std::string, std::vector<std::string>> solid_names;
+
 // The target of the call instruction at `at`, null when there is no call there.
 void* call_target(std::uint8_t* at) {
   if (!at || at[0] != kCallOpcode) {
@@ -188,8 +237,8 @@ const char* rtti_name(void* object) {
   return reinterpret_cast<const char*>(base + descriptor + 16);
 }
 
-// Gives the built template's brushes read as ffffffff proper flags (once: the template stays
-// built); the number fixed.
+// Gives the built template's brushes read as ffffffff proper flags, and those it gives no flags
+// their shadow (once: the template stays built); the number fixed.
 // The EntityGuid of the template's entity `index` in the prefab placed as `name`: the same in
 // every player's game (the name is the server's prop and the nested prefab's place in it), so a
 // door it holds is the same door everywhere (doors/doors.hpp keys doors by EntityGuid). Never 0.
@@ -215,14 +264,51 @@ void name_entities(std::uint8_t* built, const std::string& name) {
   }
 }
 
-int fix_saturated_flags(std::uint8_t* built) {
+// The RndFlags of the template's brushes, in their order (0 for a brush without the attribute).
+std::vector<std::uint64_t> template_brush_flags(void* objects) {
+  std::vector<std::uint64_t> flags;
+  if (!objects) {
+    return flags;
+  }
+  const int count = kcds::game_client::slot<XmlChildCount>(objects, kXmlChildCount)(objects);
+  const auto get_child = kcds::game_client::slot<XmlGetChild>(objects, kXmlGetChild);
+  for (int index = 0; index < count; ++index) {
+    void* child = nullptr;
+    get_child(objects, &child, index);
+    if (!child) {
+      continue;
+    }
+    const auto attr = kcds::game_client::slot<XmlGetAttr>(child, kXmlGetAttr);
+    const char* type = attr(child, "Type");
+    if (type && std::strcmp(type, "Brush") == 0) {
+      const char* value = attr(child, "RndFlags");
+      flags.push_back(value && *value ? std::strtoull(value, nullptr, 10) : 0);
+    }
+    kcds::game_client::slot<XmlRelease>(child, kXmlRelease)(child);
+  }
+  return flags;
+}
+
+int fix_saturated_flags(std::uint8_t* built, void* objects) {
   auto* begin = *reinterpret_cast<std::uint8_t**>(built + kTemplateBrushes);
   auto* end = *reinterpret_cast<std::uint8_t**>(built + kTemplateBrushesEnd);
+  const std::size_t count = begin && end ? std::size_t(end - begin) / kBrushEntrySize : 0;
+  const std::vector<std::uint64_t> wanted = template_brush_flags(objects);
+  // The template's own flags line up with its brushes only when there are as many.
+  const bool matched = wanted.size() == count;
   int fixed = 0;
-  for (std::uint8_t* brush = begin; brush && brush < end; brush += kBrushEntrySize) {
+  std::size_t index = 0;
+  for (std::uint8_t* brush = begin; brush && brush < end; brush += kBrushEntrySize, ++index) {
     auto* flags = reinterpret_cast<std::uint32_t*>(brush + kBrushEntryFlags);
     if (*flags == kSaturatedFlags) {
-      *flags = kBrushFlags;
+      *flags = kBrushFlags |
+               (matched ? static_cast<std::uint32_t>(wanted[index]) & kKeptTemplateFlags : 0u);
+      ++fixed;
+    } else if (matched && wanted[index] == 0 && (*flags & kBrushFlags) == 0) {
+      // A brush the template gives no RndFlags (a house's walls, house_1s_4r_c.cgf) was built
+      // casting no shadow, and the sun shone through its walls onto the floor inside: it casts
+      // one, as such a brush does in the game's levels.
+      *flags |= kBrushFlags;
       ++fixed;
     }
   }
@@ -243,8 +329,63 @@ std::uint8_t* runtime_of(void* prefab_manager, std::uint32_t id) {
   return *reinterpret_cast<std::uint8_t**>(node + kMapNodeValue);
 }
 
-// Physicalizes the runtime prefab's brushes at once; the number physicalized.
-int physicalize(std::uint8_t* runtime) {
+template <class T>
+T read_at(const std::uint8_t* base, std::size_t offset) {
+  T value{};
+  std::memcpy(&value, base + offset, sizeof(value));
+  return value;
+}
+
+// Whether the brush's mesh has physics geometry and the brush may have a body (as
+// CBrush::Physicalize decides).
+bool wants_body(const std::uint8_t* brush) {
+  const auto flags = read_at<std::uint64_t>(brush, kBrushRenderFlags);
+  if ((flags & (kHiddenFlag | kNoPhysicsFlag)) != 0) {
+    return false;
+  }
+  const auto* mesh = read_at<const std::uint8_t*>(brush, kBrushMesh);
+  if (!mesh) {
+    return false;
+  }
+  const auto* begin = read_at<const std::uint8_t*>(mesh, kMeshPhysicsBegin);
+  const auto* end = read_at<const std::uint8_t*>(mesh, kMeshPhysicsEnd);
+  return end != begin || (read_at<std::uint8_t>(mesh, kMeshFlags) & kMeshCompound) != 0;
+}
+
+// Orders the unseen solid of a brush with a body (make_solids); false when it cannot have one
+// (no mesh path, or a matrix no entity stands as: a skewed or mirrored brush).
+bool order_solid(const std::string& prefab, std::uint8_t* brush) {
+  const char* mesh = kcds::game_client::slot<BrushName>(brush, kBrushName)(brush);
+  if (!mesh || !*mesh) {
+    return false;
+  }
+  float matrix[12];
+  std::memcpy(matrix, brush + kBrushMatrix, sizeof(matrix));
+  SolidOrder order;
+  if (!brush_pose::from_matrix(matrix, order.pose)) {
+    return false;
+  }
+  order.prefab = prefab;
+  order.brush = brush;
+  order.mesh = mesh;
+  void* material = read_at<void*>(brush, kBrushMaterial);
+  const char* material_name =
+      material ? kcds::game_client::slot<MaterialName>(material, kMaterialName)(material) : nullptr;
+  if (material_name) {
+    order.material = material_name;
+  }
+  solid_orders.push_back(std::move(order));
+  return true;
+}
+
+// Gives the runtime prefab's brushes their collision; the number given it. A brush with a body
+// gets an unseen solid copy of its mesh (ordered here, made by make_solids once the prefab
+// stands): the body CBrush::Physicalize builds for a building's mesh laid at run time came out
+// without parts of it (a city house's ground floor and cellar, a shed's back and side walls, issue
+// KCDS #25), where the same mesh spawned as a static entity collides whole. The game's own
+// villages never use a brush's body for a building (their colliders are baked static bodies,
+// level/level_edits.cpp). A brush that cannot have a copy is physicalized at once as before.
+int give_bodies(const std::string& name, std::uint8_t* runtime, int& ordered) {
   auto** begin = *reinterpret_cast<std::uint8_t***>(runtime + kRuntimeNodes);
   auto** end = *reinterpret_cast<std::uint8_t***>(runtime + kRuntimeNodesEnd);
   int count = 0;
@@ -256,15 +397,108 @@ int physicalize(std::uint8_t* runtime) {
     const char* type = rtti_name(node);
     const bool brush =
         std::strcmp(type, kBrushClass) == 0 || std::strcmp(type, kOwnedBrushClass) == 0;
-    if (!brush || *reinterpret_cast<void**>(node + kBrushPhysics)) {
+    if (!brush) {
+      continue;
+    }
+    if (wants_body(node) && order_solid(name, node)) {
+      ++ordered;
+      continue;
+    }
+    if (read_at<void*>(node, kBrushPhysics)) {
       continue;
     }
     kcds::game_client::slot<Physicalize>(node, kBrushPhysicalize)(node, true);
-    if (*reinterpret_cast<void**>(node + kBrushPhysics)) {
+    if (read_at<void*>(node, kBrushPhysics)) {
       ++count;
     }
   }
   return count;
+}
+
+std::string solid_name(const std::string& prefab, std::size_t index) {
+  return prefab + "_solid_" + std::to_string(index);
+}
+
+// Makes the ordered solids: each brush's mesh as a static entity where the brush stands, drawn
+// with nothing (opacity 0, no shadow; the brush draws the building), with the brush's material for
+// its surfaces; the brush's own body is taken away so a ray or a player meets one. A solid that
+// cannot be made leaves its brush physicalized as before.
+void make_solids() {
+  std::vector<SolidOrder> orders;
+  orders.swap(solid_orders);
+  std::map<std::string, std::pair<int, int>> made;
+  for (const SolidOrder& order : orders) {
+    std::vector<std::string>& names = solid_names[order.prefab];
+    const std::string name = solid_name(order.prefab, names.size());
+    entity::remove(name);
+    void* solid = entity::spawn_solid_mesh(name, order.pose.position, order.mesh, false);
+    auto* brush = static_cast<std::uint8_t*>(order.brush);
+    if (!solid) {
+      if (!read_at<void*>(brush, kBrushPhysics)) {
+        kcds::game_client::slot<Physicalize>(brush, kBrushPhysicalize)(brush, true);
+      }
+      ++made[order.prefab].second;
+      continue;
+    }
+    entity::rotate(solid, order.pose.rotation);
+    entity::set_scale(solid, order.pose.scale);
+    if (!order.material.empty()) {
+      entity::draw_with_material(solid, order.material);
+    }
+    entity::physicalize(solid, entity::Physics::Static, 0.0f);
+    // A building's model (a house's floors, a shed, a window's frame) is loaded without its
+    // physics proxies (props/model_collision.hpp): its body has no part until they are added from
+    // the model's file, as a placed Prop's static body takes them.
+    void* body = physics::body_of(solid);
+    const bool own_parts = body && physics::has_parts(body);
+    const int added =
+        body && !own_parts ? model_collision::add(body, order.mesh, order.pose.scale[0]) : 0;
+    const bool collides = body && (own_parts || physics::has_parts(body));
+    float at[3] = {};
+    entity::world_position(solid, at);
+    if (log_line) {
+      log_line("PREFABS %s: %s at %.2f %.2f %.2f, body %p, %s, %d proxies from the file",
+               name.c_str(), order.mesh.c_str(), at[0], at[1], at[2], body,
+               own_parts ? "own parts" : "no own parts", added);
+    }
+    if (!collides) {
+      // Nothing to collide with: the brush keeps its own body (physicalized as before).
+      entity::remove(name);
+      if (!read_at<void*>(brush, kBrushPhysics)) {
+        kcds::game_client::slot<Physicalize>(brush, kBrushPhysicalize)(brush, true);
+      }
+      ++made[order.prefab].second;
+      continue;
+    }
+    names.push_back(name);
+    entity::set_opacity(solid, 0.0f);
+    if (read_at<void*>(brush, kBrushPhysics)) {
+      kcds::game_client::slot<Dephysicalize>(brush, kBrushDephysicalize)(brush, false);
+    }
+    ++made[order.prefab].first;
+  }
+  for (const auto& [prefab, counts] : made) {
+    if (log_line) {
+      log_line("PREFABS %s: %d brushes collide through unseen solids (%d without one)",
+               prefab.c_str(), counts.first, counts.second);
+    }
+  }
+}
+
+// Takes away the solids made for a prefab and the orders it left (its brushes go with it).
+void remove_solids(const std::string& name) {
+  solid_orders.erase(std::remove_if(solid_orders.begin(), solid_orders.end(),
+                                    [&](const SolidOrder& order) { return order.prefab == name; }),
+                     solid_orders.end());
+  const auto found = solid_names.find(name);
+  if (found == solid_names.end()) {
+    return;
+  }
+  const std::vector<std::string> names = found->second;
+  solid_names.erase(found);
+  for (const std::string& solid : names) {
+    entity::remove(solid);
+  }
 }
 
 std::uint32_t entity_id(void* entity) {
@@ -660,6 +894,7 @@ bool install(Logger logger) {
                      find_runtime && registry && find_template;
   links::install(logger);
   interiors::install(logger);
+  clip_volumes::install(logger);
   if (log_line) {
     log_line("PREFABS game prefabs %s", found ? "found" : "not found");
   }
@@ -706,12 +941,12 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
     }
     return false;
   }
-  const int fixed = fix_saturated_flags(built);
-  name_entities(built, name);
   // The links among its entities (a city house's AreaUnion and its rooms), before they start.
   std::uint8_t* found_template = find_template(registry(), &guid);
   void* objects =
       found_template ? *reinterpret_cast<void**>(found_template + kTemplateObjects) : nullptr;
+  const int fixed = fix_saturated_flags(built, objects);
+  name_entities(built, name);
   const int linked = links::add(built, objects);
   interiors::add(name, objects, position, rotation);
   entity::remove(name);
@@ -723,13 +958,25 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   const std::uint32_t id = entity_id(holder);
   spawner(prefab_manager, &guid, id, 0, true);
   std::uint8_t* runtime = runtime_of(prefab_manager, id);
-  const int solid = runtime ? physicalize(runtime) : 0;
+  int ordered = 0;
+  const int solid = runtime ? give_bodies(name, runtime, ordered) : 0;
+  // Its rooms' clip volumes, which the template's ClipVolume objects do not bring by themselves.
+  if (runtime) {
+    auto* entries = *reinterpret_cast<std::uint8_t**>(built + kTemplateEntities);
+    auto* entries_end = *reinterpret_cast<std::uint8_t**>(built + kTemplateEntitiesEnd);
+    std::vector<std::uint64_t> guids;
+    for (std::size_t index = 0; entries && entries + (index + 1) * kEntityEntrySize <= entries_end;
+         ++index) {
+      guids.push_back(entity_guid(name, index));
+    }
+    clip_volumes::add(name, guids, objects);
+  }
   if (log_line) {
     log_line(
         "PREFABS %s: template %s built at %.1f %.1f %.1f turn %.2f %.2f %.2f %.2f (entity %u, "
-        "%d brushes solid, %d flags fixed, %d links)",
+        "%d brushes solid, %d to unseen solids, %d flags fixed, %d links)",
         name.c_str(), guid_text.c_str(), position[0], position[1], position[2], rotation[0],
-        rotation[1], rotation[2], rotation[3], id, solid, fixed, linked);
+        rotation[1], rotation[2], rotation[3], id, solid, ordered, fixed, linked);
   }
   if (!runtime) {
     remove_nested(name);
@@ -744,6 +991,10 @@ bool spawn(const std::string& name, const std::string& guid, const float positio
   ++building_depth;
   const bool built = spawn_at(name, guid, position, rotation, 0, doors);
   --building_depth;
+  // After the build: the solids are entities of their own, not the prefab's (building()).
+  if (building_depth == 0) {
+    make_solids();
+  }
   if (built) {
     ++built_count;
   }
@@ -760,7 +1011,9 @@ bool building() {
 
 void remove(const std::string& name) {
   remove_nested(name);
+  remove_solids(name);
   interiors::remove(name);
+  clip_volumes::remove(name);
   void* holder = entity::find(name);
   void* prefab_manager = manager();
   if (holder && prefab_manager && delete_prefab) {

@@ -72,6 +72,14 @@ bool install(const Natives& given, Logger logger) {
          MH_EnableHook(natives.usable) == MH_OK;
 }
 
+bool placed_entity(std::uint32_t id) {
+  if (!id || !natives.entity || !natives.placed) {
+    return false;
+  }
+  void* entity = natives.entity(id);
+  return entity && natives.placed(guid_of(entity));
+}
+
 void reset() {
   logged.clear();
 }

@@ -1,11 +1,17 @@
 #include "station_prompts.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 
 #include "../input/interaction_rules.hpp"
 #include "MinHook.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include "kcd2s/integration/interaction_rules.hpp"
 
 namespace kcds::runtime::interactions::stations {
@@ -55,6 +61,11 @@ InteractorStep original_step = nullptr;
 // The last entity asked about and the rule its type answers to (0 for none).
 std::uint32_t known_entity = 0;
 std::uint16_t known_rule = 0;
+// The interactor's focus at its last update, and when that was (GetTickCount64).
+std::atomic<std::uint32_t> focused{0};
+std::atomic<std::uint64_t> focused_at{0};
+// How long a focus holds without an update.
+constexpr std::uint64_t kFocusFresh = 500;
 
 std::uint16_t rule_of(std::uint32_t id) {
   if (id == known_entity) {
@@ -91,7 +102,10 @@ std::uint16_t rule_of(std::uint32_t id) {
 std::int64_t __fastcall hooked_step(void* interactor, std::uint32_t* entity) {
   const std::uint32_t id = entity ? *entity : 0;
   const std::uint16_t rule = id ? rule_of(id) : 0;
-  if (rule == 0 || !rules::allowed(rule)) {
+  const bool refused = rule != 0 && rules::allowed(rule);
+  focused.store(refused ? 0 : id);
+  focused_at.store(GetTickCount64());
+  if (!refused) {
     return original_step(interactor, entity);
   }
   // Not the focus: the reference goes back as it was, for the update's own clean-up.
@@ -103,6 +117,13 @@ std::int64_t __fastcall hooked_step(void* interactor, std::uint32_t* entity) {
 }
 
 }  // namespace
+
+unsigned focus() {
+  if (GetTickCount64() - focused_at.load() > kFocusFresh) {
+    return 0;
+  }
+  return focused.load();
+}
 
 bool install(const Natives& given, Logger logger) {
   natives = given;

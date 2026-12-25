@@ -24,6 +24,10 @@ void tick_scripted_input(void* local_actor, double now);
 // resource blocks a seat's exits, on again once it does not (input/resource_input.hpp
 // sitting_map_held).
 void keep_sitting_map();
+// Every frame (from tick_scripted_input): the game's "crouch" action map, whose one action is the
+// pebble throw, off while the local player may not throw (input/resource_input.hpp
+// crouch_map_held), on again once they may.
+void keep_crouch_map();
 // A game action pressed on the local player's input, as a key would (the game's own action, by
 // name).
 void press_player_action(const char* action, unsigned mode, float value);

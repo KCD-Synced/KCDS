@@ -5,7 +5,9 @@
 // is drawn translucent with the entity's opacity (prop_entity::set_opacity): the tint's alpha, or
 // kGhostOpacity without a tint. The tint's colour is not laid on the meshes' materials (they are
 // shared with every other copy of the mesh); a ring of that colour is drawn on the ground under the
-// preview each frame instead (gizmos::circle). A hidden preview has no entities.
+// preview each frame instead (gizmos::circle). A hidden preview has no entities of its own: hiding
+// hides them at once and removes them a few frames later (retired_entities.hpp), and showing again
+// spawns new ones under new names.
 //
 // Engine thread.
 #pragma once
@@ -24,7 +26,7 @@ inline constexpr float kGhostOpacity = 0.5f;
 
 // One preview: what it shows and where; the placer (placer.hpp) has one too.
 struct Preview {
-  std::string name;  // entity names are name + "_" + piece index
+  std::string name;  // entity names are name + "_" + showing + "_" + piece index
   std::vector<kcd2s::integration::PreviewPiece> pieces;
   float position[3]{};
   float rotation[4]{0.0f, 0.0f, 0.0f, 1.0f};
@@ -40,6 +42,9 @@ struct Preview {
   bool ring = true;
   bool opaque = false;
   bool shown = false;  // its entities stand
+  // Set by each show: entity names are unique to one showing, so the next showing's entities never
+  // share a name with the last one's, still waiting hidden for removal.
+  std::uint32_t showing = 0;
 };
 
 // Spawns the preview's entities (again) at its pose; false when no mesh could be shown.
@@ -51,7 +56,7 @@ void place(const Preview& preview);
 // Sets the standing entities' opacity from the preview's tint.
 void fade(const Preview& preview);
 
-// Removes the preview's entities.
+// Hides the preview's entities now and removes them a few frames later (retired_entities.hpp).
 void hide(Preview& preview);
 
 // The tint ring under a shown, tinted preview, for this frame.
@@ -62,7 +67,7 @@ void install(Logger logger);
 // Creates, moves, tints, hides or removes one of the server's previews.
 void apply(const kcd2s::integration::GhostOrder& order);
 
-// Draws the tint rings of this frame.
+// Draws the tint rings of this frame and removes the hidden entities whose time came.
 void frame();
 
 // A ghost's box in the world changed (all its pieces together), or it has none (hidden, its meshes

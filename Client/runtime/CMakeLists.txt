@@ -5,6 +5,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES characters/tests/material_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.interior_rooms TARGET test_runtime_interior_rooms
     SOURCES prefabs/tests/interior_rooms_test.cpp prefabs/interior_rooms.cpp)
+  kcd2s_add_test(NAME runtime.clip_volume_file TARGET test_runtime_clip_volume_file
+    SOURCES prefabs/tests/clip_volume_file_test.cpp prefabs/clip_volume_file.cpp)
+  kcd2s_add_test(NAME runtime.brush_pose TARGET test_runtime_brush_pose
+    SOURCES prefabs/tests/brush_pose_test.cpp)
   kcd2s_add_test(NAME runtime.feature_capacity TARGET test_runtime_feature_capacity
     SOURCES characters/tests/feature_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.pipeline_metrics TARGET test_runtime_pipeline_metrics
@@ -52,6 +56,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/replica_drift_test.cpp)
   kcd2s_add_test(NAME runtime.ladder_hold TARGET test_runtime_ladder_hold
     SOURCES movement/tests/ladder_hold_test.cpp)
+  kcd2s_add_test(NAME runtime.ladder_landing TARGET test_runtime_ladder_landing
+    SOURCES siege/tests/ladder_landing_test.cpp)
   kcd2s_add_test(NAME runtime.resources_wait TARGET test_runtime_resources_wait
     SOURCES session/tests/resources_wait_test.cpp)
   kcd2s_add_test(NAME runtime.arm_ik TARGET test_runtime_arm_ik
@@ -60,12 +66,16 @@ if(KCD2S_BUILD_TESTS)
     SOURCES animation/tests/hand_ik_test.cpp)
   kcd2s_add_test(NAME runtime.replica_hands TARGET test_runtime_replica_hands
     SOURCES weapons/tests/replica_hands_test.cpp)
+  kcd2s_add_test(NAME runtime.torch_crouch TARGET test_runtime_torch_crouch
+    SOURCES weapons/tests/torch_crouch_test.cpp)
   kcd2s_add_test(NAME runtime.web_world_screen TARGET test_runtime_web_world_screen
     SOURCES ../ui/web/tests/world_screen_test.cpp)
   kcd2s_add_test(NAME runtime.web_frame_slots TARGET test_runtime_web_frame_slots
     SOURCES ../ui/web/tests/frame_slots_test.cpp)
   kcd2s_add_test(NAME runtime.web_key_tracker TARGET test_runtime_web_key_tracker
     SOURCES ../ui/web/tests/key_tracker_test.cpp)
+  kcd2s_add_test(NAME runtime.interaction_menu TARGET test_runtime_interaction_menu
+    SOURCES interactions/tests/interaction_menu_test.cpp)
   kcd2s_add_test(NAME runtime.creator_stage TARGET test_runtime_creator_stage
     SOURCES character_creator/tests/creator_stage_test.cpp LIBS kcd2s::sdk)
   kcd2s_add_test(NAME runtime.world_texture_match TARGET test_runtime_world_texture_match
@@ -106,6 +116,9 @@ if(KCD2S_BUILD_TESTS)
     SOURCES props/tests/glide_path_test.cpp props/glide_path.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.props_shadow_model TARGET test_runtime_props_shadow_model
     SOURCES props/tests/shadow_model_test.cpp)
+  # When a hidden preview entity is removed (props).
+  kcd2s_add_test(NAME runtime.props_retired_entities TARGET test_runtime_props_retired_entities
+    SOURCES props/tests/retired_entities_test.cpp)
   kcd2s_add_test(NAME runtime.layer_catalog TARGET test_runtime_layer_catalog
     SOURCES level/tests/layer_catalog_test.cpp level/layer_catalog.cpp)
   kcd2s_add_test(NAME runtime.zip_read TARGET test_runtime_zip_read
@@ -168,6 +181,8 @@ if(KCD2S_BUILD_TESTS)
     LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.smart_object_floors TARGET test_runtime_smart_object_floors
     SOURCES smart_objects/floor_reach_test.cpp)
+  kcd2s_add_test(NAME runtime.alchemy_table TARGET test_runtime_alchemy_table
+    SOURCES smart_objects/alchemy_table_test.cpp)
   kcd2s_add_test(NAME runtime.max_column_movie TARGET test_runtime_max_column_movie
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
@@ -185,6 +200,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES voice/listener_place_test.cpp)
   kcd2s_add_test(NAME runtime.hint_width_movie TARGET test_runtime_hint_width_movie
     SOURCES action_hints/hint_width_movie_test.cpp action_hints/hint_width_movie.cpp)
+  kcd2s_add_test(NAME runtime.held_map_keys TARGET test_runtime_held_map_keys
+    SOURCES action_hints/held_map_keys_test.cpp)
   kcd2s_add_test(NAME runtime.discord_activity TARGET test_runtime_discord_activity
     SOURCES discord/discord_activity_test.cpp)
   kcd2s_add_test(NAME runtime.discord_login TARGET test_runtime_discord_login
@@ -199,6 +216,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
     SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.quiver_place TARGET test_runtime_quiver_place
+    SOURCES animation/quiver_place_test.cpp)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
@@ -557,7 +576,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            prefabs/game_prefabs.cpp prefabs/local_prefabs.cpp
                                            prefabs/prefab_links.cpp
                                            prefabs/prefab_interiors.cpp
-                                           prefabs/interior_rooms.cpp
+                                           prefabs/interior_rooms.cpp prefabs/clip_volume_file.cpp
+                                           prefabs/clip_volumes.cpp
                                            terrain/terrain_edits.cpp terrain/terrain_ops.cpp
                                            vegetation/local_vegetation.cpp
                                            collision/local_collision.cpp
@@ -985,6 +1005,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE graves/graves.cpp)
   # The smart objects scripts place, the game's prefabs built natively (smart_objects).
   target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp
+                                           smart_objects/alchemy_table.cpp
                                            smart_objects/floor_reach.cpp
                                            smart_objects/nested_prefabs.cpp)
   # The server's level edits: level entities and brushes hidden or moved (level).

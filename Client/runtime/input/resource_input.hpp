@@ -43,6 +43,10 @@ bool key_down(const std::string& name);
 bool controls_disabled();
 bool controls_cursor();
 
+// Whether an ActionMenu is open in the resource runtime, which then takes the mouse wheel (its
+// notches go to the runtime). Any thread.
+bool wheel_wanted_by_runtime();
+
 // Whether a resource holds this game action off (Controls.blockAction). Any thread.
 bool action_disabled(const char* action);
 
@@ -58,12 +62,23 @@ bool hold_off(const char* action, unsigned mode);
 // pump tells the resource runtime ({ op: "gameUse", action }), whose built-in placed seats ask the
 // server to seat them on a placed smart object's seat (Client/resources/placed_seats.cjs). Any
 // thread; the latest press before a pump counts.
-void game_use_pressed(const char* action);
+// `forward`: where the camera looks (x, y of a unit vector), null when not known.
+void game_use_pressed(const char* action, const float* forward = nullptr);
+
+// The local player's press opened (or unlocked, picked) a door: the seat key that press sent too
+// is dropped.
+void door_used();
 
 // Whether the game's seat action map ("sitting_chair") is to be held off: a resource blocks one
 // of the seat's exits (sitting_exit_up, _down, _left or _right). The seat registers them as
 // callbacks of the action map that it calls itself, past the player input, so a
 // blocked W or arrow still got the player up; off, the map sends nothing. Any thread.
 bool sitting_map_held();
+
+// Whether the game's crouch action map ("crouch") is to be held off. Its one action is
+// distract_init, the pebble a crouching player throws, and the game takes it past the player
+// input, so a blocked distract_init still put a pebble in the hand. Held while a resource blocks
+// distract_init (Controls.blockAction) and while the local player is cuffed or frozen. Any thread.
+bool crouch_map_held();
 
 }  // namespace kcds::runtime::input

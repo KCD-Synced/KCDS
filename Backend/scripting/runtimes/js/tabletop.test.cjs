@@ -274,7 +274,7 @@ test('tabletop (client): a hint near a free seat sits down; the crosshair points
   f.runtime.tabletop.receive(tableMessage());
   await delay(300);
   const hints = f.sent.filter((message) => message.op === 'actionHints').at(-1).hints;
-  const sit = hints.find((hint) => hint.text === 'Sit down');
+  const sit = hints.find((hint) => hint.text === '@ui_use_sit');
   assert.equal(sit.key, 'script_action');
   f.runtime.actionHints.receiveFired({ id: sit.id });
   assert.deepEqual(requests(f), [{ op: 'sit', table: 1, seat: 0 }]);
@@ -287,7 +287,7 @@ test('tabletop (client): a hint near a free seat sits down; the crosshair points
   f.runtime.input.receiveEdges({ edges: [['mouse1', 'down']], down: ['mouse1'] });
   assert.deepEqual(requests(f).at(-1), { op: 'click', table: 1, cell: [2, 2] });
   const stand = f.sent.filter((message) => message.op === 'actionHints').at(-1).hints;
-  assert.ok(stand.some((hint) => hint.text === 'Stand up'));
+  assert.ok(stand.some((hint) => hint.text === '@ui_use_standup'));
   f.runtime.tabletop.receive({ op: 'stood', table: 1 });
   assert.ok(f.sent.some((message) => message.op === 'gizmoRemove' || message.op === 'gizmoClear'));
 });

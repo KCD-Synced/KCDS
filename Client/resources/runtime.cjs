@@ -332,7 +332,11 @@ class BrowserResourceRuntime {
       entities: this.entities,
     });
     // The seats and beds of placed smart objects: the game's seat key and the stand-up hint.
-    this.placedSeats = new ResourcePlacedSeats({ send, actionHints: this.actionHints });
+    this.placedSeats = new ResourcePlacedSeats({
+      send,
+      actionHints: this.actionHints,
+      input: this.input,
+    });
     this.follow = new ResourceFollow({
       entities: this.entities,
       sync: this.sync,

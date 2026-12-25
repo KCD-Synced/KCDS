@@ -761,9 +761,17 @@ void suspend_blockers(BrushCopy& copy, const float min[3], const float max[3]) {
     std::memcpy(held.state.matrix, static_cast<std::uint8_t*>(brush) + kBrushMatrix,
                 sizeof(held.state.matrix));
     set_brush_hidden(held.state, true, false);
+    // A clip the level built without a physical entity of its own collides through one of the
+    // level's colliders standing at its place (the player-only box over a wagon, which rays never
+    // meet): it goes out with the clip, or a hidden wagon left a box people walked into.
+    const float place[3] = {held.state.matrix[3], held.state.matrix[7], held.state.matrix[11]};
+    held.state.colliders = level_colliders_at(place);
+    for (void* collider : held.state.colliders) {
+      slot_of<DestroyEntity>(world, kDestroyEntity)(world, collider, kSuspend, 0);
+    }
     if (log_line) {
-      log_line("LEVEL EDIT a brush took the invisible %s (%s) in its room with it",
-               standing.mesh.c_str(), names.c_str());
+      log_line("LEVEL EDIT a brush took the invisible %s (%s, %zu collider(s)) in its room with it",
+               standing.mesh.c_str(), names.c_str(), held.state.colliders.size());
     }
   }
 }
@@ -780,6 +788,7 @@ void restore_blockers(BrushCopy& copy) {
     if (found->second.holders > 0) {
       continue;
     }
+    restore_colliders(found->second.state);
     // The level streams objects out: a brush no longer standing at its place is forgotten
     // untouched (its node may be gone), its collision with it.
     const float* matrix = found->second.state.matrix;

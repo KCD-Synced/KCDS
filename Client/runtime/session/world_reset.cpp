@@ -63,6 +63,7 @@
 #include "../props/held_props.hpp"
 #include "../props/placed_props.hpp"
 #include "../prefabs/local_prefabs.hpp"
+#include "../prefabs/clip_volumes.hpp"
 #include "../prefabs/prefab_interiors.hpp"
 #include "../world/interior.hpp"
 #include "../collision/local_collision.hpp"
@@ -200,6 +201,7 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::props::placed::reset();
   kcds::runtime::prefabs::local::reset();
   kcds::runtime::prefabs::interiors::reset();
+  kcds::runtime::prefabs::clip_volumes::reset();
   kcds::runtime::world::interior::reset();
   kcds::runtime::collision::local::reset();
   kcds::runtime::props::local::reset();

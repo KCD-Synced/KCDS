@@ -908,7 +908,10 @@ class ResourceHost {
     // NPCs on the seats and beds of placed smart objects (Npc.useObject).
     this.objectUses = new ObjectUses(this);
     // Players on the seats and beds of placed smart objects (their own press of the seat's key).
-    this.playerSeats = new PlayerSeats(this, seatGeometry);
+    this.playerSeats = new PlayerSeats(this, {
+      ...seatGeometry,
+      log: (text) => bridge.log('host', text),
+    });
     // Debug shapes drawn in the players' worlds (Gizmo).
     this.gizmos = new Gizmos(this);
     // Edits to the objects the level placed, and the world exports that bring them.

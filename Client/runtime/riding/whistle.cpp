@@ -4,7 +4,9 @@
 
 #include <cstring>
 
+#include "../input/interaction_rules.hpp"
 #include "MinHook.h"
+#include "kcd2s/integration/interaction_rules.hpp"
 
 namespace kcds::runtime::riding::whistle {
 namespace {
@@ -31,6 +33,21 @@ Natives natives;
 Logger log_line = nullptr;
 WhistleSound original_whistle_sound = nullptr;
 bool whistled = false;
+// Until when (GetTickCount64) the next whistle of the local player is the server's own
+// (Player.whistle), which sounds whatever the server allows. A window, not a flag around the call:
+// the game may play the sound after the horse call component returns.
+constexpr ULONGLONG kServerWhistleMs = 3000;
+ULONGLONG server_whistle_until = 0;
+
+bool take_server_whistle() {
+  if (server_whistle_until == 0) {
+    return false;
+  }
+  const bool live = GetTickCount64() <= server_whistle_until;
+  server_whistle_until = 0;
+  return live;
+}
+
 std::uint32_t trigger_id = 0;
 
 template <class T>
@@ -39,12 +56,21 @@ T slot(void* object, std::size_t index) {
 }
 
 void __fastcall hooked_whistle_sound(void* component) {
-  original_whistle_sound(component);
   void* player =
       component
           ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(component) + kHorseCallPlayer)
           : nullptr;
-  if (player && natives.local_player && player == natives.local_player()) {
+  const bool own = player && natives.local_player && player == natives.local_player();
+  // The game reaches the whistle on more ways than the call action the input refuses (the
+  // companion key's release among them). A whistle the server has not allowed stays silent here,
+  // and the server is not told, so nobody near hears it either.
+  const bool allowed =
+      kcds::runtime::input::interaction_rules::allowed(kcd2s::integration::kAllowHorseWhistle);
+  if (own && !allowed && !take_server_whistle()) {
+    return;
+  }
+  original_whistle_sound(component);
+  if (own) {
     whistled = true;
   }
 }
@@ -96,6 +122,7 @@ void whistle_local() {
       player ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(player) + kPlayerHorseCall)
              : nullptr;
   if (component && natives.call_horse) {
+    server_whistle_until = GetTickCount64() + kServerWhistleMs;
     reinterpret_cast<CallHorse>(natives.call_horse)(component);
   }
   if (log_line) {
