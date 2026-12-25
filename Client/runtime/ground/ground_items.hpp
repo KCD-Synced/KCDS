@@ -82,6 +82,11 @@ struct Natives {
   // its pickable is let through, for the landing to report. An arrow's own item goes into the
   // world this way when it lands, and refused, it vanished where it hit.
   bool (*lands_as_shot)(const void* item) = nullptr;
+  // The entities a minigame of the local player's plays with now (a dice match's dice and cup):
+  // the level items switch leaves them as the game has them, as it does a crafting station's
+  // tools. The game makes every die as an item; hidden, a die thrown in the meantime stayed hidden
+  // for the turn, and the board under the dice went with them as their pile's look.
+  std::vector<std::uint32_t> (*minigame_pieces)() = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);
