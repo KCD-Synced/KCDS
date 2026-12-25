@@ -1062,6 +1062,18 @@ int horse_speed_of(const std::string& speed) {
   return speed == "run" ? 3 : speed == "jog" ? 2 : 1;
 }
 
+// The game's movement speed (npcs/npc_walk.cpp E_MovementSpeed) of an order's pace (1 walk, 2
+// jog, 3 run) for a horse. A horse's gaits sit on other speeds than a person's: measured on a
+// spawned horse walked 25 m, Walk 2.0 m/s, AlertedWalk 2.2, Run 2.7, FastRun 2.9 (a trot), the
+// sprints 6.3 to 7 (a canter). With a person's speeds a jog walked and a run barely trotted, so a
+// horse led by a player who jogs fell behind (Horse.follow with speed 'jog' or 'run').
+int horse_gait(int pace) {
+  constexpr int kWalk = 1;
+  constexpr int kFastRun = 4;
+  constexpr int kSprint = 5;
+  return pace == 3 ? kSprint : pace == 2 ? kFastRun : kWalk;
+}
+
 // The game's agent of this horse: the one under its own soul's handle. The entity map has no entry
 // for a horse KCDS spawned, so the body's agent (walk::agent_of) was the map's default one, the
 // same for every horse: a walk given to one replaced another horse's (status 4).
@@ -1109,7 +1121,7 @@ void apply_horse_intent(core::EntityId id, NativeHorse& horse, void* entity,
     const float from[3] = {tm[3], tm[7], tm[11]};
     void* agent = horse_agent(horse, entity);
     const bool walks = walk::walk_agent_to(agent, entity, id, order.sequence, from,
-                                           order.destination, order.speed);
+                                           order.destination, horse_gait(order.speed));
     // The game keeps one movement task per agent key (the agent's id at + 8).
     const std::uint64_t task_key =
         agent ? *reinterpret_cast<const std::uint64_t*>(static_cast<std::uint8_t*>(agent) + 8) : 0;
@@ -1122,7 +1134,7 @@ void apply_horse_intent(core::EntityId id, NativeHorse& horse, void* entity,
     log("HORSE order horse=%u '%s' not carried out", id, parts[1].c_str());
     return;
   }
-  horse.order_speed = horse_speed_of(parts[2]);
+  horse.order_speed = horse_gait(horse_speed_of(parts[2]));
   horse.patrol_mode = parts[3];
   horse.patrol_wait = std::strtod(parts[5].c_str(), nullptr);
   for (const auto& point : split_text(parts[7], ';')) {
