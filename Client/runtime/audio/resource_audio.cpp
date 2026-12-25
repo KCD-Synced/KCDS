@@ -78,6 +78,7 @@ constexpr auto kReplyTimeout = std::chrono::seconds(1);
 
 struct Request {
   std::int64_t id = 0;
+  bool posted = false;
   sdk::Value body;
   Clock::time_point deadline = Clock::now() + kReplyTimeout;
 };
@@ -92,6 +93,7 @@ struct Loop {
 
 struct Reply {
   std::int64_t id = 0;
+  bool posted = false;
   bool value = false;
   std::shared_ptr<Loop> started;
   Clock::time_point deadline;
@@ -420,9 +422,12 @@ bool handle_runtime_message(const sdk::Value& message) {
   if (kcd2s::integration::script_operation(*request).rfind("audio", 0) != 0) {
     return false;  // another module's synchronous request
   }
+  const sdk::Value* posted_field = field(message, "posted");
+  const bool posted =
+      posted_field && posted_field->tag() == sdk::Tag::Bool && posted_field->as_bool();
   std::lock_guard<std::mutex> lock(queue_mutex);
   if (outstanding < kMaxQueued) {
-    requests.push_back(Request{id->as_int(), *request});
+    requests.push_back(Request{id->as_int(), posted, *request});
     ++outstanding;
   }
   return true;
@@ -453,7 +458,7 @@ void frame(void* entity_system, void* local_entity) {
   std::vector<Reply> answered;
   answered.reserve(taken.size());
   for (const Request& request : taken) {
-    Reply reply{request.id, false, nullptr, request.deadline};
+    Reply reply{request.id, request.posted, false, nullptr, request.deadline};
     reply.value = answer(request.body, reply);
     answered.push_back(std::move(reply));
   }
@@ -471,6 +476,12 @@ void pump(const RuntimeSender& send) {
     outstanding -= taken.size();
   }
   for (const Reply& reply : taken) {
+    if (reply.posted) {
+      if (reply.started) {
+        reply.started->delivery.store(Delivery::claimed);
+      }
+      continue;
+    }
     if (reply.started) {
       reply.started->delivery.store(Delivery::claimed);
     }

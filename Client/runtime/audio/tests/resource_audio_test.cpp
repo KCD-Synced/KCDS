@@ -253,3 +253,26 @@ KCD2S_TEST(audio, invalid_starts_do_not_acquire_a_proxy) {
   KCD2S_CHECK_EQ(starts, 0);
   KCD2S_CHECK_EQ(releases, 0);
 }
+
+KCD2S_TEST(audio, posted_loop_stop_stops_without_sending_a_reply) {
+  setup();
+  request("audioLoopAt", 1);
+  audio::frame(nullptr, nullptr);
+  KCD2S_CHECK_EQ(starts, 1);
+  KCD2S_CHECK_EQ(drain(), 1);
+  Value stop(Value::Map{{"op", Value(std::string("audioLoopStop"))}, {"loop", Value(1)}});
+  Value message(Value::Map{{"op", Value(std::string("syncRequest"))},
+                           {"id", Value(0)},
+                           {"posted", Value(true)},
+                           {"request", std::move(stop)}});
+  KCD2S_CHECK(audio::handle_runtime_message(message));
+  audio::frame(nullptr, nullptr);
+  KCD2S_CHECK_EQ(stops, 1);
+  KCD2S_CHECK_EQ(releases, 1);
+  int sent = 0;
+  audio::pump([&](const Value&) {
+    ++sent;
+    return true;
+  });
+  KCD2S_CHECK_EQ(sent, 0);
+}
