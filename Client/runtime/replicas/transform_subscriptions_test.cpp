@@ -10,12 +10,14 @@
 #include "kcd2s/testkit.hpp"
 
 using kcds::game_client::collect_transform_registrations;
+using kcds::game_client::drain_transform_subscriptions;
 using kcds::game_client::kAIObjectBytes;
 using kcds::game_client::kAIObjectTransformProvider;
 using kcds::game_client::kTransformActiveTable;
 using kcds::game_client::kTransformEntryBytes;
 using kcds::game_client::kTransformPendingTable;
 using kcds::game_client::kTransformRecordBytes;
+using kcds::game_client::kTransformUpdatingFlag;
 using kcds::game_client::transform_owner_in_range;
 using kcds::game_client::TransformRegistration;
 
@@ -84,7 +86,7 @@ KCD2S_TEST(transform_subscriptions, collects_active_and_pending_for_ai_object_sp
   set_table(manager, kTransformPendingTable, pending_entries, 1);
 
   std::vector<TransformRegistration> found;
-  collect_transform_registrations(manager, ai_object, kAIObjectBytes, found);
+  KCD2S_CHECK(collect_transform_registrations(manager, {{ai_object, kAIObjectBytes}}, found));
   KCD2S_CHECK_EQ(found.size(), std::size_t(3));
   KCD2S_CHECK(found[0].owner == ai_object);
   KCD2S_CHECK_EQ(found[0].kind, 2);
@@ -97,7 +99,7 @@ KCD2S_TEST(transform_subscriptions, collects_active_and_pending_for_ai_object_sp
   KCD2S_CHECK_EQ(found[2].callback[0], std::uint8_t(0x33));
 }
 
-KCD2S_TEST(transform_subscriptions, ignores_malformed_and_empty_tables) {
+KCD2S_TEST(transform_subscriptions, malformed_tables_cannot_confirm_retirement) {
   alignas(16) std::uint8_t ai_object[32]{};
   alignas(16) std::uint8_t raw_records[kTransformRecordBytes + 7]{};
   FakeEntry bad_entries[] = {
@@ -110,10 +112,85 @@ KCD2S_TEST(transform_subscriptions, ignores_malformed_and_empty_tables) {
   };
 
   alignas(16) std::uint8_t manager[128]{};
-  set_table(manager, kTransformActiveTable, bad_entries, 3);
-  set_table(manager, kTransformPendingTable, nullptr, 5);
-
   std::vector<TransformRegistration> found;
-  collect_transform_registrations(manager, ai_object, kAIObjectBytes, found);
+  for (const auto& entry : bad_entries) {
+    set_table(manager, kTransformActiveTable, &entry, 1);
+    KCD2S_CHECK(!collect_transform_registrations(manager, {{ai_object, kAIObjectBytes}}, found));
+  }
+  set_table(manager, kTransformActiveTable, nullptr, 0);
+  set_table(manager, kTransformPendingTable, nullptr, 5);
+  KCD2S_CHECK(!collect_transform_registrations(manager, {{ai_object, kAIObjectBytes}}, found));
+  set_table(manager, kTransformPendingTable, nullptr, 0);
+  KCD2S_CHECK(collect_transform_registrations(manager, {{ai_object, kAIObjectBytes}}, found));
   KCD2S_CHECK_EQ(found.size(), std::size_t(0));
+}
+
+KCD2S_TEST(transform_subscriptions, an_ignored_cancellation_keeps_the_body_until_retry) {
+  std::uint8_t manager[128]{}, actor{};
+  FakeRecord record(3, 0x11);
+  FakeEntry entry(&actor, record.bytes, record.bytes + sizeof(record.bytes));
+  set_table(manager, kTransformActiveTable, &entry, 1);
+  const auto ignored = [](auto...) {};
+  KCD2S_CHECK(!drain_transform_subscriptions(manager, {{&actor, 1}}, ignored));
+  const auto remove = [&](auto* table, void* owner, int kind, const void* callback) {
+    KCD2S_CHECK(owner == &actor);
+    KCD2S_CHECK_EQ(kind, 3);
+    KCD2S_CHECK(std::memcmp(callback, record.bytes + 8, 32) == 0);
+    set_table(table, kTransformActiveTable, nullptr, 0);
+  };
+  KCD2S_CHECK(drain_transform_subscriptions(manager, {{&actor, 1}}, remove));
+}
+
+KCD2S_TEST(transform_subscriptions, a_busy_worker_defers_retirement_even_without_registrations) {
+  std::uint8_t manager[128]{};
+  int player;
+  unsigned calls = 0;
+  const auto cancel = [&](auto...) { ++calls; };
+  manager[kTransformUpdatingFlag] = 1;
+  KCD2S_CHECK(!drain_transform_subscriptions(manager, {{&player, sizeof(player)}}, cancel));
+  manager[kTransformUpdatingFlag] = 0;
+  KCD2S_CHECK(drain_transform_subscriptions(manager, {{&player, sizeof(player)}}, cancel));
+  KCD2S_CHECK_EQ(calls, 0u);
+}
+
+KCD2S_TEST(transform_subscriptions, retirement_waits_for_pending_provider_after_compaction) {
+  std::uint8_t manager[128]{};
+  std::uint8_t actor[64]{}, npc[kAIObjectBytes]{}, provider{}, other{};
+  FakeRecord record(2, 0x11);
+  const auto* end = record.bytes + sizeof(record.bytes);
+  FakeEntry active[] = {
+      {actor + 8, record.bytes, end}, {npc, record.bytes, end}, {&other, record.bytes, end}};
+  FakeEntry pending(&provider, record.bytes, end);
+  set_table(manager, kTransformActiveTable, active, 3);
+  set_table(manager, kTransformPendingTable, &pending, 1);
+  const std::initializer_list<kcds::game_client::TransformRange> ranges = {
+      {actor, sizeof(actor)}, {npc, sizeof(npc)}, {&provider, 1}};
+  unsigned calls = 0;
+  const auto cancel = [&](auto* table, void* owner, int, const void*) {
+    ++calls;
+    if (owner == actor + 8) {
+      set_table(table, kTransformActiveTable, active + 1, 2);
+    } else if (owner == npc) {
+      set_table(table, kTransformActiveTable, active + 2, 1);
+    }
+  };
+  KCD2S_CHECK(!drain_transform_subscriptions(manager, ranges, cancel));
+  KCD2S_CHECK_EQ(calls, 3u);
+  set_table(manager, kTransformPendingTable, nullptr, 0);
+  KCD2S_CHECK(drain_transform_subscriptions(manager, ranges, cancel));
+  KCD2S_CHECK_EQ(calls, 3u);
+}
+
+KCD2S_TEST(transform_subscriptions, update_during_cancellation_stops_the_batch) {
+  std::uint8_t manager[128]{}, actor{};
+  FakeRecord records[] = {{1, 0x11}, {2, 0x22}};
+  FakeEntry entry(&actor, records[0].bytes, records[1].bytes + kTransformRecordBytes);
+  set_table(manager, kTransformActiveTable, &entry, 1);
+  unsigned calls = 0;
+  const auto cancel = [&](auto* table, void*, int, const void*) {
+    ++calls;
+    table[kTransformUpdatingFlag] = 1;
+  };
+  KCD2S_CHECK(!drain_transform_subscriptions(manager, {{&actor, 1}}, cancel));
+  KCD2S_CHECK_EQ(calls, 1u);
 }

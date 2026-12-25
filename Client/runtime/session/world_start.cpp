@@ -98,20 +98,10 @@ void request_server_world(void* framework, void* entity_system,
   if (kcds::runtime::world_map::hold_world_change()) {
     return;
   }
-  reset_world_replicas(entity_system);
-  // The client resources' drawings stay on their own level.
-  if (kcds::runtime::gizmos::level(world.map)) {
-    std::lock_guard<std::mutex> lock(network_mutex);
-    client->send_to_resource_runtime(
-        sdk::Value(sdk::Value::Map{{"op", sdk::Value("gizmosCleared")}}));
+  auto console = console_slot ? *console_slot : nullptr;
+  if (!framework || !console) {
+    return;
   }
-  void* services = get_services();
-  auto helper = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + 208);
-  if (!helper)
-    return;
-  auto console = *console_slot;
-  if (!console)
-    return;
   static double profile_wait_started = 0;
   if (!profile_settings_loaded.load()) {
     if (profile_wait_started == 0)
@@ -141,6 +131,13 @@ void request_server_world(void* framework, void* entity_system,
   }
   if (confirmed < required)
     return;
+  auto services = get_services();
+  auto helper =
+      services ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + 208) : nullptr;
+  auto level_system = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(framework) + 1296);
+  if (!helper || !level_system) {
+    return;
+  }
   // wh_sys_HideLoadingScreen ("Hides the loading screen when loading a saved game")
   // is left at its default so the native loading screen with its progress marker
   // shows while the multiplayer world loads.
@@ -156,6 +153,16 @@ void request_server_world(void* framework, void* entity_system,
   if (auto tutorials = slot<void*(__fastcall*)(void*, const char*)>(console, 23)(
           console, "wh_ui_TutorialsEnabled"))
     slot<void(__fastcall*)(void*, int)>(tutorials, 7)(tutorials, 0);
+  // Only tear down the current world once the next request can run. Profile and level
+  // readiness can take many frames, each of which retries this function.
+  multiplayer_world.store(true);
+  reset_world_replicas(entity_system);
+  // The client resources' drawings stay on their own level.
+  if (kcds::runtime::gizmos::level(world.map)) {
+    std::lock_guard<std::mutex> lock(network_mutex);
+    client->send_to_resource_runtime(
+        sdk::Value(sdk::Value::Map{{"op", sdk::Value("gizmosCleared")}}));
+  }
   // Preserve the game's hostility and manual combat input rules. The
   // LockOnAllTargets development setting makes proximity trigger combat.
   alignas(8) std::uint8_t params[144]{};
@@ -164,13 +171,9 @@ void request_server_world(void* framework, void* entity_system,
   string_assign(params + 136, world.map.c_str());
   log("SERVER WORLD map=%s debug=%d quests=%d revision=%u", world.map.c_str(), world.debug,
       world.quests, world.revision);
-  auto level_system = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(framework) + 1296);
-  if (!level_system)
-    return;
   load_counter_before =
       *reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(level_system) + 96);
   requested_revision = world.revision;
-  multiplayer_world.store(true);
   loading_down_since_request.store(false);
   kcds::runtime::session::load_progress::reset();
   // The resources' stream/ and replace/ packs go in before the level loads, so the level reads a
@@ -207,7 +210,11 @@ void finish_world_load(void* framework, void* services,
     loaded.erase(0, slash + 1);
   if (_stricmp(loaded.c_str(), world.map.c_str()) != 0)
     return;
-  auto new_game_helper = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + 208);
+  auto new_game_helper =
+      services ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + 208) : nullptr;
+  if (!new_game_helper) {
+    return;
+  }
   engine_stage = "finish native debug startup";
   slot<void(__fastcall*)(void*)>(new_game_helper, 1)(new_game_helper);
   log("Native debug startup completed; NewGameStart(debug=1) dispatched");

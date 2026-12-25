@@ -9,12 +9,12 @@
 #include "../core/engine_loop.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
+#include "replica_autonomy.hpp"
 #include "replica_spawn.hpp"
 
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
-#include <vector>
 
 namespace kcds::game_client {
 
@@ -53,45 +53,65 @@ void wait_for_transform_manager_idle(const std::uint8_t* manager) {
   if (!manager || GetCurrentThreadId() != frame_thread.load()) {
     return;
   }
-  const auto* updating =
-      reinterpret_cast<const volatile std::uint8_t*>(manager + kTransformUpdatingFlag);
-  if (*updating == 0) {
+  if (!transform_updating(manager)) {
     return;
   }
   constexpr ULONGLONG kMaxWaitMs = 50;
   const ULONGLONG deadline = GetTickCount64() + kMaxWaitMs;
-  while (*updating != 0 && GetTickCount64() < deadline) {
+  while (transform_updating(manager) && GetTickCount64() < deadline) {
     YieldProcessor();
     SwitchToThread();
   }
 }
 
-std::size_t cancel_transform_range(const void* object, std::size_t size, bool log_always) {
+void cancel_transform_range(const void* object, std::size_t size, bool log_always) {
   if (!object || size == 0 || !transform_manager_slot || !cancel_transform) {
-    return 0;
+    return;
   }
   auto manager = static_cast<std::uint8_t*>(*transform_manager_slot);
   if (!manager) {
-    return 0;
+    return;
   }
   wait_for_transform_manager_idle(manager);
-  // Snapshot before invoking removal because the engine compacts its vectors.
-  std::vector<TransformRegistration> registrations;
-  collect_transform_registrations(manager, object, size, registrations);
-  for (const auto& registration : registrations) {
-    cancel_transform(manager, registration.owner, registration.kind, registration.callback);
+  const bool clear = drain_transform_subscriptions(manager, {{object, size}}, cancel_transform);
+  if (log_always || !clear) {
+    log("REMOTE native transform cleanup object=%p bytes=%zu clear=%u updating=%u", object, size,
+        unsigned(clear), unsigned(transform_updating(manager)));
   }
-  if (log_always || !registrations.empty()) {
-    log("REMOTE native transform cleanup object=%p bytes=%zu subscriptions=%zu updating=%u", object,
-        size, registrations.size(), unsigned(manager[kTransformUpdatingFlag]));
-  }
-  return registrations.size();
 }
 
 }  // namespace
 
-std::size_t cancel_transform_subscriptions(const void* object, std::size_t size) {
-  return cancel_transform_range(object, size, true);
+void cancel_transform_subscriptions(const void* object, std::size_t size) {
+  cancel_transform_range(object, size, true);
+}
+
+bool prepare_replica_retirement(const Remote& remote) {
+  // The NPC manager checks this flag before unregistering an NPC and removing its perception
+  // pairs. Defer here while the entire body is still live. A destructor cannot refuse release.
+  constexpr std::size_t kCanUnregister = 40;
+  auto* npcs = static_cast<std::uint8_t*>(local_view_wrapper);
+  if (GetCurrentThreadId() != frame_thread.load() || !npcs || !native_npc_lookup ||
+      slot<NativeNpcLookup>(npcs, 4) != native_npc_lookup || !npcs[kCanUnregister] ||
+      !transform_manager_slot || !cancel_transform) {
+    return false;
+  }
+  auto* manager = static_cast<std::uint8_t*>(*transform_manager_slot);
+  if (!manager || transform_updating(manager)) {
+    return false;
+  }
+  auto* npc = static_cast<std::uint8_t*>(native_npc_lookup(npcs, &remote.engine_id));
+  void* provider = nullptr;
+  if (npc) {
+    // The actor getter dispatches directly through the provider.
+    std::memcpy(&provider, npc + kAIObjectTransformProvider, sizeof(provider));
+    if (!provider || !native_npc_actor || native_npc_actor(npc) != remote.actor) {
+      return false;
+    }
+  }
+  return drain_transform_subscriptions(
+      manager, {{remote.actor, kPlayerBytes}, {npc, kAIObjectBytes}, {provider, 1}},
+      cancel_transform);
 }
 
 std::int64_t __fastcall hooked_ai_object_dtor(void* self) {

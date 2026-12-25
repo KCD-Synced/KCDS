@@ -5,14 +5,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <vector>
 
 namespace kcds::game_client {
 
-// Cancels every transform subscription whose owner lies in the `size` bytes at `object` (the
-// object and the interfaces inside it), before the object is freed. Returns how many were
-// cancelled.
-std::size_t cancel_transform_subscriptions(const void* object, std::size_t size);
+void cancel_transform_subscriptions(const void* object, std::size_t size);
 
 // The bytes of a C_Player (its actor creator's allocation).
 constexpr std::size_t kPlayerBytes = 3584;
@@ -47,40 +45,56 @@ inline bool transform_owner_in_range(const void* candidate, const void* object, 
   return at >= first && at - first < size;
 }
 
-// Snapshots every transform subscription in the manager's active and pending owner vectors whose
-// owner lies within the `size` bytes at `object`. Safe against empty or malformed ranges.
-inline void collect_transform_registrations(const std::uint8_t* manager, const void* object,
-                                            std::size_t size,
+struct TransformRange {
+  const void* object;
+  std::size_t size;
+};
+
+inline bool transform_updating(const volatile std::uint8_t* manager) {
+  return manager[kTransformUpdatingFlag] != 0;
+}
+
+// An incomplete snapshot cannot establish that the worker has released every owner.
+inline bool collect_transform_registrations(const std::uint8_t* manager,
+                                            std::initializer_list<TransformRange> ranges,
                                             std::vector<TransformRegistration>& out) {
-  if (!manager || !object || size == 0) {
-    return;
+  if (!manager || transform_updating(manager)) {
+    return false;
   }
   for (std::size_t offset : {kTransformActiveTable, kTransformPendingTable}) {
     const std::uint8_t* entries = nullptr;
     std::size_t count = 0;
     std::memcpy(&entries, manager + offset, sizeof(entries));
     std::memcpy(&count, manager + offset + sizeof(entries), sizeof(count));
-    if (!entries || count == 0 || count > kMaxTransformEntries) {
-      continue;
+    if (count > kMaxTransformEntries || (count && !entries)) {
+      return false;
     }
     for (std::size_t i = 0; i < count; ++i) {
       const auto* entry = entries + i * kTransformEntryBytes;
       void* owner = nullptr;
       std::memcpy(&owner, entry, sizeof(owner));
-      if (!transform_owner_in_range(owner, object, size)) {
+      bool matches = false;
+      for (const auto& range : ranges) {
+        if (transform_owner_in_range(owner, range.object, range.size)) {
+          matches = true;
+          break;
+        }
+      }
+      if (!matches) {
         continue;
       }
       const std::uint8_t* begin = nullptr;
       const std::uint8_t* end = nullptr;
       std::memcpy(&begin, entry + 8, sizeof(begin));
       std::memcpy(&end, entry + 16, sizeof(end));
-      if (!begin || end < begin) {
+      if (begin == end) {
         continue;
       }
-      const auto span = static_cast<std::size_t>(end - begin);
-      if (span == 0 || (span % kTransformRecordBytes) != 0 ||
+      const auto span =
+          reinterpret_cast<std::uintptr_t>(end) - reinterpret_cast<std::uintptr_t>(begin);
+      if (!begin || !end || (span % kTransformRecordBytes) != 0 ||
           span / kTransformRecordBytes > kMaxTransformRecordsPerEntry) {
-        continue;
+        return false;
       }
       for (const auto* record = begin; record < end; record += kTransformRecordBytes) {
         TransformRegistration r;
@@ -91,6 +105,29 @@ inline void collect_transform_registrations(const std::uint8_t* manager, const v
       }
     }
   }
+  return !transform_updating(manager);
+}
+
+// Native cancellation can defer erasure. Only a fresh, idle snapshot proves the owners are
+// clear. Keep the replica alive for the next frame if any registration survives.
+template <class Cancel>
+bool drain_transform_subscriptions(std::uint8_t* manager,
+                                   std::initializer_list<TransformRange> ranges, Cancel cancel) {
+  std::vector<TransformRegistration> registrations;
+  if (!collect_transform_registrations(manager, ranges, registrations)) {
+    return false;
+  }
+  if (registrations.empty()) {
+    return true;
+  }
+  for (const auto& registration : registrations) {
+    if (transform_updating(manager)) {
+      return false;
+    }
+    cancel(manager, registration.owner, registration.kind, registration.callback);
+  }
+  registrations.clear();
+  return collect_transform_registrations(manager, ranges, registrations) && registrations.empty();
 }
 
 }  // namespace kcds::game_client

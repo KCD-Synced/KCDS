@@ -343,13 +343,13 @@ std::vector<integration::DialogueCancel> take_cancels() {
 }
 
 void reset() {
-  if (on_screen) {
-    hud_clear();
-    on_screen = false;
-  }
   shown.reset();
   choices.clear();
   cancels.clear();
+  // The HUD can call back into input handling or reset while clearing the old page.
+  if (std::exchange(on_screen, false)) {
+    hud_clear();
+  }
 }
 
 }  // namespace kcds::runtime::dialogue

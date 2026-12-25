@@ -84,6 +84,7 @@
 #include "motion_capture.hpp"
 #include "../core/game_layouts.hpp"
 #include "remote.hpp"
+#include "remote_lifecycle.hpp"
 #include "replica_autonomy.hpp"
 #include "replica_fight.hpp"
 #include "replica_look.hpp"
@@ -416,7 +417,14 @@ void retire_remote_players(const Frame& frame) {
   for (auto it = remotes.begin(); it != remotes.end();) {
     // A body of the other gender's skeleton goes, and the next frame makes it anew.
     const auto found = entities.find(it->first);
-    if (found != entities.end() && body_is_female(found->second) == it->second.female) {
+    if (!it->second.retirement_pending && found != entities.end() &&
+        body_is_female(found->second) == it->second.female) {
+      ++it;
+      continue;
+    }
+    const bool live = get_entity(entity_system, it->second.engine_id) == it->second.entity;
+    if (live && !prepare_replica_retirement(it->second)) {
+      it->second.retirement_pending = true;
       ++it;
       continue;
     }
@@ -426,7 +434,7 @@ void retire_remote_players(const Frame& frame) {
     it->second.wake_presentation_held = false;
     retain_local_view();
     diagnose_view("before remote remove");
-    log_local_feedback("before remote remove", it->second.actor);
+    log_local_feedback("before remote remove", live ? it->second.actor : nullptr);
     // These cleanup paths can call the engine and reenter native health handling.
     kcds::runtime::props::forget(it->first);
     kcds::runtime::animation_props::forget(it->first);
@@ -453,7 +461,7 @@ void retire_remote_players(const Frame& frame) {
     kcds::runtime::carry::forget(it->first);
     {
       std::lock_guard<std::mutex> lock(combat_identity_mutex);
-      auto soul = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(it->second.actor) + 1640);
+      auto soul = it->second.combat_soul;
       pending_sync_hits.erase(it->first);
       remote_ui_blocking.erase(it->first);
       remote_combat_souls.erase(soul);
@@ -479,11 +487,11 @@ void retire_remote_players(const Frame& frame) {
     }
     kcds::runtime::ranged::forget_replica_aim(it->second.aim);
     const auto local_ui = capture_local_ui(local_actor);
-    // The replica's own action in its fight (28: none) as it goes,'s evidence.
-    const unsigned fight_action = native_action_type(
-        *reinterpret_cast<void**>(static_cast<std::uint8_t*>(it->second.actor) + 632));
+    unsigned fight_action = 28;
     unsigned animations_left_out = 0;
-    if (get_entity(entity_system, it->second.engine_id)) {
+    if (live && get_entity(entity_system, it->second.engine_id) == it->second.entity) {
+      fight_action = native_action_type(
+          *reinterpret_cast<void**>(static_cast<std::uint8_t*>(it->second.actor) + 632));
       // A dice match against this player: the game frees its minigame with the body.
       kcds::runtime::dice::opponent_body_leaving(it->second.engine_id);
       silence_remote_ui_state_listener(it->second.actor, local_actor);
@@ -556,10 +564,14 @@ void tick_replicas(const Frame& frame, bool& finished) {
       continue;
     if (!std::get<bool>(latest.fields[local::PoseValid]))
       continue;
+    auto it = remotes.find(id);
+    // A replacement may still be waiting for the old skeleton to retire.
+    if (it != remotes.end() && it->second.retirement_pending) {
+      continue;
+    }
     const RemoteState& e = shown_remote_state(id, latest, now);
     auto rp = std::get<core::Vec3>(e.fields[local::Position]);
     auto rq = std::get<core::Quat>(e.fields[local::Rotation]);
-    auto it = remotes.find(id);
     if (it == remotes.end()) {
       if (!character_spawns_ready()) {
         continue;
@@ -611,7 +623,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
       auto engine_id = *reinterpret_cast<std::uint32_t*>(static_cast<std::uint8_t*>(entity) + 12);
       record_character_created(engine_id, entity);
-      it = remotes.emplace(id, Remote{engine_id, actor}).first;
+      it = remotes.emplace(id, Remote{engine_id, actor, entity}).first;
       it->second.female = female;
       if (!bind_replica_autonomy(id, it->second)) {
         log("Remote autonomy identity unavailable player=%u; adapter stopped", id);
@@ -620,6 +632,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
       if (auto soul = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + 1640)) {
         std::lock_guard<std::mutex> lock(combat_identity_mutex);
+        it->second.combat_soul = soul;
         remote_combat_souls[soul] = id;
         remote_native_targets[soul] = 0;
         remote_combat_movements[soul] =
