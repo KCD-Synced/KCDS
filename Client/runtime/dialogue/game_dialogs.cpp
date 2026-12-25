@@ -1,3 +1,4 @@
+#include "../core/client_internal.hpp"
 #include "game_dialogs.hpp"
 
 #include <cstddef>
@@ -23,9 +24,13 @@ Logger log_line = nullptr;
 Start original_start = nullptr;
 
 void* __fastcall hooked_start(void* manager, void* request) {
-  const int kind =
-      request ? *reinterpret_cast<const int*>(static_cast<std::uint8_t*>(request) + kRequestKind)
-              : -1;
+  if (!manager || !request ||
+      !can_start(game_client::multiplayer_world.load(),
+                 game_client::multiplayer_world_ready.load())) {
+    return nullptr;
+  }
+  auto* bytes = static_cast<std::uint8_t*>(request);
+  const int kind = *reinterpret_cast<const int*>(bytes + kRequestKind);
   // Also while kept down: the game ends its own unconsciousness before the revive and starts the
   // defeat dialog with the NPC replica that won in that moment, and the dialog's update then
   // read a participant the replica lacks (at +0x38; a crash).
@@ -46,16 +51,13 @@ void* __fastcall hooked_start(void* manager, void* request) {
   }
   // The player's comments on their own state, in Henry's voice: muted with the monologue
   // (Hud.setInnerVoice), like their other remarks.
-  if (request) {
-    auto* bytes = static_cast<std::uint8_t*>(request);
-    const auto* first = *reinterpret_cast<const std::uint64_t* const*>(bytes + kParticipantsBegin);
-    const auto* last = *reinterpret_cast<const std::uint64_t* const*>(bytes + kParticipantsEnd);
-    if (kcds::runtime::hud::monologue::player_alone(first, last)) {
-      if (log_line) {
-        log_line("DIALOG game dialog kind=%d refused: the player's own monologue", kind);
-      }
-      return nullptr;
+  const auto* first = *reinterpret_cast<const std::uint64_t* const*>(bytes + kParticipantsBegin);
+  const auto* last = *reinterpret_cast<const std::uint64_t* const*>(bytes + kParticipantsEnd);
+  if (kcds::runtime::hud::monologue::player_alone(first, last)) {
+    if (log_line) {
+      log_line("DIALOG game dialog kind=%d refused: the player's own monologue", kind);
     }
+    return nullptr;
   }
   void* instance = original_start(manager, request);
   if (log_line) {
