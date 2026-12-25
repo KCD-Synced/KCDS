@@ -58,12 +58,21 @@ KCD2S_TEST(key_tracker, losing_the_keyboard_releases_only_keys_the_page_was_give
   KCD2S_CHECK(keys.read(kEnd, true, 100, true) == Action::kPress);
 }
 
-KCD2S_TEST(key_tracker, end_key_reports_repeat_separately_and_reignores_across_refocus) {
+KCD2S_TEST(key_tracker, end_key_reports_no_repeats_even_if_stuck_after_focus) {
+  KCD2S_CHECK(!KeyTracker::auto_repeats(kEnd));
+  KCD2S_CHECK(!KeyTracker::auto_repeats(0x24));  // VK_HOME
+  KCD2S_CHECK(!KeyTracker::auto_repeats(0x2D));  // VK_INSERT
+  KCD2S_CHECK(!KeyTracker::auto_repeats(0x1B));  // VK_ESCAPE
+  KCD2S_CHECK(!KeyTracker::auto_repeats(0x10));  // VK_SHIFT
+  KCD2S_CHECK(KeyTracker::auto_repeats(kA));
+  KCD2S_CHECK(KeyTracker::auto_repeats(0x08));  // VK_BACK
+  KCD2S_CHECK(KeyTracker::auto_repeats(0x25));  // VK_LEFT
+
   KeyTracker keys;
-  // View opened unfocused, then focused while End reports as stuck held.
+  // View opened unfocused, then focused while End reports as stuck held: ignored completely.
   keys.take([](int key) { return key == kEnd; });
   for (std::uint64_t now = 16; now < 2000; now += 16) {
-    KCD2S_CHECK(keys.read(kEnd, true, now, true) == Action::kNone);
+    KCD2S_CHECK(keys.read(kEnd, true, now, KeyTracker::auto_repeats(kEnd)) == Action::kNone);
   }
   // Lose focus and regain it while End is still stuck held: still ignored.
   std::vector<int> released;
@@ -71,28 +80,35 @@ KCD2S_TEST(key_tracker, end_key_reports_repeat_separately_and_reignores_across_r
   KCD2S_CHECK(released.empty());
   keys.take([](int key) { return key == kEnd; });
   for (std::uint64_t now = 2016; now < 4000; now += 16) {
-    KCD2S_CHECK(keys.read(kEnd, true, now, true) == Action::kNone);
+    KCD2S_CHECK(keys.read(kEnd, true, now, KeyTracker::auto_repeats(kEnd)) == Action::kNone);
   }
-  // Released, then pressed legitimately while focused: single press, delayed repeats marked as
-  // kRepeat (not kPress), and single release.
-  KCD2S_CHECK(keys.read(kEnd, false, 4000, true) == Action::kNone);
-  KCD2S_CHECK(keys.read(kEnd, true, 4100, true) == Action::kPress);
-  KCD2S_CHECK(keys.read(kEnd, true, 4599, true) == Action::kNone);
-  KCD2S_CHECK(keys.read(kEnd, true, 4600, true) == Action::kRepeat);
-  KCD2S_CHECK(keys.read(kEnd, true, 4647, true) == Action::kRepeat);
-  KCD2S_CHECK(keys.read(kEnd, false, 4700, true) == Action::kRelease);
-  KCD2S_CHECK(keys.read(kEnd, false, 4800, true) == Action::kNone);
+  // Even if End sticks down after focus is gained (no keyup ever arrives), it emits at most a
+  // single press and never repeats every 33-47 ms.
+  KCD2S_CHECK(keys.read(kEnd, false, 4000, KeyTracker::auto_repeats(kEnd)) == Action::kNone);
+  KCD2S_CHECK(keys.read(kEnd, true, 4100, KeyTracker::auto_repeats(kEnd)) == Action::kPress);
+  for (std::uint64_t now = 4116; now < 10000; now += 16) {
+    KCD2S_CHECK(keys.read(kEnd, true, now, KeyTracker::auto_repeats(kEnd)) == Action::kNone);
+  }
+  KCD2S_CHECK(keys.read(kEnd, false, 10000, KeyTracker::auto_repeats(kEnd)) == Action::kRelease);
+  KCD2S_CHECK(keys.read(kEnd, false, 10050, KeyTracker::auto_repeats(kEnd)) == Action::kNone);
 }
 
-KCD2S_TEST(key_tracker, end_key_flicker_after_take_obeys_repeat_delay) {
-  KeyTracker keys;
-  keys.take([](int key) { return key == kEnd; });
-  // Brief release clears ignored state; subsequent press must still wait kRepeatDelayMs before
-  // repeating rather than repeating immediately on every poll.
-  KCD2S_CHECK(keys.read(kEnd, false, 16, true) == Action::kNone);
-  KCD2S_CHECK(keys.read(kEnd, true, 32, true) == Action::kPress);
-  for (std::uint64_t now = 48; now < 32 + KeyTracker::kRepeatDelayMs; now += 16) {
-    KCD2S_CHECK(keys.read(kEnd, true, now, true) == Action::kNone);
-  }
-  KCD2S_CHECK(keys.read(kEnd, true, 32 + KeyTracker::kRepeatDelayMs, true) == Action::kRepeat);
+KCD2S_TEST(key_tracker, transitions_distinguish_press_repeat_and_release) {
+  const auto none = KeyTracker::transition(Action::kNone);
+  KCD2S_CHECK(!none.send);
+
+  const auto press = KeyTracker::transition(Action::kPress);
+  KCD2S_CHECK(press.send);
+  KCD2S_CHECK(!press.released);
+  KCD2S_CHECK(!press.repeat);
+
+  const auto repeat = KeyTracker::transition(Action::kRepeat);
+  KCD2S_CHECK(repeat.send);
+  KCD2S_CHECK(!repeat.released);
+  KCD2S_CHECK(repeat.repeat);
+
+  const auto release = KeyTracker::transition(Action::kRelease);
+  KCD2S_CHECK(release.send);
+  KCD2S_CHECK(release.released);
+  KCD2S_CHECK(!release.repeat);
 }

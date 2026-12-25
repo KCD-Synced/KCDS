@@ -125,11 +125,6 @@ void hand(int key, bool released, bool repeat = false) {
   sink(event);
 }
 
-bool is_modifier(int key) {
-  return key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_CAPITAL ||
-         key == VK_LWIN || key == VK_RWIN;
-}
-
 std::atomic<bool> stopping{false};
 std::thread worker;
 
@@ -148,27 +143,21 @@ void run() {
     }
     if (!reading.exchange(true)) {
       // Keys already held when the page took the keyboard are not the page's until let go.
-      // Wait one poll before reading again so the snapshot taken here is not re-sampled
-      // immediately in the same pass.
       keys.take([](int key) { return readable(key) && (GetAsyncKeyState(key) & 0x8000) != 0; });
       read_mouse(mouse, true);
-      Sleep(kReadEveryMs);
-      continue;
+    } else {
+      read_mouse(mouse, false);
     }
-    read_mouse(mouse, false);
     const ULONGLONG now = GetTickCount64();
     for (int key = 1; key < 256; ++key) {
       if (!readable(key)) {
         continue;
       }
       const bool pressed = (GetAsyncKeyState(key) & 0x8000) != 0;
-      const KeyTracker::Action action = keys.read(key, pressed, now, !is_modifier(key));
-      if (action == KeyTracker::Action::kRelease) {
-        hand(key, true, false);
-      } else if (action == KeyTracker::Action::kPress) {
-        hand(key, false, false);
-      } else if (action == KeyTracker::Action::kRepeat) {
-        hand(key, false, true);
+      const KeyTracker::Action action = keys.read(key, pressed, now, KeyTracker::auto_repeats(key));
+      const KeyTracker::Transition transition = KeyTracker::transition(action);
+      if (transition.send) {
+        hand(key, transition.released, transition.repeat);
       }
     }
     Sleep(kReadEveryMs);
