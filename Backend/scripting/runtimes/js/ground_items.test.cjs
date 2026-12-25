@@ -500,3 +500,33 @@ test('a landed shot raises playerMissileHit with its stack and the hit its game 
   assert.equal(plain.entityName, null);
   assert.equal(plain.surface, '');
 });
+
+test('a shield lies as its clothing drop model, sent to each game in parts', () => {
+  const { lookupItemClass } = require('./inventory/catalog.cjs');
+  const { GroundModels } = require('./ground/ground_models.cjs');
+  const sent = [];
+  const models = new GroundModels({
+    players: new Map(),
+    emitToPlayerClient: (id, name, payload) => sent.push({ id, name, payload }),
+  });
+  const shield = lookupItemClass('shieldCuman_06');
+  assert.match(shield.model, /shield_cuman_blank\.cgf$/);
+  assert.match(shield.modelMaterial, /\.mtl$/);
+  assert.equal(models.modelOf(shield), shield.model);
+  // A weapon's own model the game draws: no material, not sent.
+  const axe = lookupItemClass('axeBattle01');
+  assert.equal(axe.modelMaterial, '');
+  models.sendTo({ id: 3 });
+  const parts = sent.filter((e) => e.name === 'kcds:groundDefaults');
+  assert.ok(parts.length > 1);
+  assert.deepEqual(
+    parts.map((e) => e.payload.first),
+    parts.map((_, index) => index === 0),
+  );
+  const all = parts.flatMap((e) => e.payload.models);
+  assert.ok(all.some(([id, model, material]) => id === shield.id && model && material));
+  assert.ok(!all.some(([id]) => id === axe.id));
+  for (const part of parts) {
+    assert.ok(JSON.stringify(part.payload).length < 32 * 1024);
+  }
+});

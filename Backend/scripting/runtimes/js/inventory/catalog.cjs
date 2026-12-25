@@ -37,6 +37,9 @@ function classOf(row) {
     attackModSlash: row[COLUMN.attackModSlash] ?? 0,
     attackModStab: row[COLUMN.attackModStab] ?? 0,
     attackModSmash: row[COLUMN.attackModSmash] ?? 0,
+    // The material its model is drawn with when the model is its clothing's drop model (a painted
+    // shield), '' otherwise.
+    modelMaterial: row[COLUMN.modelMaterial] ?? '',
   });
 }
 
@@ -206,6 +209,15 @@ function invisibleOnGround(itemClass) {
   return !itemClass.model && itemClass.category !== 'meleeWeapon';
 }
 
+// The game's classes it lays with no mesh although the catalog has a model for them, as
+// [GUID, model, material]: the shields. The game lays a melee weapon by its weapon model, and the
+// tables give a shield none (it is dressed from a clothing, whose drop model the catalog carries).
+function dressedGroundModels() {
+  // A model with a material is its clothing's drop model; a weapon's own model the game draws.
+  const dressed = (entry) => entry.category === 'meleeWeapon' && entry.model && entry.modelMaterial;
+  return CLASSES.filter(dressed).map((entry) => [entry.id, entry.model, entry.modelMaterial]);
+}
+
 // The health range of one quality of a class: { low, high }.
 function qualityBand(itemClass, quality) {
   if (!itemClass.qualityBands) {
@@ -317,6 +329,7 @@ module.exports = {
   slotOfArmorType,
   weaponClassName,
   invisibleOnGround,
+  dressedGroundModels,
   classBytesHex,
   classesNamed,
   foodOf,
