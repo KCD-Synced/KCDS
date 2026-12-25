@@ -23,4 +23,8 @@ struct Natives {
 // False when a native is missing or the hook fails; the prompts are then the game's own.
 bool install(const Natives& natives, Logger logger);
 
+// The entity the player's interactor aims at (what the use key acts on), 0 for none or when its
+// update has not run for a moment. Any thread.
+unsigned focus();
+
 }  // namespace kcds::runtime::interactions::stations

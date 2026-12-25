@@ -83,13 +83,14 @@ test('a press of the seat key near a placed bench seats the player with the game
   const { host, SmartObject, player, orders, finish, press } = await started();
   const bench = SmartObject.spawn({ blueprint: 'Bench/bench_2places_low', position: [5, 0, 0] });
   assert.equal(press(), true);
-  // Put where the game's sit-down from the front starts (as an NPC is, npcs.test.cjs), then the
-  // sit-down with the movement held.
-  assert.ok(Math.abs(player.position.x - 5.35) < 1e-3 && Math.abs(player.position.y - 0.25) < 1e-3);
+  // Put on the seat itself, turned as it sits (a player's animation has no motion of its own to
+  // carry them there), then the sit-down with the movement held and the body out of the physics.
+  assert.ok(Math.abs(player.position.x - 5.35) < 1e-3 && Math.abs(player.position.y) < 1e-3);
   let order = orders().at(-1);
   assert.equal(order.fragment, 'SitDown');
   assert.equal(order.tags, 'sitSideFront+sitPlaceBench+noTable');
   assert.equal(order.lockMovement, true);
+  assert.equal(order.noGravity, true);
   // The nearer seat (at 5.35, listed first) is taken, for NPCs as well.
   assert.deepEqual(
     host.objectUses.places(bench).map((place) => place.free),
@@ -112,6 +113,21 @@ test('a press of the seat key near a placed bench seats the player with the game
   );
 });
 
+test('a press seats the player only on a seat ahead of where they look', async () => {
+  const { host, SmartObject, player, orders } = await started();
+  SmartObject.spawn({ blueprint: 'Bench/bench_2places_low', position: [5, 0, 0] });
+  // The bench is behind them (they look away from it, at a ladder or a chest): no seat.
+  const away = { op: 'use', action: 'use_bed_sit', forward: { x: 0, y: 1 } };
+  assert.equal(host.playerSeats.receive(player, 'kcds:seat', away), true);
+  assert.equal(host.playerSeats.using.has(player), false);
+  assert.equal(orders().length, 0);
+  // Looking at it, they sit, from the side they stand on.
+  const at = { op: 'use', action: 'use_bed_sit', forward: { x: 0, y: -1 } };
+  assert.equal(host.playerSeats.receive(player, 'kcds:seat', at), true);
+  assert.equal(host.playerSeats.using.has(player), true);
+  assert.equal(orders().at(-1).tags, 'sitSideFront+sitPlaceBench+noTable');
+});
+
 test('nothing happens far from a placed seat, for another key, or for a level seat', async () => {
   const { host, SmartObject, player, orders, press } = await started();
   SmartObject.spawn({ blueprint: 'Bench/bench_2places_low', position: [50, 0, 0] });
@@ -122,6 +138,46 @@ test('nothing happens far from a placed seat, for another key, or for a level se
   assert.equal(orders().length, 0);
   // Another built-in event is not this module's.
   assert.equal(host.playerSeats.receive(player, 'kcds:tabletop', { op: 'sit' }), false);
+});
+
+test('a press reaches no seat or table a storey up or down', async () => {
+  const { host, SmartObject, player, orders, press } = await started();
+  const told = [];
+  host.emitToPlayerClient = (id, name, payload) => told.push({ id, name, payload });
+  // A cellar under a house: a bench on the ground floor and a chair upstairs, right above the
+  // player at a door, and a table a storey up.
+  SmartObject.spawn({ blueprint: 'Bench/bench_2places_low', position: [5, 1, 5] });
+  SmartObject.spawn({ blueprint: 'Chair/chair_low', position: [5.3, 1.2, 10] });
+  SmartObject.spawn({ blueprint: 'profession/apothecary/alchemyTable', position: [5, 1, 5] });
+  press('use_bed_sit');
+  assert.equal(host.playerSeats.using.has(player), false);
+  assert.equal(orders().length, 0);
+  assert.deepEqual(told, []);
+  // A step down to the seat is still the player's floor.
+  player.position = { x: 5.3, y: 1.2, z: 5.6 };
+  press('use_bed_sit');
+  assert.equal(host.playerSeats.using.has(player), true);
+});
+
+test('a player lies on a high bed until they get up, then stands beside it on the floor', async () => {
+  const { host, SmartObject, player, orders, finish, press } = await started();
+  SmartObject.spawn({ blueprint: 'Bed/bed_high', position: [5, 1, 0] });
+  assert.equal(press('use_bed_sleep'), true);
+  assert.equal(orders().at(-1).fragment, 'LieDown');
+  finish();
+  // The game's data gives a high bed only a sitting idle: they lie on instead of sitting up.
+  let order = orders().at(-1);
+  assert.equal(order.fragment, 'Lying');
+  assert.equal(order.tags, 'lying');
+  assert.equal(order.loop, true);
+  // Standing up: the get-up, then they stand where it ends, on the floor, not on the mattress.
+  player.position = { x: 5, y: 1, z: 0.6 };
+  assert.equal(host.playerSeats.receive(player, 'kcds:seat', { op: 'stand' }), true);
+  assert.equal(orders().at(-1).fragment, 'GetUp');
+  finish();
+  assert.equal(host.playerSeats.using.has(player), false);
+  assert.equal(player.position.z, 0);
+  assert.ok(Math.hypot(player.position.x - 5, player.position.y - 1) > 0.5);
 });
 
 test('a placed seat holds one body, and its removal stands the player up', async () => {

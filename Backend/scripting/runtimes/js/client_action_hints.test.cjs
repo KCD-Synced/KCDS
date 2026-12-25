@@ -26,6 +26,7 @@ test('keys lists the controls in a fixed order, the mouse wheel last', () => {
     'companion_interaction',
     'distract',
     'jump',
+    'move_forward',
     'script_action',
     'mouse_wheel',
   ]);

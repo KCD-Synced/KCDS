@@ -129,6 +129,27 @@ function downStart(down, seatAt, facing, stand, lie = false) {
   return same.distance < opposite.distance ? same : opposite;
 }
 
+// The idle a body holds on a seat approached from `approach`: the helper's own for that side, else
+// its idle for no side. A bed the game's data gives only a sitting idle for no side (a high bed:
+// the game's own sleepers get their lying from the bed's behaviour) is lain on in the lying its
+// get-up starts from (its tags without the side the body lay down from), or the body sat up on it
+// once it lay down.
+function idleOf(helper, approach) {
+  const own = helper.idle[approach.name];
+  if (own) {
+    return own;
+  }
+  const none = helper.idle.none ?? Object.values(helper.idle)[0];
+  if (helper.category !== 'Lie' || (none && none[0] !== 'SittingIdle')) {
+    return none;
+  }
+  const tags = approach.up[1]
+    .split('+')
+    .filter((tag) => !tag.startsWith('lieSide'))
+    .join('+');
+  return ['Lying', tags];
+}
+
 // Where the game's own stand-up or get-up `up` ends, from the seat at `seatAt` with the body
 // turned `seated`: the fragment's motion (use_motion.json) from there. Null for a fragment whose
 // motion is not known.
@@ -324,7 +345,7 @@ class ObjectUses {
       facing,
       end: facing,
     };
-    const idle = helper.idle[approach.name] ?? helper.idle.none ?? Object.values(helper.idle)[0];
+    const idle = idleOf(helper, approach);
     this.taken.set(key, npc);
     const state = {
       object,
@@ -496,5 +517,14 @@ module.exports = {
   ObjectUses,
   addLevelPlaces,
   // The seat data and geometry a player's seat uses too (smart_objects/player_seats.cjs).
-  seatGeometry: { helpers: HELPERS, motion: MOTION, downStart, multiply, rotate, quaternion },
+  seatGeometry: {
+    helpers: HELPERS,
+    motion: MOTION,
+    downStart,
+    upEnd,
+    idleOf,
+    multiply,
+    rotate,
+    quaternion,
+  },
 };

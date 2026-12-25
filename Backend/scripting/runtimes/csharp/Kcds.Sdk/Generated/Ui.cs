@@ -633,13 +633,14 @@ public static class Hud
 
 /// <summary>
 /// Client only. 'Press [key] to ...' hints drawn by the game's HUD. A hint sits on one of the
-/// game's controls, primary_action, attack_special, torch, companion_interaction, distract or jump,
-/// or on script_action (U), a free key KCDS keeps for scripts. A hint on mouse_wheel shows the
-/// game's mouse-wheel icon and never fires. With several on a control, the newest shows and takes
-/// input, and removing it reveals the previous one. Press and hold hints are kept separately, so a
-/// tap runs one and a hold the other. An enabled hint takes over its key, so the game's action does
-/// not run while it shows, and E puts nothing down and starts no talk. Hints show while the player
-/// controls their character. (Client only.)
+/// game's controls, primary_action, attack_special, torch, companion_interaction, distract, jump or
+/// move_forward (W, which cannot fire while the player walks freely), or on script_action (U), a
+/// free key KCDS keeps for scripts. A hint on mouse_wheel shows the game's mouse-wheel icon and
+/// never fires. With several on a control, the newest shows and takes input, and removing it
+/// reveals the previous one. Press and hold hints are kept separately, so a tap runs one and a hold
+/// the other. An enabled hint takes over its key, so the game's action does not run while it shows,
+/// and E puts nothing down and starts no talk. Hints show while the player controls their
+/// character. (Client only.)
 /// </summary>
 public static class ActionHint
 {

@@ -28,6 +28,7 @@ const KEYS = Object.freeze([
   'companion_interaction',
   'distract',
   'jump',
+  'move_forward',
   'script_action',
   'mouse_wheel',
 ]);

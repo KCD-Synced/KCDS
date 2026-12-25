@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "../input/resource_input.hpp"
 #include "../props/prop_entity.hpp"
 #include "../world/navmesh_holes.hpp"
 
@@ -433,6 +434,35 @@ std::vector<Door> doors_near(float radius) {
   return found;
 }
 
+}  // namespace
+
+bool door_ahead(const float eye[3], const float forward[3]) {
+  // The game's use reaches a door from about 2 m; its entity is the leaf's hinge, up to a leaf's
+  // width beside what the player aims at.
+  constexpr float kReach = 3.0f;
+  constexpr float kMostBelowEye = 2.5f;
+  constexpr float kAhead = 0.5f;
+  const float flat = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1]);
+  if (flat < 0.1f) {
+    return false;
+  }
+  for (const Door& door : doors_near(kReach + 2.0f)) {
+    const float dx = door.entry.position[0] - eye[0];
+    const float dy = door.entry.position[1] - eye[1];
+    const float dz = door.entry.position[2] - eye[2];
+    const float away = std::sqrt(dx * dx + dy * dy);
+    if (away > kReach || dz < -kMostBelowEye || dz > 1.0f) {
+      continue;
+    }
+    if (away < 0.3f || (dx * forward[0] + dy * forward[1]) / (away * flat) >= kAhead) {
+      return true;
+    }
+  }
+  return false;
+}
+
+namespace {
+
 // ---- The player's own use --------------------------------------------------------------------
 
 const char* action_name(DoorAction action) {
@@ -457,6 +487,9 @@ void send_use(std::uint64_t guid, DoorAction action, bool key_side, std::uint32_
   use.npc = npc;
   if (natives.send_use) {
     natives.send_use(use);
+  }
+  if (npc == 0) {
+    kcds::runtime::input::door_used();
   }
   if (log_line) {
     log_line("DOORS use %s %s npc=%u", kcd2s::integration::door_guid_text(guid).c_str(),

@@ -32,6 +32,18 @@ std::atomic<bool> wheel_wanted{false};
 // The game's seat key the local player pressed last (game_use_pressed), until a pump sends it:
 // 0 none, 1 use_bed_sit, 2 use_bed_sleep.
 std::atomic<int> game_use{0};
+// When it was pressed (GetTickCount64). It waits this long before it goes: the same press that
+// opens a door (doors.cpp, door_used) takes it back, so it does not seat the player on a bench by
+// the door too.
+std::atomic<ULONGLONG> game_use_at{0};
+constexpr ULONGLONG kGameUseWait = 400;
+// Where the camera looked at that press, across the ground (game_use_pressed): the server seats
+// the player only on a seat ahead of them, so a press at a ladder or a chest by a chair is not
+// the chair's.
+std::atomic<float> game_use_forward_x{0.0f};
+std::atomic<float> game_use_forward_y{0.0f};
+std::atomic<bool> game_use_aimed{false};
+
 int wheel_rest = 0;
 
 enum class Kind { Virtual, Scan, Pad };
@@ -280,15 +292,26 @@ bool action_disabled(const char* action) {
   return !disabled_actions.empty() && disabled_actions.count(action) > 0;
 }
 
-void game_use_pressed(const char* action) {
+void game_use_pressed(const char* action, const float* forward) {
   if (!action) {
     return;
   }
+  game_use_aimed.store(forward != nullptr);
+  if (forward) {
+    game_use_forward_x.store(forward[0]);
+    game_use_forward_y.store(forward[1]);
+  }
   if (std::strcmp(action, "use_bed_sit") == 0) {
+    game_use_at.store(GetTickCount64());
     game_use.store(1);
   } else if (std::strcmp(action, "use_bed_sleep") == 0) {
+    game_use_at.store(GetTickCount64());
     game_use.store(2);
   }
+}
+
+void door_used() {
+  game_use.store(0);
 }
 
 bool sitting_map_held() {
@@ -375,11 +398,15 @@ void pump(const void* session, const RuntimeSender& send, const Gate& gate) {
   } else {
     wheel_rest = 0;
   }
-  const int used = game_use.exchange(0);
+  const int used = GetTickCount64() - game_use_at.load() >= kGameUseWait ? game_use.exchange(0) : 0;
   if (used != 0) {
     sdk::Value::Map use{
         {"op", sdk::Value(std::string("gameUse"))},
         {"action", sdk::Value(std::string(used == 1 ? "use_bed_sit" : "use_bed_sleep"))}};
+    if (game_use_aimed.load()) {
+      use.emplace_back("forwardX", sdk::Value(static_cast<double>(game_use_forward_x.load())));
+      use.emplace_back("forwardY", sdk::Value(static_cast<double>(game_use_forward_y.load())));
+    }
     send(sdk::Value(std::move(use)));
   }
   std::vector<Key> table;

@@ -51,6 +51,9 @@ constexpr Control kControls[] = {
     {"companion_interaction", "interaction", "use_horse", 0, "call", "call"},
     {"distract", "crouch", "distract_init"},
     {"jump", "movement", "jump"},
+    // W: the stand-up from a placed seat (Client/resources/placed_seats.cjs), as the game's own
+    // seats show their "Stand up" on it.
+    {"move_forward", "movement", "moveforward"},
     {"script_action", "haste", "haste_keyu", 0x16},
     // Only the game's mouse-wheel icon: the dialog's scroll, which the game binds to the wheel and
     // whose map is not active out in the world, so a hint on it never fires.

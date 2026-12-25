@@ -50,6 +50,10 @@ struct Natives {
   bool (*send_reply)(const kcd2s::integration::DoorNearestReply& reply) = nullptr;
 };
 
+// Whether a door stands within the use key's reach in front of an eye at `eye` looking along
+// `forward` (a unit vector): a press then is the door's, not a seat's beside it. Engine thread.
+bool door_ahead(const float eye[3], const float forward[3]);
+
 // False when a native is missing; the doors then stay the game's own.
 bool install(const Natives& natives, Logger logger);
 

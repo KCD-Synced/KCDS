@@ -58,7 +58,12 @@ bool hold_off(const char* action, unsigned mode);
 // pump tells the resource runtime ({ op: "gameUse", action }), whose built-in placed seats ask the
 // server to seat them on a placed smart object's seat (Client/resources/placed_seats.cjs). Any
 // thread; the latest press before a pump counts.
-void game_use_pressed(const char* action);
+// `forward`: where the camera looks (x, y of a unit vector), null when not known.
+void game_use_pressed(const char* action, const float* forward = nullptr);
+
+// The local player's press opened (or unlocked, picked) a door: the seat key that press sent too
+// is dropped.
+void door_used();
 
 // Whether the game's seat action map ("sitting_chair") is to be held off: a resource blocks one
 // of the seat's exits (sitting_exit_up, _down, _left or _right). The seat registers them as
