@@ -284,6 +284,10 @@ bool controls_cursor() {
   return cursor.load();
 }
 
+bool wheel_wanted_by_runtime() {
+  return wheel_wanted.load();
+}
+
 bool action_disabled(const char* action) {
   if (!action) {
     return false;

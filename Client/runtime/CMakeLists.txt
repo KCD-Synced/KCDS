@@ -74,6 +74,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES ../ui/web/tests/frame_slots_test.cpp)
   kcd2s_add_test(NAME runtime.web_key_tracker TARGET test_runtime_web_key_tracker
     SOURCES ../ui/web/tests/key_tracker_test.cpp)
+  kcd2s_add_test(NAME runtime.interaction_menu TARGET test_runtime_interaction_menu
+    SOURCES interactions/tests/interaction_menu_test.cpp)
   kcd2s_add_test(NAME runtime.creator_stage TARGET test_runtime_creator_stage
     SOURCES character_creator/tests/creator_stage_test.cpp LIBS kcd2s::sdk)
   kcd2s_add_test(NAME runtime.world_texture_match TARGET test_runtime_world_texture_match
