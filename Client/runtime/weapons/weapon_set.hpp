@@ -12,7 +12,9 @@
 //
 // The torch: the player input's draw_holster_torch handler (TorchToggle) on the local player's
 // input (actor + 2952). The torch is drawn while the left hand holds an item of the torch kind
-// (IsTorchItem). Its toggle tells nothing back: the hand is watched for up to kTorchSeconds.
+// (IsTorchItem). Its toggle tells nothing back: the hand is watched for up to kTorchSeconds. The
+// handler is hooked: a cuffed or frozen local player, or one whose resource blocks toggle_torch or
+// xi_toggle_torch (Controls.blockAction), cannot draw a torch with the key; Weapons calls can.
 //
 // The calls are synchronous requests ({ op: 'syncRequest', id, request: { op: 'weapons...' } },
 // Client/resources/weapons.cjs), answered on the engine frame; an action's end goes to the

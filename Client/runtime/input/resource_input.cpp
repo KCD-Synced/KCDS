@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "../chat/chat_overlay.hpp"
+#include "cuffs.hpp"
+#include "frozen.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 
 namespace kcds::runtime::input {
@@ -298,6 +300,14 @@ bool sitting_map_held() {
     }
   }
   return false;
+}
+
+bool crouch_map_held() {
+  if (cuffs::cuffed() || frozen::frozen()) {
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(actions_mutex);
+  return disabled_actions.count("distract_init") > 0;
 }
 
 bool hold_off(const char* action, unsigned mode) {

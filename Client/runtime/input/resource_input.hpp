@@ -66,4 +66,10 @@ void game_use_pressed(const char* action);
 // blocked W or arrow still got the player up; off, the map sends nothing. Any thread.
 bool sitting_map_held();
 
+// Whether the game's crouch action map ("crouch") is to be held off. Its one action is
+// distract_init, the pebble a crouching player throws, and the game takes it past the player
+// input, so a blocked distract_init still put a pebble in the hand. Held while a resource blocks
+// distract_init (Controls.blockAction) and while the local player is cuffed or frozen. Any thread.
+bool crouch_map_held();
+
 }  // namespace kcds::runtime::input

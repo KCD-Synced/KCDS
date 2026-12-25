@@ -11,6 +11,7 @@
 #include "../core/game_layouts.hpp"
 #include "../input/cuffs.hpp"
 #include "../input/frozen.hpp"
+#include "../input/resource_input.hpp"
 #include "drawn_weapons.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 
@@ -157,6 +158,37 @@ std::mutex queue_mutex;
 std::vector<Request> requests;
 std::vector<Reply> replies;
 std::vector<Event> events;
+
+// The torch key's handler, hooked: the game calls it from its own action map
+// (draw_holster_torch), past the player input where Controls.blockAction and Player.setCuffed
+// hold the other actions off, so a cuffed player or one whose resource blocks the torch drew it
+// anyway. A draw by the local player is refused then; putting a torch away always goes through.
+TorchToggle original_torch_toggle = nullptr;
+// The local player's actor, as the last frame had it (engine thread).
+void* own_actor = nullptr;
+// Set while this client's own Weapons call toggles the torch: a resource asked for it.
+bool own_torch_toggle = false;
+bool torch_refusal_logged = false;
+
+bool torch_draw_refused() {
+  return input::cuffs::cuffed() || input::frozen::frozen() ||
+         input::action_disabled("toggle_torch") || input::action_disabled("xi_toggle_torch");
+}
+
+void __fastcall hooked_torch_toggle(void* input) {
+  void* actor = input ? at<void*>(input, kPlayerInputActor) : nullptr;
+  const bool own = actor && actor == own_actor;
+  if (own && !own_torch_toggle && !torch_drawn(actor) && torch_draw_refused()) {
+    if (natives.log && !torch_refusal_logged) {
+      natives.log(
+          "WEAPONS torch draw refused: the player is cuffed, frozen or the torch is blocked");
+      torch_refusal_logged = true;
+    }
+    return;
+  }
+  torch_refusal_logged = false;
+  original_torch_toggle(input);
+}
 
 // The running action (engine thread): its name ('draw', 'holster', 'torchDraw',
 // 'torchHolster'), its ticket and when it started; none when action is empty.
@@ -345,7 +377,9 @@ const char* run_torch(void* actor, const std::string& wanted) {
   if (wanted == "holster" && !drawn) {
     return "notDrawn";
   }
+  own_torch_toggle = true;
   reinterpret_cast<TorchToggle>(natives.torch_toggle)(input);
+  own_torch_toggle = false;
   action = drawn ? "torchHolster" : "torchDraw";
   torch_wanted = !drawn;
   ++ticket;
@@ -493,6 +527,14 @@ void install(const Natives& given) {
   if (natives.log && !hooked) {
     natives.log("WEAPONS the game's reasons for a refused set action are unavailable");
   }
+  const bool torch_hooked =
+      natives.torch_toggle &&
+      MH_CreateHook(natives.torch_toggle, reinterpret_cast<void*>(&hooked_torch_toggle),
+                    reinterpret_cast<void**>(&original_torch_toggle)) == MH_OK &&
+      MH_EnableHook(natives.torch_toggle) == MH_OK;
+  if (natives.log && natives.torch_toggle && !torch_hooked) {
+    natives.log("WEAPONS the torch key cannot be held off (its hook failed)");
+  }
   if (natives.log) {
     natives.log("WEAPONS set actions installed; torch %s",
                 natives.torch_toggle && natives.is_torch ? "available" : "unavailable");
@@ -517,6 +559,7 @@ bool handle_runtime_message(const sdk::Value& message) {
 }
 
 void frame(void* local_actor) {
+  own_actor = local_actor;
   std::vector<Request> taken;
   {
     std::lock_guard<std::mutex> lock(queue_mutex);
