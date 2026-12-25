@@ -3,6 +3,7 @@
 #include "../core/client_internal.hpp"
 
 #include "network_session.hpp"
+#include "../../../Backend/integration/local/tick/tick_timer_win.hpp"
 #include "../loader_link/payload_link.hpp"
 #include "resource_cache.hpp"
 #include "resource_files.hpp"
@@ -115,6 +116,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <ctime>
 
@@ -226,6 +228,7 @@ void pump_web_views() {
                            game_in_dialogue.load());
   kcds::runtime::local_body::pump(session, send, gate.in_world);
 }
+
 DWORD WINAPI network_worker(void*) {
   const kcds::runtime::loader_link::ThreadScope scope("network worker");
   // With the browser, the browser thread creates the client and runs its handshake.
@@ -235,19 +238,42 @@ DWORD WINAPI network_worker(void*) {
     }
     Sleep(20);
   }
+  // The timer is private to this worker and closes before the loader releases the thread.
+  constexpr DWORD kActiveWaitMs = 2;
+  constexpr DWORD kIdleWaitMs = 10;
+  constexpr double kWebPumpSeconds = 0.010;
+  std::optional<local::tick::TickTimer> timer;
+  try {
+    timer.emplace();
+  } catch (const std::exception& e) {
+    log("Network timer unavailable, using Sleep: %s", e.what());
+  }
+  double next_web_pump = 0.0;
   network_worker_running.store(true);
   // A failing tick is logged (the first, then every 500th in a row) and the worker goes on: it
   // used to stop for good, so that session and every later join lost its server after 10 s
   // until the game restarted.
   std::uint64_t failures_in_a_row = 0;
   while (!kcds::runtime::loader_link::stopping()) {
+    bool active = false;
     try {
-      std::lock_guard<std::mutex> lock(network_mutex);
+      std::unique_lock<std::mutex> lock(network_mutex);
       // The worker outlives a session: after the player left a server, a cancelled or refused
       // join closes the next client while no world runs.
       if (client) {
-        client->tick(local::clock_seconds());
-        pump_web_views();
+        const double now = local::clock_seconds();
+        client->tick(now);
+        active = client_ready.load() && client->established() && !client->disconnected();
+        // Keep the UI at its previous cadence. Give the engine a chance to send combat between
+        // the network tick and the UI work, and retry a busy pump on the next tick.
+        if (now >= next_web_pump) {
+          const auto generation = network_client_generation;
+          lock.unlock();
+          if (lock.try_lock() && generation == network_client_generation) {
+            pump_web_views();
+            next_web_pump = local::clock_seconds() + kWebPumpSeconds;
+          }
+        }
       }
       failures_in_a_row = 0;
     } catch (const std::exception& e) {
@@ -257,9 +283,23 @@ DWORD WINAPI network_worker(void*) {
       }
       failures_in_a_row += 1;
     }
-    Sleep(10);
+    if (kcds::runtime::loader_link::stopping()) {
+      break;
+    }
+    const DWORD wait_ms = active ? kActiveWaitMs : kIdleWaitMs;
+    if (timer) {
+      try {
+        timer->wait(wait_ms / 1000.0);
+        continue;
+      } catch (const std::exception& e) {
+        log("Network timer failed, using Sleep: %s", e.what());
+        timer.reset();
+      }
+    }
+    Sleep(wait_ms);
   }
   // The client is about to be unloaded (the KCDS loader's swap).
+  network_worker_running.store(false);
   return 0;
 }
 // Connects the KSTP client to the chosen server and starts its resource runtime.
@@ -283,6 +323,12 @@ bool open_client(const std::string& address, const std::string& listing,
       listing.empty() ? server_ip + ":" + std::to_string(server_port) : listing);
   try {
     auto created = std::make_unique<local::Client>(server_ip.c_str(), server_port);
+    created->peer().set_combat_flush_clock([session = created.get()]() -> std::optional<double> {
+      if (session->disconnected() || session->offline()) {
+        return std::nullopt;
+      }
+      return local::clock_seconds();
+    });
     // Obtain the platform proof only after the server supplies its handshake nonce.
     created->set_identity(kcds::runtime::identity::local_nickname(),
                           kcds::runtime::identity::steam_id(), kcds::runtime::discord::user_id(),

@@ -4,10 +4,10 @@
 // jitter) showed as a stop and a jump, and above 60 fps the replica moved in steps.
 //
 // The owner sends its own clock with its movement (the NetworkPlayer field "motionClock", in ms).
-// A replica keeps a short timeline of what its owner sent and shows the owner as it was
-// kDelaySeconds ago on the owner's clock: the position and rotation between the two samples
-// around that moment, and the rest of the owner's state (animations, jump, ...) from the earlier
-// one, so everything stays in step. The owner's clock is matched to the local clock by the
+// A replica keeps a short timeline of what its owner sent and shows the owner a little behind
+// its own clock. Position and rotation come from the two samples around that moment, and the rest
+// of the owner's state (animations, jump, ...) from the earlier one, so everything stays in step.
+// The owner's clock is matched to the local clock by the
 // fastest delivery of the last kOffsetWindowSeconds, so late deliveries do not move the timeline;
 // the match follows changes at most kOffsetSlew as fast as time passes, so the replica only speeds
 // up or slows down a little and never steps back.
@@ -90,6 +90,11 @@ class ReplicaTimeline {
   static constexpr double kDelayHold = 0.06;
   static constexpr double kDelayFallSlew = 0.05;
   static constexpr double kDelayEase = 0.4;
+  // Fighters on a steady link are shown closer to the present. Sample gaps and late arrivals
+  // still raise their delay by the same amount as for any other body.
+  static constexpr double kCombatDelaySeconds = 0.025;
+  static constexpr double kCombatDelayHold = 0.02;
+  static constexpr double kCombatDelayFallSlew = 0.15;
   // The delay in times how much later than the fastest delivery the samples come.
   static constexpr double kDelayLateness = 1.1;
   // A jump this fast over the owner's clock is a teleport, not a late sample (metres a second).
@@ -127,6 +132,18 @@ class ReplicaTimeline {
   static constexpr std::size_t kMaxSamples = 64;
 
   explicit ReplicaTimeline(float teleport_meters) : teleport_meters_(teleport_meters) {
+  }
+
+  void set_combat_active(bool active) {
+    combat_active_ = active;
+    // Before the first frame there is no previous pose to ease away from.
+    if (delay_updated_ < 0.0) {
+      delay_ = minimum_delay();
+    }
+  }
+
+  bool combat_active() const {
+    return combat_active_;
   }
 
   // The owner's state as it sent it at owner_ms on its clock, with its pose, received at local
@@ -230,7 +247,7 @@ class ReplicaTimeline {
     offset_falling_ = false;
     gap_ = 0.0;
     lateness_ = 0.0;
-    delay_ = kDelaySeconds;
+    delay_ = minimum_delay();
     delay_updated_ = -1.0;
     delay_rate_ = 0.0;
     delay_falling_ = false;
@@ -410,13 +427,26 @@ class ReplicaTimeline {
     }
   }
 
+  double minimum_delay() const {
+    return combat_active_ ? kCombatDelaySeconds : kDelaySeconds;
+  }
+
   double delay_at(double now) const {
     if (delay_updated_ >= 0.0) {
+      const double minimum = minimum_delay();
       const double wanted = std::max(gap_ * kDelayGaps, lateness_ * kDelayLateness);
-      const double target = std::clamp(wanted, kDelaySeconds, kMaxDelaySeconds);
+      const double target = std::clamp(wanted, minimum, kMaxDelaySeconds);
+      // Leaving combat must ease back to the normal floor. Jumping straight to it could show
+      // an older pose than the previous frame.
+      const double lower_bound = std::min(delay_, minimum);
       follow(delay_, delay_rate_, delay_falling_, target, std::max(0.0, now - delay_updated_),
-             kDelaySlew, kDelayFallSlew, kDelayHold);
-      delay_ = std::clamp(delay_, kDelaySeconds, kMaxDelaySeconds);
+             kDelaySlew, combat_active_ ? kCombatDelayFallSlew : kDelayFallSlew,
+             combat_active_ ? kCombatDelayHold : kDelayHold);
+      delay_ = std::clamp(delay_, lower_bound, kMaxDelaySeconds);
+      if (lower_bound < minimum && target == minimum && delay_ >= minimum) {
+        delay_ = minimum;
+        delay_rate_ = 0.0;
+      }
     }
     delay_updated_ = now;
     return delay_;
@@ -452,6 +482,7 @@ class ReplicaTimeline {
   mutable double delay_updated_ = -1.0;
   mutable double delay_rate_ = 0.0;
   mutable bool delay_falling_ = false;
+  bool combat_active_ = false;
   // What the frames' steps had beyond the body's pace, and the frame it was measured at.
   mutable double pace_ = 0.0;
   double running_pace_ = 0.0;

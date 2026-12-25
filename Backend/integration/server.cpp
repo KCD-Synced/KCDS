@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <unordered_set>
 
 #include "kcd2s/core/bits.hpp"
 #include "kcd2s/core/seq.hpp"
@@ -30,6 +31,38 @@ constexpr core::TypeId kHorseType = core::type_id("NetworkHorse");
 
 bool is_character(core::TypeId type) {
   return type == kPlayerType || type == kNpcType || type == kHorseType;
+}
+
+// Per-tick set of opponent peers to flush once at the end of Phase 1c, preventing many urgent
+// combat messages arriving in one datagram from issuing one sendto call per message.
+thread_local std::vector<PeerId>* g_urgent_combat_flushes = nullptr;
+thread_local std::unordered_set<PeerId>* g_urgent_combat_flush_seen = nullptr;
+
+struct UrgentCombatFlushScope {
+  std::vector<PeerId> list;
+  std::unordered_set<PeerId> seen;
+  std::vector<PeerId>* prev_list;
+  std::unordered_set<PeerId>* prev_seen;
+
+  UrgentCombatFlushScope()
+      : prev_list(g_urgent_combat_flushes), prev_seen(g_urgent_combat_flush_seen) {
+    g_urgent_combat_flushes = &list;
+    g_urgent_combat_flush_seen = &seen;
+  }
+  ~UrgentCombatFlushScope() {
+    g_urgent_combat_flushes = prev_list;
+    g_urgent_combat_flush_seen = prev_seen;
+  }
+};
+
+void schedule_urgent_combat_flush(PeerId peer, transport::Connection& conn, double now) {
+  if (!g_urgent_combat_flushes || !g_urgent_combat_flush_seen) {
+    conn.flush(now);
+    return;
+  }
+  if (g_urgent_combat_flush_seen->insert(peer).second) {
+    g_urgent_combat_flushes->push_back(peer);
+  }
 }
 
 // Pending records cover at most 256 recent snapshots. Numeric std::map order reverses their
@@ -2133,13 +2166,54 @@ CharacterAdmissionStats Server::character_admission_totals() const {
   return total;
 }
 
+namespace {
+bool combat_stream_ready(const Connection& connection) {
+  return connection.channel_tier(kCombatStreamChannel) ==
+         transport::DeliveryTier::UnreliableSequenced;
+}
+
+// Each viewer's tick counter holds the number of deltas in the quotient and the number
+// of contact previews in the remainder. Neither can exhaust the other's allowance.
+constexpr unsigned kDeltaUnit = kMaxObserverContactsPerTick + 1;
+// One channel count, then the encoded input and its length and sequence for every delta.
+static_assert(2 + kMaxCombatDeltas * (33 + 4) <= Connection::kMaxChannelPayloadBytes);
+
+std::optional<std::uint8_t> combat_relay_channel(const MeleeEvent& event, bool ordered,
+                                                 const Connection& recipient, unsigned& traffic) {
+  const auto channel = combat_channel(event, combat_stream_ready(recipient));
+  if (channel == kCombatChannel && !ordered) {
+    return std::nullopt;
+  }
+  if (is_combat_stream(event)) {
+    if (traffic / kDeltaUnit >= kMaxCombatDeltas ||
+        (channel == kCombatChannel && recipient.outstanding_reliable() >= kObserverReliableLimit)) {
+      return std::nullopt;
+    }
+    traffic += kDeltaUnit;
+  }
+  return channel;
+}
+
+// A mouse delta beyond a gap may have passed an ordered action. Only stream-aware viewers
+// can take it without rejecting that action later. The next ordered event closes the gap.
+bool advance_combat_sequence(const Connection& sender, const MeleeEvent& event,
+                             std::uint64_t& last) {
+  if (event.sequence != last + 1 &&
+      combat_channel(event, combat_stream_ready(sender)) == kCombatStreamChannel) {
+    return false;
+  }
+  last = event.sequence;
+  return true;
+}
+}  // namespace
+
 void Server::relay_input_to_viewers(PeerId pid, Client& c, const MeleeEvent& e) {
   const auto* source = world_.slot(e.source);
   if (!c.combat || !source || source->owner != pid || c.viewer != e.source ||
       source->stateEpoch != e.source_epoch || e.sequence <= c.last_melee_sequence) {
     return;
   }
-  c.last_melee_sequence = e.sequence;
+  const bool ordered = advance_combat_sequence(*c.conn, e, c.last_melee_sequence);
   // A copy for every combat player who sees the source and whom the source sees, addressed to
   // that player's avatar as a single input to them was: one message from the sender instead of
   // one per player in view.
@@ -2160,7 +2234,19 @@ void Server::relay_input_to_viewers(PeerId pid, Client& c, const MeleeEvent& e) 
     }
     copy.target = observer.viewer;
     copy.target_epoch = observer_slot->stateEpoch;
-    observer.conn->queue(kCombatChannel, encode_melee(copy));
+    const auto channel =
+        combat_relay_channel(copy, ordered, *observer.conn, observer.observer_contacts_this_tick);
+    if (!channel) {
+      continue;
+    }
+    observer.conn->queue(*channel, encode_melee(copy));
+    if (observer.viewer == e.target && copy.target_epoch == e.target_epoch) {
+      record_combat_timing("server_relay", e);
+      if (urgent_combat(e)) {
+        // Only the locked opponent flushes ahead of snapshot building, once per tick.
+        schedule_urgent_combat_flush(observer_id, *observer.conn, c.conn->last_recv_time());
+      }
+    }
   }
   // Only the opponent the source locked on is its combat partner and the one a swing is at.
   if (!e.target) {
@@ -4966,11 +5052,23 @@ void Server::handle_message(PeerId pid, Client& c, transport::DeliveredMessage& 
     }
     return;
   }
-  if (msg.channel == kCombatChannel) {
+  if (msg.channel == kCombatChannel || msg.channel == kCombatStreamChannel) {
+    if (msg.channel == kCombatChannel && is_combat_stream_offer(msg.bytes)) {
+      // The tier belongs to this connection. Echo the offer once so senders can also opt in.
+      if (!combat_stream_ready(*c.conn)) {
+        c.conn->set_channel_tier(kCombatStreamChannel,
+                                 transport::DeliveryTier::UnreliableSequenced);
+        c.conn->queue(kCombatChannel, msg.bytes);
+      }
+      return;
+    }
     MeleeEvent e;
     if (!decode_melee(msg.bytes, e) || !c.world_config || !c.world_ready ||
-        e.revision != c.world_config->revision)
+        e.revision != c.world_config->revision ||
+        (msg.channel == kCombatStreamChannel &&
+         combat_channel(e, combat_stream_ready(*c.conn)) != kCombatStreamChannel)) {
       return;
+    }
     if (e.to_viewers) {
       relay_input_to_viewers(pid, c, e);
       return;
@@ -5027,12 +5125,21 @@ void Server::handle_message(PeerId pid, Client& c, transport::DeliveredMessage& 
         }
       }
     }
-    c.last_melee_sequence = e.sequence;
+    const bool ordered = advance_combat_sequence(*c.conn, e, c.last_melee_sequence);
     if (e.attack_generation_marker &&
         victim->second.conn->outstanding_reliable() >= kObserverReliableLimit) {
       return;
     }
-    victim->second.conn->queue(kCombatChannel, msg.bytes);
+    const auto channel = combat_relay_channel(e, ordered, *victim->second.conn,
+                                              victim->second.observer_contacts_this_tick);
+    if (!channel) {
+      return;
+    }
+    victim->second.conn->queue(*channel, msg.bytes);
+    record_combat_timing("server_relay", e);
+    if (urgent_combat(e)) {
+      schedule_urgent_combat_flush(victim->first, *victim->second.conn, now);
+    }
     // Only the victim owner commits a contact. Other interested clients may run
     // a noncommitting native preview, fenced to this exact attack generation.
     // The victim owner's reaction (its game's evaluated hit) reaches them too, so
@@ -5040,7 +5147,7 @@ void Server::handle_message(PeerId pid, Client& c, transport::DeliveredMessage& 
     if ((e.contact && e.attack_generation && !e.contact_data[304]) || e.reaction) {
       for (auto& [observer_id, observer] : clients_) {
         if (observer_id == pid || observer_id == victim->first || !observer.combat ||
-            observer.observer_contacts_this_tick >= kMaxObserverContactsPerTick ||
+            observer.observer_contacts_this_tick % kDeltaUnit >= kMaxObserverContactsPerTick ||
             observer.conn->outstanding_reliable() >= kObserverReliableLimit ||
             !observer.world_ready || !observer.world_config ||
             observer.world_config->revision != e.revision ||
@@ -5187,9 +5294,16 @@ void Server::tick(double now) {
 
   // Phase 1c (serial): the rest in arrival order: acks confirm the constructs the client
   // received, the rest goes to the inboxes, relays and handlers. Owner input is kept.
+  UrgentCombatFlushScope urgent_flushes;
   for (std::size_t i = 0; i < ids.size(); ++i) {
     for (std::size_t m = handled[i]; m < received[i].size(); ++m) {
       handle_message(ids[i], *clients[i], received[i][m], now, owner_input[i]);
+    }
+  }
+  // Flush each opponent that received urgent combat traffic once before snapshot building.
+  for (PeerId peer : urgent_flushes.list) {
+    if (auto it = clients_.find(peer); it != clients_.end()) {
+      it->second.conn->flush(now);
     }
   }
 
