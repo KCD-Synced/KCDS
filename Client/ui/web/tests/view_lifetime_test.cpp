@@ -2,9 +2,39 @@
 // so the test can drive creation and message dispatch separately on the UI thread.
 #include "../web_host.cpp"
 
+#include <cstdlib>
+#include <filesystem>
+
 #include "kcd2s/testkit.hpp"
 
 namespace kcds::web {
+namespace {
+
+struct SuppressErrorDialogs {
+  SuppressErrorDialogs() {
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    DWORD previous = 0;
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX,
+                       &previous);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+  }
+};
+
+const SuppressErrorDialogs suppress_error_dialogs;
+
+struct TempCacheDir {
+  std::wstring path;
+  explicit TempCacheDir(std::wstring p) : path(std::move(p)) {
+    std::error_code ec;
+    std::filesystem::create_directories(path, ec);
+  }
+  ~TempCacheDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(path, ec);
+  }
+};
+
+}  // namespace
 
 KCD2S_TEST(view_lifetime, draw_keeps_handles_until_the_last_snapshot) {
   ViewFrame frame;
@@ -42,8 +72,12 @@ KCD2S_TEST(view_lifetime, closing_during_creation_does_not_adopt_a_reused_number
   config.windowless_rendering_enabled = true;
   wchar_t temp[MAX_PATH] = {};
   GetTempPathW(MAX_PATH, temp);
-  CefString(&config.root_cache_path) =
-      std::wstring(temp) + L"kcds-web-test-" + std::to_wstring(GetCurrentProcessId());
+  TempCacheDir cache_dir(std::wstring(temp) + L"kcds-web-test-" +
+                         std::to_wstring(GetCurrentProcessId()));
+  config.log_severity = LOGSEVERITY_WARNING;
+  CefString(&config.root_cache_path) = cache_dir.path;
+  CefString(&config.cache_path) = cache_dir.path + L"\\profile";
+  CefString(&config.log_file) = cache_dir.path + L"\\cef.log";
   const bool initialized = CefInitialize(args, config, nullptr, nullptr);
   KCD2S_CHECK(initialized);
   if (!initialized) {
@@ -68,7 +102,7 @@ KCD2S_TEST(view_lifetime, closing_during_creation_does_not_adopt_a_reused_number
   views[1] = replacement;
   input_view = 1;
   KCD2S_CHECK(live_cef_objects.load() > 0);
-  const auto deadline = GetTickCount64() + 10000;
+  auto deadline = GetTickCount64() + 10000;
   while (live_cef_objects.load() && GetTickCount64() < deadline) {
     CefDoMessageLoopWork();
     Sleep(1);
@@ -87,6 +121,7 @@ KCD2S_TEST(view_lifetime, closing_during_creation_does_not_adopt_a_reused_number
   views[3] = active;
   input_view = 3;
   create_browser_task(active);
+  deadline = GetTickCount64() + 10000;
   while (!active->browser && GetTickCount64() < deadline) {
     CefDoMessageLoopWork();
     Sleep(1);
@@ -95,6 +130,7 @@ KCD2S_TEST(view_lifetime, closing_during_creation_does_not_adopt_a_reused_number
   if (active->browser) {
     post_close(active->browser);
   }
+  deadline = GetTickCount64() + 10000;
   while (live_cef_objects.load() && GetTickCount64() < deadline) {
     CefDoMessageLoopWork();
     Sleep(1);
@@ -102,7 +138,11 @@ KCD2S_TEST(view_lifetime, closing_during_creation_does_not_adopt_a_reused_number
   KCD2S_CHECK(!active->browser);
   KCD2S_CHECK_EQ(focused_view(), 0);
   KCD2S_CHECK(!find_view(3));
-  CefShutdown();
+  // Calling CefShutdown() with live CEF objects triggers a fatal CHECK breakpoint in libcef.
+  KCD2S_CHECK_EQ(live_cef_objects.load(), 0);
+  if (live_cef_objects.load() == 0 && !active->browser) {
+    CefShutdown();
+  }
 }
 
 KCD2S_TEST(view_lifetime, paint_owns_the_frame_before_returning_to_the_pool) {

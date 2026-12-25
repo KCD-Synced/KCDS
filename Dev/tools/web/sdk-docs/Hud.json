@@ -402,7 +402,7 @@
       "since": "1.0.4",
       "example": "// client\nkcds.ui.Hud.setCharacterStats({\n  hide: ['charisma'],\n  set: [\n    { stat: 'speech', label: 'Thirst', value: 40, icon: 'icons/thirst.dds' },\n    { stat: 'noi', label: 'Toilet', value: 75 },\n  ],\n});",
       "exampleLua": "-- client\nkcds.ui.Hud.setCharacterStats({\n  hide = { \"charisma\" },\n  set = {\n    { stat = \"speech\", label = \"Thirst\", value = 40, icon = \"icons/thirst.dds\" },\n    { stat = \"noi\", label = \"Toilet\", value = 75 },\n  },\n})",
-      "exampleCs": "// client\nHud.SetCharacterStats(new\n{\n    hide = new[] { \"charisma\" },\n    set = new[]\n    {\n        new { stat = \"speech\", label = \"Thirst\", value = 40, icon = \"icons/thirst.dds\" },\n        new { stat = \"noi\", label = \"Toilet\", value = 75 },\n    },\n});"
+      "exampleCs": "// client\nHud.SetCharacterStats(new\n{\n    hide = new[] { \"charisma\" },\n    set = new object[]\n    {\n        new { stat = \"speech\", label = \"Thirst\", value = 40, icon = \"icons/thirst.dds\" },\n        new { stat = \"noi\", label = \"Toilet\", value = 75 },\n    },\n});"
     },
     "characterStats": {
       "summary": "What setCharacterStats set, as { hide, set } and `list` when the Player screen's list has its own, or null while the game's own panel shows.",

@@ -1173,9 +1173,10 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
       SOURCES audio/tests/resource_audio_test.cpp audio/resource_audio.cpp audio/audio_install.cpp
               audio/voice_files.cpp
       LIBS kcd2s::integration kcd2s_runtime_minhook)
+    target_compile_definitions(test_runtime_resource_audio PRIVATE NOMINMAX)
     target_include_directories(test_runtime_resource_audio PRIVATE ${KCD2S_MINHOOK_DIR}/include)
     kcd2s_add_test(NAME runtime.web_view_lifetime TARGET test_runtime_web_view_lifetime
-      SOURCES ../ui/web/tests/view_lifetime_test.cpp
+      SOURCES ../ui/web/tests/view_lifetime_test.cpp ../ui/web/page_keyboard.cpp
       LIBS kcds::cef kcds::loader_abi d3d11 dxgi d2d1 user32 gdi32 advapi32 ole32 shell32 shlwapi)
     target_include_directories(test_runtime_web_view_lifetime PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/../ui/web")
