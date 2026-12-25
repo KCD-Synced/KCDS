@@ -709,7 +709,12 @@ public partial class Npc : Kcds.Players.Entity
     }
 
     /// <summary>
-    /// Walks to a position, with `speed` 'walk', 'jog' or 'run', and `radius`. (Server only.)
+    /// Walks to a position, with `speed` 'walk', 'jog' or 'run', and `radius`. The way is planned on
+    /// the game's navmesh and walked in short legs; when the navmesh does not lead all the way to the
+    /// position, the NPC walks to where the way ends nearest it and npcIntentDone reports 'blocked'
+    /// there, or 'reached' when that end lies within `radius`; when no way leads on from where it
+    /// stands (behind a fence, a closed yard), it stays and npcIntentDone reports 'blocked' at once.
+    /// (Server only.)
     /// </summary>
     /// <param name="position"></param>
     /// <param name="options"></param>
