@@ -84,6 +84,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES hud/character_stats/tests/stat_rows_test.cpp)
   kcd2s_add_test(NAME runtime.marker_shapes TARGET test_runtime_marker_shapes
     SOURCES markers/tests/marker_shapes_test.cpp markers/marker_shapes.cpp)
+  kcd2s_add_test(NAME runtime.objective_match TARGET test_runtime_objective_match
+    SOURCES markers/tests/objective_match_test.cpp)
   kcd2s_add_test(NAME runtime.key_places TARGET test_runtime_key_places
     SOURCES keybinds/tests/key_places_test.cpp)
   kcd2s_add_test(NAME runtime.keybind_conflicts TARGET test_runtime_keybind_conflicts

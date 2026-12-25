@@ -61,7 +61,8 @@ std::vector<Request> waiting;
 
 // The game's Data folder, in its install folder (game_folder/game_folder.hpp).
 fs::path data_folder() {
-  return kcds::runtime::game_folder::root() / "Data";
+  const fs::path root = kcds::runtime::game_folder::root();
+  return root.empty() ? fs::path{} : root / "Data";
 }
 
 // A pack's file names (none when it is not a zip).
@@ -94,8 +95,14 @@ void read_packs() {
   std::vector<std::string> found_objects;
   std::vector<std::string> found_clips;
   std::error_code error;
-  for (const auto& entry : fs::directory_iterator(data_folder(), error)) {
-    if (entry.path().extension() != ".pak") {
+  const fs::path data = data_folder();
+  if (data.empty()) {
+    game_client::log("STUDIO game files: game install folder could not be resolved");
+    ready.store(true);
+    return;
+  }
+  for (const auto& entry : fs::directory_iterator(data, error)) {
+    if (lower(entry.path().extension().string()) != ".pak") {
       continue;
     }
     for (const std::string& name : pack_names(entry.path())) {

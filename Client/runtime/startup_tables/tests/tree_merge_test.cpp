@@ -135,3 +135,18 @@ KCD2S_TEST(tree_merge, only_character_component_patches_are_merged) {
   KCD2S_CHECK(!is_tree_patch("Libs/Tables/item/item__mod.xml"));
   KCD2S_CHECK(!is_tree_patch("Libs/Tables/Character/sub/CharacterComponent__mod.xml"));
 }
+
+KCD2S_TEST(tree_merge, preserves_utf8_bom_and_comment_only_containers) {
+  const std::string bom_table = std::string("\xEF\xBB\xBF", 3) + kTable;
+  const std::string patch =
+      "<database name=\"barbora\"><CharacterComponents>"
+      "<Component Name=\"Male\"><DerivedComponents>"
+      "<!-- unchanged children -->"
+      "</DerivedComponents></Component>"
+      "</CharacterComponents></database>";
+  const auto merged = merge_tree_patches(bom_table, {patch});
+  KCD2S_CHECK(merged.has_value());
+  KCD2S_CHECK(merged->rfind("\xEF\xBB\xBF<?xml", 0) == 0);
+  KCD2S_CHECK(merged->find("Name=\"TunicShort05_m01\"") != std::string::npos);
+  KCD2S_CHECK(merged->find("Name=\"Clothing\"") != std::string::npos);
+}
