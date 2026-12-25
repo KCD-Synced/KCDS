@@ -57,3 +57,42 @@ KCD2S_TEST(key_tracker, losing_the_keyboard_releases_only_keys_the_page_was_give
   keys.take([](int) { return false; });
   KCD2S_CHECK(keys.read(kEnd, true, 100, true) == Action::kPress);
 }
+
+KCD2S_TEST(key_tracker, end_key_reports_repeat_separately_and_reignores_across_refocus) {
+  KeyTracker keys;
+  // View opened unfocused, then focused while End reports as stuck held.
+  keys.take([](int key) { return key == kEnd; });
+  for (std::uint64_t now = 16; now < 2000; now += 16) {
+    KCD2S_CHECK(keys.read(kEnd, true, now, true) == Action::kNone);
+  }
+  // Lose focus and regain it while End is still stuck held: still ignored.
+  std::vector<int> released;
+  keys.let_go([&](int key) { released.push_back(key); });
+  KCD2S_CHECK(released.empty());
+  keys.take([](int key) { return key == kEnd; });
+  for (std::uint64_t now = 2016; now < 4000; now += 16) {
+    KCD2S_CHECK(keys.read(kEnd, true, now, true) == Action::kNone);
+  }
+  // Released, then pressed legitimately while focused: single press, delayed repeats marked as
+  // kRepeat (not kPress), and single release.
+  KCD2S_CHECK(keys.read(kEnd, false, 4000, true) == Action::kNone);
+  KCD2S_CHECK(keys.read(kEnd, true, 4100, true) == Action::kPress);
+  KCD2S_CHECK(keys.read(kEnd, true, 4599, true) == Action::kNone);
+  KCD2S_CHECK(keys.read(kEnd, true, 4600, true) == Action::kRepeat);
+  KCD2S_CHECK(keys.read(kEnd, true, 4647, true) == Action::kRepeat);
+  KCD2S_CHECK(keys.read(kEnd, false, 4700, true) == Action::kRelease);
+  KCD2S_CHECK(keys.read(kEnd, false, 4800, true) == Action::kNone);
+}
+
+KCD2S_TEST(key_tracker, end_key_flicker_after_take_obeys_repeat_delay) {
+  KeyTracker keys;
+  keys.take([](int key) { return key == kEnd; });
+  // Brief release clears ignored state; subsequent press must still wait kRepeatDelayMs before
+  // repeating rather than repeating immediately on every poll.
+  KCD2S_CHECK(keys.read(kEnd, false, 16, true) == Action::kNone);
+  KCD2S_CHECK(keys.read(kEnd, true, 32, true) == Action::kPress);
+  for (std::uint64_t now = 48; now < 32 + KeyTracker::kRepeatDelayMs; now += 16) {
+    KCD2S_CHECK(keys.read(kEnd, true, now, true) == Action::kNone);
+  }
+  KCD2S_CHECK(keys.read(kEnd, true, 32 + KeyTracker::kRepeatDelayMs, true) == Action::kRepeat);
+}

@@ -114,12 +114,13 @@ bool extended_key(int key) {
   }
 }
 
-void hand(int key, bool released) {
+void hand(int key, bool released, bool repeat = false) {
   Key event;
   event.virtual_key = static_cast<unsigned>(key);
   event.scan_code = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC) & 0xFF;
   event.extended = extended_key(key);
   event.released = released;
+  event.repeat = !released && repeat;
   event.alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
   sink(event);
 }
@@ -147,11 +148,14 @@ void run() {
     }
     if (!reading.exchange(true)) {
       // Keys already held when the page took the keyboard are not the page's until let go.
+      // Wait one poll before reading again so the snapshot taken here is not re-sampled
+      // immediately in the same pass.
       keys.take([](int key) { return readable(key) && (GetAsyncKeyState(key) & 0x8000) != 0; });
       read_mouse(mouse, true);
-    } else {
-      read_mouse(mouse, false);
+      Sleep(kReadEveryMs);
+      continue;
     }
+    read_mouse(mouse, false);
     const ULONGLONG now = GetTickCount64();
     for (int key = 1; key < 256; ++key) {
       if (!readable(key)) {
@@ -160,9 +164,11 @@ void run() {
       const bool pressed = (GetAsyncKeyState(key) & 0x8000) != 0;
       const KeyTracker::Action action = keys.read(key, pressed, now, !is_modifier(key));
       if (action == KeyTracker::Action::kRelease) {
-        hand(key, true);
-      } else if (action != KeyTracker::Action::kNone) {
-        hand(key, false);
+        hand(key, true, false);
+      } else if (action == KeyTracker::Action::kPress) {
+        hand(key, false, false);
+      } else if (action == KeyTracker::Action::kRepeat) {
+        hand(key, false, true);
       }
     }
     Sleep(kReadEveryMs);

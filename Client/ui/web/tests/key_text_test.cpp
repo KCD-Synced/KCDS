@@ -81,6 +81,8 @@ KCD2S_TEST(web_key_text, czech_and_slovak_diacritics_compose_cleanly) {
   KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"I") == L"\u00cd");
   KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"e") == L"\u00e9");
   KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"E") == L"\u00c9");
+  KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"o") == L"\u00f3");
+  KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"O") == L"\u00d3");
   KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"u") == L"\u00fa");
   KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"U") == L"\u00da");
   KCD2S_CHECK(key_text::compose_dead(L'\u00b4', L"l") == L"\u013a");
@@ -142,8 +144,8 @@ KCD2S_TEST(web_key_text, czech_qwertz_direct_and_dead_keys_survive_translate_mes
   KCD2S_CHECK(caron_lower == L"\u011b\u0161\u010d\u0159\u017e\u010f\u0165\u0148\u013e");
   KCD2S_CHECK(caron_upper == L"\u011a\u0160\u010c\u0158\u017d\u010e\u0164\u0147\u013d");
 
-  // Acute dead key (plain VK_OEM_2) + y, a, i, e, u, l, r.
-  const UINT acute_letters[] = {'Y', 'A', 'I', 'E', 'U', 'L', 'R'};
+  // Acute dead key (plain VK_OEM_2) + y, a, i, e, o, u, l, r.
+  const UINT acute_letters[] = {'Y', 'A', 'I', 'E', 'O', 'U', 'L', 'R'};
   std::wstring acute_lower;
   std::wstring acute_upper;
   for (UINT vk : acute_letters) {
@@ -154,8 +156,8 @@ KCD2S_TEST(web_key_text, czech_qwertz_direct_and_dead_keys_survive_translate_mes
         press_after_translate_message(czech.handle, VK_OEM_2, false, false, false, dead).empty());
     acute_upper += press_after_translate_message(czech.handle, vk, true, false, false, dead);
   }
-  KCD2S_CHECK(acute_lower == L"\u00fd\u00e1\u00ed\u00e9\u00fa\u013a\u0155");
-  KCD2S_CHECK(acute_upper == L"\u00dd\u00c1\u00cd\u00c9\u00da\u0139\u0154");
+  KCD2S_CHECK(acute_lower == L"\u00fd\u00e1\u00ed\u00e9\u00f3\u00fa\u013a\u0155");
+  KCD2S_CHECK(acute_upper == L"\u00dd\u00c1\u00cd\u00c9\u00d3\u00da\u0139\u0154");
 
   // Ring dead key (Shift + VK_OEM_3 -> U+00B0) + u / U.
   KCD2S_CHECK(
@@ -194,6 +196,20 @@ KCD2S_TEST(web_key_text, czech_qwertz_direct_and_dead_keys_survive_translate_mes
   KCD2S_CHECK(press_after_translate_message(czech.handle, VK_RETURN, false, false, false, dead) ==
               L"\r");
   KCD2S_CHECK(dead == 0);
+  KCD2S_CHECK(
+      press_after_translate_message(czech.handle, VK_OEM_2, true, false, false, dead).empty());
+  KCD2S_CHECK(press_after_translate_message(czech.handle, VK_BACK, false, false, false, dead) ==
+              L"\b");
+  KCD2S_CHECK(dead == 0);
+  KCD2S_CHECK(
+      press_after_translate_message(czech.handle, VK_OEM_2, true, false, false, dead).empty());
+  KCD2S_CHECK(press_after_translate_message(czech.handle, VK_ESCAPE, false, false, false, dead) ==
+              L"\x1b");
+  KCD2S_CHECK(dead == 0);
+
+  // Fallback scan code is returned when the layout has no mapping for a key.
+  KCD2S_CHECK_EQ(key_text::scan_code_in(czech.handle, VK_NONAME, 0x55), 0x55u);
+  KCD2S_CHECK_EQ(key_text::scan_code_in(czech.handle, '2', 0), 0x03u);
 
   // Ctrl-only shortcuts produce no text.
   auto ctrl_c = key_state(false, false, false);
@@ -224,15 +240,34 @@ KCD2S_TEST(web_key_text, czech_qwerty_programmers_and_slovak_layouts) {
   KCD2S_CHECK(press_after_translate_message(programmers.handle, '2', false, false, true, dead) ==
               L"\u011b");
 
-  // Slovak QWERTZ: direct top row, o-circumflex, a-diaeresis, and AltGr + V -> '@'.
+  // Slovak QWERTZ: direct top row, bracket keys (u-acute, a-diaeresis, o-circumflex, n-caron),
+  // dead-key compositions (lowercase and uppercase), and AltGr + V -> '@'.
   ScopedLayout slovak(L"0000041B");
   KCD2S_CHECK(slovak.handle != nullptr);
-  KCD2S_CHECK(press_after_translate_message(slovak.handle, '2', false, false, false, dead) ==
-              L"\u013e");
-  KCD2S_CHECK(press_after_translate_message(slovak.handle, VK_OEM_1, false, false, false, dead) ==
-              L"\u00f4");
-  KCD2S_CHECK(press_after_translate_message(slovak.handle, VK_OEM_6, false, false, false, dead) ==
-              L"\u00e4");
+  const UINT slovak_direct[] = {'2', '3', '4',      '5',      '6',      '7',     '8',
+                                '9', '0', VK_OEM_4, VK_OEM_6, VK_OEM_1, VK_OEM_5};
+  std::wstring slovak_lower;
+  for (UINT vk : slovak_direct) {
+    slovak_lower += press_after_translate_message(slovak.handle, vk, false, false, false, dead);
+  }
+  KCD2S_CHECK(slovak_lower ==
+              L"\u013e\u0161\u010d\u0165\u017e\u00fd\u00e1\u00ed\u00e9\u00fa\u00e4\u00f4\u0148");
+  KCD2S_CHECK(
+      press_after_translate_message(slovak.handle, VK_OEM_8, true, false, false, dead).empty());
+  KCD2S_CHECK(press_after_translate_message(slovak.handle, 'E', false, false, false, dead) ==
+              L"\u011b");
+  KCD2S_CHECK(
+      press_after_translate_message(slovak.handle, VK_OEM_8, true, false, false, dead).empty());
+  KCD2S_CHECK(press_after_translate_message(slovak.handle, 'L', true, false, false, dead) ==
+              L"\u013d");
+  KCD2S_CHECK(
+      press_after_translate_message(slovak.handle, VK_OEM_8, false, false, false, dead).empty());
+  KCD2S_CHECK(press_after_translate_message(slovak.handle, 'R', false, false, false, dead) ==
+              L"\u0155");
+  KCD2S_CHECK(
+      press_after_translate_message(slovak.handle, VK_OEM_8, false, false, false, dead).empty());
+  KCD2S_CHECK(press_after_translate_message(slovak.handle, 'L', false, false, false, dead) ==
+              L"\u013a");
   KCD2S_CHECK(press_after_translate_message(slovak.handle, 'V', false, false, true, dead) == L"@");
 }
 
@@ -243,9 +278,32 @@ KCD2S_TEST(web_key_text, cef_osr_ime_commit_filter) {
   KCD2S_CHECK(key_text::needs_ime_commit_in_cef_osr(L'\u041b'));
 
   KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(wchar_t(0x08)));
+  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(wchar_t(0x0D)));
   KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(wchar_t(0x1B)));
-  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'\u011a'));
-  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'\u0161'));
-  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'\u010d'));
-  KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(L'a'));
+  const wchar_t direct_cz_sk[] = {
+      L'\u011a',  // E-caron uppercase
+      L'\u010d',  // c-caron (low byte 0x0D)
+      L'\u010f',  // d-caron
+      L'\u0148',  // n-caron
+      L'\u0159',  // r-caron
+      L'\u0161',  // s-caron
+      L'\u0165',  // t-caron
+      L'\u016f',  // u-ring
+      L'\u017e',  // z-caron
+      L'\u013e',  // l-caron
+      L'\u013a',  // l-acute
+      L'\u0155',  // r-acute
+      L'\u00e4',  // a-diaeresis
+      L'\u00f4',  // o-circumflex
+      L'\u00e1',  // a-acute
+      L'\u00e9',  // e-acute
+      L'\u00ed',  // i-acute
+      L'\u00f3',  // o-acute
+      L'\u00fa',  // u-acute
+      L'\u00fd',  // y-acute
+      L'a',
+  };
+  for (wchar_t ch : direct_cz_sk) {
+    KCD2S_CHECK(!key_text::needs_ime_commit_in_cef_osr(ch));
+  }
 }

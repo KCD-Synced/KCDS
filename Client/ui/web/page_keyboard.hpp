@@ -23,7 +23,8 @@ struct Key {
   unsigned scan_code = 0;
   bool extended = false;  // right Ctrl and Alt, the arrows, the keypad's Enter and slash, ...
   bool released = false;
-  bool alt = false;  // Alt is held (a system key)
+  bool repeat = false;  // held-key repeat rather than an initial press
+  bool alt = false;     // Alt is held (a system key)
 };
 
 // Called on the module's thread for every key while a page has the keyboard.
