@@ -202,6 +202,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
     SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.quiver_place TARGET test_runtime_quiver_place
+    SOURCES animation/quiver_place_test.cpp)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
