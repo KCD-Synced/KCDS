@@ -26,10 +26,14 @@ using SetPurpose = void(__fastcall*)(void*, std::uint32_t, std::uint32_t, std::u
 using PlayFile = void(__fastcall*)(void*, const char*, float, std::uint32_t, void*);
 SetPurpose set_purpose = nullptr;
 PlayFile play_file = nullptr;
+int switch_calls = 0;
+int play_calls = 0;
 void set_switch(void*, std::uint32_t, std::uint32_t, std::uint32_t) {
+  ++switch_calls;
 }
 
 void play_voice(void*, const char*, float, std::uint32_t, void*) {
+  ++play_calls;
 }
 void* proxy_slots[14] = {};
 void** proxy = proxy_slots;
