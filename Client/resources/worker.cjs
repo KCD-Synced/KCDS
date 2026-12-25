@@ -652,6 +652,8 @@ self.onmessage = ({ data }) => {
     runtime.hud.receiveStoryCutsceneSuppressed(data);
   } else if (data.op === 'hudHost') {
     runtime.hud.receiveHost(data);
+  } else if (data.op === 'hudShown') {
+    runtime.hud.receiveShown(data);
   } else if (data.op === 'localBody') {
     // The local player as its own game has it now (LocalPlayer's position, rotation, velocity,
     // gaze and vitals), streamed once a script read the local player.

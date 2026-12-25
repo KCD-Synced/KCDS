@@ -185,6 +185,18 @@ bool place_element_clip(void* element, const std::string& clip, const ClipPlace&
 bool element_clip_url(void* element, const std::string& clip, std::string& out);
 bool load_into_element_clip(void* element, const std::string& clip, const std::string& address);
 
+// Engine thread: how a game UI element's first instance and the clips of its movie down a path
+// of member names ({"bc", "mc_StatsContainer"}) are drawn now, read straight from the movie (no
+// request, no wait). False when the element is not loaded or does not show; otherwise `out` has
+// _root and then each clip of the path, and ends early at a clip that is not there. Alpha is 0
+// to 1.
+struct ClipLook {
+  bool visible = false;
+  double alpha = 0.0;
+};
+bool look_down(const char* element, const std::vector<std::string>& path,
+               std::vector<ClipLook>& out);
+
 // Network thread: sends the answers and the element events to the runtime of session.
 void pump(const void* session, const RuntimeSender& send);
 

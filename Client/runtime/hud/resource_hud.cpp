@@ -16,6 +16,7 @@
 #include "common_events.hpp"
 #include "knockout_clips.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "parts_shown.hpp"
 #include "speaker_name.hpp"
 
 namespace kcds::runtime::hud {
@@ -381,6 +382,59 @@ void set_screen(const std::map<std::string, double>& values) {
   }
 }
 
+// The HUD parts Hud.isShown tells of (parts_shown.hpp), by their clips' member names below the
+// HUD movie's _root (HUD.xml: Stats is bc.mc_StatsContainer.mc_StatsEle, Compass tc.compass).
+const std::vector<std::string> kPartPaths[parts_shown::kPartCount] = {
+    {},
+    {"bc", "mc_StatsContainer", "mc_StatsEle"},
+    {"tc", "compass"},
+};
+std::mutex parts_mutex;
+parts_shown::Report parts_report;  // parts_mutex held
+
+// Engine thread, every frame, after the held clips were set: how the game draws each part now.
+// Outside a world nothing is shown. About a dozen reads of the movie's display info, no request.
+void look_parts(bool in_world) {
+  parts_shown::Shown now{};
+  if (in_world) {
+    std::vector<native_ui::ClipLook> looks;
+    std::vector<parts_shown::ClipSeen> clips;
+    for (std::size_t part = 0; part < parts_shown::kPartCount; ++part) {
+      const bool element_shown = native_ui::look_down("hud", kPartPaths[part], looks);
+      clips.clear();
+      for (const native_ui::ClipLook& look : looks) {
+        clips.push_back(parts_shown::ClipSeen{look.visible, look.alpha});
+      }
+      now[part] = parts_shown::drawn(element_shown, clips, kPartPaths[part].size() + 1);
+    }
+  }
+  std::lock_guard<std::mutex> lock(parts_mutex);
+  parts_report.see(now);
+}
+
+// Sends the parts whose visibility changed, all of them to a new session (network thread).
+void pump_parts(bool new_session, const RuntimeSender& send) {
+  std::vector<parts_shown::Change> changes;
+  {
+    std::lock_guard<std::mutex> lock(parts_mutex);
+    if (new_session) {
+      parts_report.forget();
+    }
+    changes = parts_report.take();
+  }
+  for (const parts_shown::Change& change : changes) {
+    sdk::Value::Map message{{"op", sdk::Value(std::string("hudShown"))},
+                            {"part", sdk::Value(std::string(parts_shown::kPartNames[change.part]))},
+                            {"shown", sdk::Value(change.shown)}};
+    if (!send(sdk::Value(std::move(message)))) {
+      // Told again, all of them, on the next pump.
+      std::lock_guard<std::mutex> lock(parts_mutex);
+      parts_report.forget();
+      return;
+    }
+  }
+}
+
 // Sends the view camera when a resource wants it and it changed (network thread).
 void pump_camera(const RuntimeSender& send) {
   std::array<float, 13> camera;
@@ -506,7 +560,8 @@ bool handle_runtime_message(const sdk::Value& message) {
 }
 
 void pump(const void* session, const RuntimeSender& send, bool hud_ready, bool in_dialogue) {
-  if (session != reported_session) {
+  const bool new_session = session != reported_session;
+  if (new_session) {
     reported_session = session;
     reported_ready = false;
     reported_dialogue = false;
@@ -525,6 +580,7 @@ void pump(const void* session, const RuntimeSender& send, bool hud_ready, bool i
     trespass_allowed = false;
   }
   pump_camera(send);
+  pump_parts(new_session, send);
   if (hud_ready == reported_ready && in_dialogue == reported_dialogue) {
     return;
   }
@@ -608,6 +664,9 @@ bool install(const Natives& given) {
 
 void frame(bool in_world) {
   speaker_name::frame(in_world);
+  if (!in_world) {
+    look_parts(false);
+  }
   // The clips held last frame: one no longer held is given back.
   static std::set<std::string> held_before;
   std::vector<Call> calls;
@@ -690,6 +749,7 @@ void frame(bool in_world) {
   }
   keep_clips(held, release);
   set_screen(screen);
+  look_parts(true);
 }
 
 }  // namespace kcds::runtime::hud

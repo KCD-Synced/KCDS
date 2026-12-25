@@ -292,6 +292,18 @@ public static class Hud
     public static JsValue Rect(object? part) => Sdk.Call<JsValue>("ui", "Hud", "rect", part);
 
     /// <summary>
+    /// Whether the game draws a part of its own HUD now: 'hud' (the whole HUD), 'vitals' (the health
+    /// and stamina frame at the bottom) or 'compass'. The game hides its parts itself, such as for an
+    /// interaction's camera (picking a herb), and the adaptive HUD fades them out; a part hidden by a
+    /// resource (setHudPart) or the knocked-out view counts as hidden too. The game client looks every
+    /// frame and tells the changes, so this never waits for the game, unlike rect, and can be read as
+    /// often as you like; nativeHudShown tells each change. false outside a world. (Client only.)
+    /// </summary>
+    /// <param name="part">'hud', 'vitals' or 'compass'.</param>
+    /// <returns>boolean</returns>
+    public static bool IsShown(object? part) => Sdk.Call<bool>("ui", "Hud", "isShown", part);
+
+    /// <summary>
     /// Shows the game's 'perk used' notice. (Client only.)
     /// </summary>
     /// <param name="iconName">The perk icon.</param>

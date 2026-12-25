@@ -1009,6 +1009,17 @@
       "exampleLua": "-- client\nkcds.core.Events.on(\"nativeScreenClosed\", function(name)\n  if name == \"ApseMap\" then\n    print(\"the map closed\")\n  end\nend)",
       "exampleCs": "// client\nEvents.On(\"nativeScreenClosed\", (string name) =>\n{\n    if (name == \"ApseMap\")\n    {\n        Log.Info(\"the map closed\");\n    }\n});"
     },
+    "nativeHudShown": {
+      "summary": "The game showed or hid a part of its own HUD in this game: 'hud' (the whole HUD), 'vitals' (the health and stamina frame) or 'compass', as Hud.isShown reads it. The game hides its parts itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them out (told once faded out); a resource's setHudPart counts too. It is checked every frame and comes only on a change; on joining, each part already shown comes once.",
+      "args": [
+        ["part", "'hud', 'vitals' or 'compass'."],
+        ["shown", "true when the game draws it now."]
+      ],
+      "since": "1.3.3",
+      "example": "// client: your own needs bar comes and goes with the game's health and stamina frame\nconst bar = kcds.ui.Web.open('kcds://resources/my_hud/ui/needs.html', { width: 300, height: 20 });\nkcds.core.Events.on('nativeHudShown', (part, shown) => {\n  if (part !== 'vitals') {\n    return;\n  }\n  if (shown) {\n    kcds.ui.Web.show(bar);\n  } else {\n    kcds.ui.Web.hide(bar);\n  }\n});",
+      "exampleLua": "-- client: your own needs bar comes and goes with the game's health and stamina frame\nlocal bar = kcds.ui.Web.open(\"kcds://resources/my_hud/ui/needs.html\", { width = 300, height = 20 })\nkcds.core.Events.on(\"nativeHudShown\", function(part, shown)\n  if part ~= \"vitals\" then\n    return\n  end\n  if shown then\n    kcds.ui.Web.show(bar)\n  else\n    kcds.ui.Web.hide(bar)\n  end\nend)",
+      "exampleCs": "// client: your own needs bar comes and goes with the game's health and stamina frame\nvar bar = Web.Open(\"kcds://resources/my_hud/ui/needs.html\", new { width = 300, height = 20 });\nEvents.On(\"nativeHudShown\", (string part, bool shown) =>\n{\n    if (part != \"vitals\")\n    {\n        return;\n    }\n    if (shown)\n    {\n        Web.Show(bar);\n    }\n    else\n    {\n        Web.Hide(bar);\n    }\n});"
+    },
     "nativeMenuOpened": {
       "summary": "The game's Esc menu opened in this game. It is checked every frame, so it comes the frame the menu shows.",
       "args": [],
