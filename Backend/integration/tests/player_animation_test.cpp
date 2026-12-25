@@ -775,3 +775,40 @@ KCD2S_TEST(player_animation, talking_field_round_trip) {
   KCD2S_CHECK(!split_talking_field("Twhisper", style, rest));
   KCD2S_CHECK(!split_talking_field("Tneutral ", style, rest));
 }
+
+// Player.setExpression: the owner's expression follows the talking word, every client reads it
+// off and plays the fragment on the replica's face; the rest stays the shipped clip and props.
+KCD2S_TEST(player_animation, face_field_round_trip) {
+  std::string fragment;
+  std::string tags;
+  std::string rest;
+  KCD2S_CHECK(face_field("", "happy", "C1dance/wave.caf") == "C1dance/wave.caf");
+  KCD2S_CHECK(face_field("FE_Default", "", "") == "EFE_Default");
+  const std::string field = face_field("FE_Default", "happy", "C1dance/wave.caf");
+  KCD2S_CHECK(field == "EFE_Default|happy C1dance/wave.caf");
+  KCD2S_CHECK(split_face_field(field, fragment, tags, rest) && fragment == "FE_Default" &&
+              tags == "happy" && rest == "C1dance/wave.caf");
+  KCD2S_CHECK(split_face_field("EADLG_FA_Laugh", fragment, tags, rest) &&
+              fragment == "ADLG_FA_Laugh" && tags.empty() && rest.empty());
+  // Tags with a bar of their own keep it; a props field (R/L) or a clip word is no expression.
+  KCD2S_CHECK(split_face_field("EFE_Default|a|b", fragment, tags, rest) && tags == "a|b");
+  KCD2S_CHECK(split_face_field("R MSomething JRightHand", fragment, tags, rest) &&
+              fragment.empty() && rest == "R MSomething JRightHand");
+  // Text the server would not send is not written and not read.
+  KCD2S_CHECK(face_field("FE Default", "", "x") == "x");
+  KCD2S_CHECK(face_field("FE|Default", "", "x") == "x");
+  KCD2S_CHECK(!split_face_field("E", fragment, tags, rest));
+  KCD2S_CHECK(!split_face_field("EFE_Default|", fragment, tags, rest));
+  KCD2S_CHECK(!split_face_field("EFE_Default ", fragment, tags, rest));
+  KCD2S_CHECK(!split_face_field("E|happy", fragment, tags, rest));
+  // Read past the other marks of the whole field, as the owner's client writes it.
+  const std::string whole = speed_field(
+      "0.50:0:0.42",
+      upper_body_field(
+          true, talking_field("happy", face_field("FE_Default", "angry", "C1dance/wave.caf"))));
+  KCD2S_CHECK(face_of_animation_field(whole, fragment, tags) && fragment == "FE_Default" &&
+              tags == "angry");
+  KCD2S_CHECK(!face_of_animation_field("Thappy C1dance/wave.caf", fragment, tags) &&
+              fragment.empty());
+  KCD2S_CHECK(!face_of_animation_field("", fragment, tags));
+}

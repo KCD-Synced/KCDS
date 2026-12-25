@@ -2807,6 +2807,11 @@ class Host {
       const auto* shown = field(e, "shown");
       done = shown && shown->tag() == sdk::Tag::Bool &&
              server_.set_npc_name_shown(id, shown->as_bool());
+    } else if (op == "npcTether") {
+      // Npc.setTether: { id, tether }, a lead_rope.hpp Tether field's text, "" for none.
+      const auto* tether = field(e, "tether");
+      done =
+          tether && tether->tag() == sdk::Tag::Str && server_.set_npc_tether(id, tether->as_str());
     } else if (op == "npcNameInHud") {
       const auto* named = field(e, "named");
       done = named && named->tag() == sdk::Tag::Bool &&
@@ -4285,6 +4290,16 @@ class Host {
             server_.world().write(found->second, integration::HorseLeadAt, at);
             server_.world().write(found->second, integration::HorseLead,
                                   std::int64_t(std::floor(leader)));
+          }
+          continue;
+        }
+        if (op == "horseTether") {
+          // Horse.setTether: { id, tether }, a lead_rope.hpp Tether field's text, "" for none.
+          auto found = horses_.find(std::uint32_t(number(e, "id")));
+          const std::string tether = text(e, "tether");
+          if (found != horses_.end() &&
+              (tether.empty() || integration::tether_of(tether).has_value())) {
+            server_.world().write(found->second, integration::HorseTether, tether);
           }
           continue;
         }
@@ -6111,8 +6126,8 @@ class Host {
                    op == "npcHealth" || op == "npcNameplate" || op == "npcLocomotion" ||
                    op == "npcBrain" || op == "npcTargetable" || op == "npcAttackable" ||
                    op == "npcInteractable" || op == "npcNameShown" || op == "npcNameInHud" ||
-                   op == "npcLevelGuid" || op == "npcCarcassClosed" || op == "npcTalking" ||
-                   op == "npcFace" || op == "npcPin") {
+                   op == "npcTether" || op == "npcLevelGuid" || op == "npcCarcassClosed" ||
+                   op == "npcTalking" || op == "npcFace" || op == "npcPin") {
           npc_op(op, e);
         } else if (op == "horseSpawn") {
           // The resource host named the horse with an id the world reserved for it, so the same id
@@ -6182,6 +6197,8 @@ class Host {
           // Its pace is the game's own (Horse.speedScale).
           w.write(id, integration::HorseSpeedScale, -1.0f);
           w.write(id, integration::HorseLeadAt, std::string{});
+          // It is tied to no post (Horse.setTether).
+          w.write(id, integration::HorseTether, std::string{});
           std::cout << "HORSE resource spawn script=" << script_id << " network=" << id
                     << " pos=" << p.x << "," << p.y << "," << p.z << std::endl;
         } else if (op == "groundItemSpawn") {

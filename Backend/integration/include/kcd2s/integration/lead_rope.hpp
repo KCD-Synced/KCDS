@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -71,6 +72,70 @@ inline std::optional<LeadRope> lead_rope_of(const std::string& field) {
     return std::nullopt;
   }
   return rope;
+}
+
+// A rope tying a horse or an NPC (an animal) to a point in the world (Horse.setTether,
+// Npc.setTether): from a joint of its body to the point, drawn every frame by every client like a
+// lead rope. The NetworkHorse and NetworkNpc field `tether` carries it as text: "<the body's
+// joint>|<x>|<y>|<z>|<length in metres>" ("Jaw|512.40|-88.10|34.25|2.00"), the joint "" for the
+// head (a horse's bit), the whole field "" for none.
+struct Tether {
+  std::string at;
+  float x = 0;
+  float y = 0;
+  float z = 0;
+  float length = 2.0f;
+};
+
+// The farthest a tether's point lies from the world's origin, metres.
+inline constexpr float kTetherFarthest = 100000.0f;
+
+inline bool tether_fits(const Tether& tether) {
+  const auto coordinate = [](float v) {
+    return std::isfinite(v) && std::fabs(v) <= kTetherFarthest;
+  };
+  return (tether.at.empty() || lead_rope_joint_fits(tether.at)) && coordinate(tether.x) &&
+         coordinate(tether.y) && coordinate(tether.z) && tether.length >= kLeadRopeShortest &&
+         tether.length <= kLeadRopeLongest;
+}
+
+inline std::string tether_field(const Tether& tether) {
+  char text[128];
+  std::snprintf(text, sizeof(text), "|%.2f|%.2f|%.2f|%.2f", double(tether.x), double(tether.y),
+                double(tether.z), double(tether.length));
+  return tether.at + text;
+}
+
+// The tether of a field's text; nullopt for "" and for anything that does not fit.
+inline std::optional<Tether> tether_of(const std::string& field) {
+  std::size_t bars[4];
+  std::size_t from = 0;
+  for (std::size_t& bar : bars) {
+    bar = field.find('|', from);
+    if (bar == std::string::npos) {
+      return std::nullopt;
+    }
+    from = bar + 1;
+  }
+  if (field.find('|', from) != std::string::npos) {
+    return std::nullopt;
+  }
+  Tether tether;
+  tether.at = field.substr(0, bars[0]);
+  float* values[4] = {&tether.x, &tether.y, &tether.z, &tether.length};
+  for (int i = 0; i < 4; ++i) {
+    const std::size_t end_at = i < 3 ? bars[i + 1] : field.size();
+    const std::string number = field.substr(bars[i] + 1, end_at - bars[i] - 1);
+    char* end = nullptr;
+    *values[i] = std::strtof(number.c_str(), &end);
+    if (number.empty() || *end != '\0') {
+      return std::nullopt;
+    }
+  }
+  if (!tether_fits(tether)) {
+    return std::nullopt;
+  }
+  return tether;
 }
 
 }  // namespace kcd2s::integration

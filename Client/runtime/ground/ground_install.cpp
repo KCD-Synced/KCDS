@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <cstring>
 
+#include "../carry/carry_items.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
+#include "../dice/dice_table.hpp"
 #include "../inventory/kettles.hpp"
 #include "../ranged/landings.hpp"
 #include "ground_items.hpp"
@@ -74,15 +76,18 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
     return entity && kcds::runtime::props::entity::physicalize(
                          entity, kcds::runtime::props::entity::Physics::None, 0.0f);
   };
-  ground.shape = [](std::uint32_t id, const char* model, const char* fallback, float mass) -> int {
+  ground.shape = [](std::uint32_t id, const char* model, const char* fallback,
+                    const char* fallback_material, float mass) -> int {
     namespace prop = kcds::runtime::props::entity;
     void* entity = prop::by_id(id);
     if (!entity) {
       return 0;
     }
     std::string wanted = model ? model : "";
+    std::string material;
     if (wanted.empty() && prop::mesh_file(entity, 512).empty()) {
       wanted = fallback ? fallback : "";
+      material = fallback_material ? fallback_material : "";
     }
     if (wanted.empty()) {
       return 2;
@@ -90,6 +95,8 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
     if (!prop::show_mesh(entity, wanted)) {
       return 2;
     }
+    // A shield's drop model is a blank one, painted by its clothing's material.
+    prop::draw_with_material(entity, material);
     prop::physicalize(entity, prop::Physics::Rigid, mass);
     return 1;
   };
@@ -105,6 +112,14 @@ void install_ground(const kcds::runtime::book::Natives& natives) {
   ground.place_in_world = resolve_unique(
       "PlaceItemInWorld", "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 41 8B F8 48 8B 89 98 00 00 00");
   ground.lands_as_shot = &kcds::runtime::ranged::lands_as_shot;
+  ground.minigame_pieces = &kcds::runtime::dice::match_pieces;
+  // The local player's carry (local_combat_actor: the frame's actor, none between worlds).
+  ground.carry_holds = [](void* item) {
+    return kcds::runtime::carry::holds(local_combat_actor.load(), item);
+  };
+  ground.carry_take_over = [](void* item) {
+    kcds::runtime::carry::take_over(local_combat_actor.load(), item);
+  };
   ground.hide_entity = [](std::uint32_t id, bool hidden) {
     kcds::runtime::props::entity::hide(kcds::runtime::props::entity::by_id(id), hidden);
   };

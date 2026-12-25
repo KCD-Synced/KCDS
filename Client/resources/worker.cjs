@@ -593,6 +593,19 @@ self.onmessage = ({ data }) => {
     } catch (error) {
       send({ op: 'log', resource: 'host', text: `ground models: ${error.message}` });
     }
+  } else if (data.op === 'event' && data.name === 'kcds:groundDefaults') {
+    // The catalog's ground models of the classes the game lays with no mesh (shields), in parts
+    // (ground/ground_items.hpp GroundDefault); scripts never see the event.
+    try {
+      const part = JSON.parse(data.payload);
+      send({
+        op: 'groundDefaults',
+        first: part.first === true,
+        models: Array.isArray(part.models) ? part.models : [],
+      });
+    } catch (error) {
+      send({ op: 'log', resource: 'host', text: `ground defaults: ${error.message}` });
+    }
   } else if (data.op === 'event' && data.name === 'kcds:overheadText') {
     // Player.showOverheadText on the server: a label above a player's tag, drawn by
     // this game; scripts never see the event.
@@ -652,6 +665,8 @@ self.onmessage = ({ data }) => {
     runtime.hud.receiveStoryCutsceneSuppressed(data);
   } else if (data.op === 'hudHost') {
     runtime.hud.receiveHost(data);
+  } else if (data.op === 'hudShown') {
+    runtime.hud.receiveShown(data);
   } else if (data.op === 'localBody') {
     // The local player as its own game has it now (LocalPlayer's position, rotation, velocity,
     // gaze and vitals), streamed once a script read the local player.

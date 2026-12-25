@@ -343,7 +343,7 @@
       }
     },
     "setActions": {
-      "summary": "Names the holder's draw, pass and look keys, the game's own key hints while they sit at the table: `draw` (E) asks for a piece from the stack (deckDrawRequest), `pass` (Space) passes, checks or stands (deckPass), `look` (holding E) steps through the close looks at the hand and the table, as C does. Each is a text of up to 48 characters, or false for no such key. With a player, only theirs (whose turn it is, say), until the deck's are set again. At first there are 'Pass' and 'Look closer' keys and no draw key.",
+      "summary": "Names the holder's draw, pass and look keys, the game's own key hints while they sit at the table: `draw` (E) asks for a piece from the stack (deckDrawRequest), `pass` (Space) passes, checks or stands (deckPass), `look` (holding E) steps through the close looks at the hand and the table, as C does. Each is a text of up to 48 characters, or false for no such key. With a player, only theirs (whose turn it is, say), until the deck's are set again. At first there are a 'Pass' key and the game's own 'Examine' look key (in the player's language), and no draw key. A text starting with @ is a key of the game's localization ('@ui_hud_examine'), shown in the player's language.",
       "params": {
         "actions": "{ draw, pass, look }: any of them.",
         "player": "Optional: one player only."

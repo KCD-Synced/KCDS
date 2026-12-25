@@ -10,8 +10,11 @@
 // may be before it), or for a target that draws none (a helper entity such as a pillory's holder,
 // a position) an upright cylinder of the interaction's target radius and height standing on it:
 // what the game's own ray test first hits must lie in it (the ground under it does not count), or
-// with nothing solid ahead the ray must pass through it. Of several, the nearest shows. Engine
-// thread only, except take_fired.
+// with nothing solid ahead the ray must pass through it. Of several targets, the nearest shows,
+// one hint for each key and mode of its interactions. The press interactions on one of its keys,
+// with those of other targets aimed at on that key, are a choice on that hint
+// (interaction_menu.hpp): the mouse wheel moves the mark, the key's press uses the marked one.
+// Engine thread only, except take_fired.
 #pragma once
 
 #include <cstdint>

@@ -9,6 +9,7 @@
 #include "../npcs/npc_health.hpp"
 #include "../replicas/remote.hpp"
 #include "../riding/trample.hpp"
+#include "collision_source.hpp"
 #include "damage_reports.hpp"
 #include "held_harm.hpp"
 
@@ -86,6 +87,11 @@ void queue_player_damage(std::uint8_t* soul, float before, const void* packet) {
   std::memcpy(&attacker, bytes + 8, sizeof(attacker));
   if (!(before - after > 0.0f) || reason >= kcd2s::integration::kDamageReasons)
     return;
+  // A synced horse's trample: the game's scripted damage after it is the horse's collision.
+  const std::uint32_t trampled_by = trample_horse_of(reason, attacker);
+  if (trampled_by) {
+    reason = kcds::runtime::combat::kCollisionReason;
+  }
   kcd2s::integration::PlayerDamage damage;
   damage.amount = before - after;
   damage.reason = std::uint8_t(reason);
@@ -94,6 +100,12 @@ void queue_player_damage(std::uint8_t* soul, float before, const void* packet) {
     std::lock_guard<std::mutex> lock(combat_identity_mutex);
     if (auto it = remote_combat_souls.find(attacker); it != remote_combat_souls.end())
       damage.attacker = std::uint32_t(it->second);
+  }
+  // A collision names the horse it came from (the server gives the horse and its rider).
+  if (reason == kcds::runtime::combat::kCollisionReason) {
+    if (const std::uint32_t horse = trampled_by ? trampled_by : collision_horse_of(attacker)) {
+      damage.attacker = horse;
+    }
   }
   std::lock_guard<std::mutex> lock(player_damage_mutex);
   const auto receipt_sequence = ++damage_receipt_sequence;

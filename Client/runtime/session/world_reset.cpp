@@ -5,6 +5,7 @@
 
 #include "../animation/animation_capture.hpp"
 #include "../animation/animation_props.hpp"
+#include "../animation/feet_lock.hpp"
 #include "../animation/no_gravity.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/hand_targets.hpp"
@@ -63,6 +64,7 @@
 #include "../props/held_props.hpp"
 #include "../props/placed_props.hpp"
 #include "../prefabs/local_prefabs.hpp"
+#include "../prefabs/clip_volumes.hpp"
 #include "../prefabs/prefab_interiors.hpp"
 #include "../world/interior.hpp"
 #include "../collision/local_collision.hpp"
@@ -78,6 +80,7 @@
 #include "../props/placer.hpp"
 #include "../ranged/landings.hpp"
 #include "../replicas/remote.hpp"
+#include "../replicas/remote_lifecycle.hpp"
 #include "../riding/lead_rope.hpp"
 #include "../riding/native_horses.hpp"
 #include "../seats/seat_collisions.hpp"
@@ -109,6 +112,9 @@ namespace kcds::game_client {
 // Drops this world's replicas and per-world state: the server sent another world, or the player
 // leaves the world back to the main menu.
 void reset_world_replicas(void* entity_system) {
+  // Cleanup can reenter the game through the HUD and actor callbacks.
+  multiplayer_world_ready.store(false);
+  game_in_dialogue.store(false);
   // The client resources' blips stay, drawn again in the next world.
   kcds::runtime::markers::own_blips_dropped();
   // Retire observers before cleanup can reenter restriction hooks on a dying body.
@@ -117,6 +123,7 @@ void reset_world_replicas(void* entity_system) {
     remote.wake_scope.reset();
     remote.wake_presentation_held = false;
   }
+  kcds::runtime::dialogue::reset();
   reset_player_command_binding();
   discard_held_hits("world reset");
   discard_player_damage("world reset");
@@ -148,7 +155,6 @@ void reset_world_replicas(void* entity_system) {
   replica_contacts.clear();
   native_attack_started.clear();
   pending_perfect_blocks.clear();
-  multiplayer_world_ready.store(false);
   kcds::runtime::branding::watermark::set_in_world(false);
   kcds::runtime::props::reset();
   kcds::runtime::physical_props::players::reset();
@@ -166,6 +172,8 @@ void reset_world_replicas(void* entity_system) {
   // First person and the mode allowed again.
   kcds::runtime::camera::third_person::reset();
   kcds::runtime::pose_animation::clip_in_place::reset();
+  // The game's feet lock as it was (animation/feet_lock.hpp).
+  kcds::runtime::animation::feet_lock::reset();
   // The cuffs come off; the server cuffs the player again in the next world.
   kcds::runtime::input::cuffs::set_cuffed(false);
   // So does a freeze.
@@ -177,8 +185,6 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::world::trespass::set_allowed(false);
   kcds::runtime::input::interaction_rules::set_allowed(0, console_slot ? *console_slot : nullptr,
                                                        false);
-  // A server conversation ends with the world; the server knows.
-  kcds::runtime::dialogue::reset();
   // So does a vendor's screen; the server knows.
   kcds::runtime::vendors::reset(false);
   // And the world interactions; the server gives them again in the next world.
@@ -200,6 +206,7 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::props::placed::reset();
   kcds::runtime::prefabs::local::reset();
   kcds::runtime::prefabs::interiors::reset();
+  kcds::runtime::prefabs::clip_volumes::reset();
   kcds::runtime::world::interior::reset();
   kcds::runtime::collision::local::reset();
   kcds::runtime::props::local::reset();
@@ -237,7 +244,12 @@ void reset_world_replicas(void* entity_system) {
   clear_native_npcs(entity_system);
   kcds::runtime::npcs::local::clear(entity_system);
   for (const auto& [id, remote] : remotes) {
-    if (entity_system && get_entity(entity_system, remote.engine_id)) {
+    const bool live = entity_system && get_entity(entity_system, remote.engine_id) == remote.entity;
+    if (live) {
+      silence_remote_ui_state_listener(remote.actor, local_combat_actor.load());
+    }
+    // As on a return to the menu, let native level unload retire bodies still in use.
+    if (live && prepare_replica_retirement(remote)) {
       // As a single replica's removal does: the game's own handler of a removed player would
       // unbind the local player from the game UI, and the level switch that follows (a trip to
       // another map) read the unbound player and crashed.
@@ -263,6 +275,7 @@ void reset_world_replicas(void* entity_system) {
     remote_combat_souls.clear();
     remote_combat_movements.clear();
     remote_combat_entities.clear();
+    remote_ui_blocking.clear();
     ignored_health_writes.clear();
     physical_contact_listeners.clear();
     pending_sync_hits.clear();

@@ -25,6 +25,9 @@
 //                     conversations
 //                     { op: "camera", m: [12], fov } the view camera whenever it changes, once
 //                     wanted, and { op: "camera" } without one outside a world
+//                     { op: "hudShown", part, shown } whether the game draws a part of its HUD
+//                     ('hud', 'vitals', 'compass'), when it changes and every part to a new
+//                     session (parts_shown.hpp)
 #pragma once
 
 #include <functional>

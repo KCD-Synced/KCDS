@@ -47,6 +47,10 @@ void install_weapons() {
       "TorchToggle",
       "48 89 5C 24 08 57 48 83 EC 20 48 8B 41 10 48 8B F9 33 D2 48 8B 98 90 09 00 00 48 8B CB "
       "48 8B 03 FF 90 98 02 00 00 84 C0 75 36 48 8B 03 B2 0B 48");
+  set.torch_draw = resolve_unique(
+      "TorchDraw",
+      "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 55 41 56 41 57 48 8B EC 48 83 EC 40 48 83 B9 "
+      "D0 09 00 00 00 40 8A FA 48 8B D9 0F 84 ?? ?? ?? ?? E8");
   set.is_torch = resolve_unique(
       "IsTorchItem",
       "48 89 5C 24 08 57 48 83 EC 20 BB 01 00 00 00 48 8B F9 8B D3 E8 ?? ?? ?? ?? 84 C0 74 27 48 "
@@ -56,6 +60,20 @@ void install_weapons() {
       "QamSlotRun",
       "48 89 5C 24 10 48 89 6C 24 18 56 57 41 56 48 81 EC 80 00 00 00 48 8B DA 48 8B F9 48 8B 09 "
       "BA 05 00 00 00 41 8A E9 4D 8B F0 E8");
+  // The hand helper (actor + 0xa58): its answer to the hands' usage, its torch light's update
+  // and the light put out (torch_crouch.hpp).
+  set.hands_usage = resolve_unique(
+      "HandsUsageChanged",
+      "48 89 5C 24 08 57 48 83 EC 20 41 8A F8 48 8B D9 85 D2 74 ?? 83 EA 01 74 ?? 83 EA 01 74 ?? "
+      "83 FA 01 75 ?? BA 03 00 00 00");
+  set.torch_light_update = resolve_unique(
+      "TorchLightUpdate",
+      "48 89 5C 24 18 55 56 57 48 83 EC 20 48 8B 05 ?? ?? ?? ?? 48 8B D9 48 39 41 58 75 ?? 48 8B "
+      "49 20 48 8B 01 FF 90 F8 05 00 00 41 B8 01 00 00 00");
+  set.torch_light_off = resolve_unique(
+      "TorchLightOff",
+      "40 53 56 57 48 83 EC 20 C6 41 2C 00 48 8D 54 24 48 48 8B 3D ?? ?? ?? ?? 48 8B 35 ?? ?? ?? "
+      "?? 48 89 4C 24 48 48 83 C6 08");
   set.log = log;
   kcds::runtime::weapons::set::install(set);
   // Shots with bows and crossbows: every client fires the same projectile.

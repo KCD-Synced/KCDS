@@ -29,10 +29,15 @@ public static class World
     /// by its mesh, or at a position. A player aiming at it within `radius` metres sees the hint, and
     /// using it runs your handler. It returns an object with setEnabled, setText, setPlayers, where
     /// null means everyone, and remove. A resource's interactions end when it stops. Several on one
-    /// target show together, one per key, as the game shows "E talk, R pickpocket" on its people. A
-    /// player's game gets at most 255 of the interactions they can see: when there are more, the 255
-    /// nearest to them, picked again every second as they move (one on a level entity, whose place the
-    /// server does not know, comes after those whose place it knows). (Server only.)
+    /// target show together, one per key, as the game shows "E talk, R pickpocket" on its people. Press
+    /// interactions that meet on one key, on that target or on another the player aims at with it, show
+    /// as a choice on the key's hint, as an ActionMenu does: "Load · [Unload] · Lock", the mouse wheel
+    /// moves the mark and the key's press uses the marked one, at most 6, that target's first, then in
+    /// the order they were added. A hold interaction keeps a hint of its own, and an ActionHint of a
+    /// client resource on the same key takes the key instead. A player's game gets at most 255 of the
+    /// interactions they can see: when there are more, the 255 nearest to them, picked again every
+    /// second as they move (one on a level entity, whose place the server does not know, comes after
+    /// those whose place it knows). (Server only.)
     /// </summary>
     /// <param name="options">`entity`, a level entity's name, a Player, an Npc, a Horse, a Prop or a Cart (its body: the hint shows beside the cart's own), or `position`; `text`, one line; `radius`, metres, default 2; `key`, an ActionHint key, default 'primary_action', where 'script_action' is KCDS's free key, U; `mode`, 'press' or 'hold', with `holdDuration`, seconds, default 1; `targetRadius` and `targetHeight`, the aimed cylinder for targets with no box, default 0.6 and 1.8.</param>
     /// <param name="handler">(player, interaction) =&gt; void, run when a player uses it.</param>
@@ -5087,7 +5092,8 @@ public partial class SiegeLadder : Kcds.Players.Entity
     }
 
     /// <summary>
-    /// Whether players can push or raise it, true by default. You can assign to it. (Server only.)
+    /// Whether players can push or raise it, true by default. While it is false their game does not
+    /// offer the push or the raise at all; the climb stays. You can assign to it. (Server only.)
     /// </summary>
     public bool Usable
     {
@@ -5130,7 +5136,8 @@ public partial class SiegeLadder : Kcds.Players.Entity
     public void Repair() => CallMember("repair");
 
     /// <summary>
-    /// Removes the ladder, firing siegeLadderDestroy. (Server only.)
+    /// Removes the ladder, firing siegeLadderDestroy. A player climbing it is let go; one the game
+    /// loses at the world's origin is put at its foot. (Server only.)
     /// </summary>
     /// <returns>void</returns>
     public void Destroy() => CallMember("destroy");
@@ -6043,16 +6050,16 @@ public static class Dice
 /// world, pieces that stand on its cells and move between them, seats with a turn order, bets and
 /// save/load. You write the game's rules; the table does the rest. Every player of the table's
 /// dimension sees the pieces (they are props), and a player who joins later sees the board as it
-/// is. Near a free seat a player gets a 'Sit down' hint (U); seated, they point at a cell with the
-/// crosshair, or, with a camera shot of the table's or their seat's own, with the mouse pointer
-/// over the board as the game's dice players do, and click with mouse 1 or Enter; the arrow keys
-/// move the pointed cell as the player sees the board. The game's combat actions are held off while
-/// seated. The table's controls: { pointer: 'cursor' | 'crosshair' | 'keys', block: [game action
-/// names] } choose otherwise. Their game only sends the request: picking a piece raises
-/// tabletopPieceSelect and a move tabletopMoveRequest, which your handlers may refuse, and only
-/// then does the server move the piece. A player who stands up or leaves during a game forfeits it.
-/// Rows run along the table's y axis and columns along its x axis, both from 0. A resource's tables
-/// go when it stops. (Server only.)
+/// is. Near a free seat a player gets the game's 'Sit' hint (U), in their language; seated, they
+/// point at a cell with the crosshair, or, with a camera shot of the table's or their seat's own,
+/// with the mouse pointer over the board as the game's dice players do, and click with mouse 1 or
+/// Enter; the arrow keys move the pointed cell as the player sees the board. The game's combat
+/// actions are held off while seated. The table's controls: { pointer: 'cursor' | 'crosshair' |
+/// 'keys', block: [game action names] } choose otherwise. Their game only sends the request:
+/// picking a piece raises tabletopPieceSelect and a move tabletopMoveRequest, which your handlers
+/// may refuse, and only then does the server move the piece. A player who stands up or leaves
+/// during a game forfeits it. Rows run along the table's y axis and columns along its x axis, both
+/// from 0. A resource's tables go when it stops. (Server only.)
 /// </summary>
 public partial class Tabletop : JsObject
 {
@@ -6745,7 +6752,9 @@ public partial class TabletopDeck : JsObject
     /// checks or stands (deckPass), `look` (holding E) steps through the close looks at the hand and
     /// the table, as C does. Each is a text of up to 48 characters, or false for no such key. With a
     /// player, only theirs (whose turn it is, say), until the deck's are set again. At first there are
-    /// 'Pass' and 'Look closer' keys and no draw key. (Server only.)
+    /// a 'Pass' key and the game's own 'Examine' look key (in the player's language), and no draw key.
+    /// A text starting with @ is a key of the game's localization ('@ui_hud_examine'), shown in the
+    /// player's language. (Server only.)
     /// </summary>
     /// <param name="actions">{ draw, pass, look }: any of them.</param>
     /// <param name="player">Optional: one player only.</param>

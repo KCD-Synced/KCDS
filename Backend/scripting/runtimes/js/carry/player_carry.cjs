@@ -163,6 +163,12 @@ class Carries {
     // player -> the item their client reported let go of, which its reports may still name for
     // a moment
     this.letGo = new WeakMap();
+    // player -> { item, at }: a ground item they were told to take up went (a script destroyed
+    // it) before their client took it up
+    this.withdrawn = new WeakMap();
+    // player -> the item their client took up after it went, which it is told to let go of and
+    // which is not laid again
+    this.dropping = new WeakMap();
   }
 
   heldItem(player) {
@@ -188,6 +194,7 @@ class Carries {
     if (!this.canCarry(player)) {
       return false;
     }
+    this.clearExpiredPending(player, carriedName(carryable.item));
     this.host.bridge.send({
       op: 'carryOrder',
       id: player.id,
@@ -224,6 +231,7 @@ class Carries {
     if (ask && !this.host.emit('playerCarryingItem', player, name, stack)) {
       return false;
     }
+    this.clearExpiredPending(player, name);
     this.pending.set(stack.id, { player, at: Date.now() });
     this.host.bridge.send({
       op: 'carryOrder',
@@ -232,6 +240,23 @@ class Carries {
       stack: stack.id,
     });
     return true;
+  }
+
+  // Clears reservations for `player` whose time ran out and whose ground item is gone or of the
+  // same kind as `item`, so a newer order for that kind supersedes them. An expired reservation
+  // of another kind stays, for the client may still confirm it late.
+  clearExpiredPending(player, item) {
+    const now = Date.now();
+    for (const [id, taking] of this.pending) {
+      const stack = this.host.groundItems.stacks.get(id);
+      if (
+        taking.player === player &&
+        now - taking.at >= PENDING_MS &&
+        (!stack || stack.klass.name === item)
+      ) {
+        this.pending.delete(id);
+      }
+    }
   }
 
   // Player.dropHeldItem.
@@ -259,6 +284,30 @@ class Carries {
     this.letGo.delete(player);
     const before = this.carried.get(player) ?? null;
     if (before === item) {
+      return;
+    }
+    // The item of a ground item that went while the client took it up: it is let go of at once
+    // and goes, without the events of a carry.
+    if (!item && before && this.dropping.get(player) === before) {
+      this.dropping.delete(player);
+      this.carried.delete(player);
+      return;
+    }
+    // A ground item of this kind the player was told to take up after the withdrawn one is the
+    // one they carry now, so the withdrawn mark is stale.
+    if (
+      item &&
+      !before &&
+      this.withdrawn.has(player) &&
+      this.takenStack(player, item, { activeOnly: true })
+    ) {
+      this.withdrawn.delete(player);
+    }
+    if (item && !before && this.wasWithdrawn(player, item)) {
+      this.withdrawn.delete(player);
+      this.carried.set(player, item);
+      this.dropping.set(player, item);
+      this.host.bridge.send({ op: 'carryOrder', id: player.id, kind: CARRY_ORDER.letGo });
       return;
     }
     if (item) {
@@ -291,6 +340,11 @@ class Carries {
     }
     this.carried.delete(player);
     this.letGo.set(player, before);
+    if (this.dropping.get(player) === before) {
+      // A ground item that went while it was taken up: it is not laid again.
+      this.dropping.delete(player);
+      return;
+    }
     let prop = null;
     const at = position ? vector(position) : null;
     const where = player.position;
@@ -311,9 +365,20 @@ class Carries {
     }
   }
 
-  // A ground item went.
-  stackGone(id) {
-    this.pending.delete(id);
+  // A ground item went. One a player's client was told to take up and has not reported carrying
+  // went from under it (a script destroyed it): if the client takes it up all the same, the item
+  // goes again from the arms, so that it does not come back into the world when put down.
+  stackGone(stack) {
+    const taking = this.pending.get(stack.id);
+    this.pending.delete(stack.id);
+    if (taking && Date.now() - taking.at < PENDING_MS) {
+      this.withdrawn.set(taking.player, { item: stack.klass.name, at: Date.now() });
+    }
+  }
+
+  wasWithdrawn(player, item) {
+    const withdrawn = this.withdrawn.get(player);
+    return Boolean(withdrawn && withdrawn.item === item && Date.now() - withdrawn.at < PENDING_MS);
   }
 
   canCarry(player) {
@@ -340,11 +405,19 @@ class Carries {
     return this.host.groundItems.stacks.get(item.id) === item;
   }
 
-  // The ground item the player was told to take up, if it is of the item they carry now.
-  takenStack(player, item) {
+  // The ground item the player was told to take up, if it is of the item they carry now. A
+  // reservation past its time still names the item a late confirmation takes up, so it only is
+  // skipped when `activeOnly` is set.
+  takenStack(player, item, { activeOnly = false } = {}) {
+    const now = Date.now();
     for (const [id, taking] of this.pending) {
       const stack = this.host.groundItems.stacks.get(id);
-      if (taking.player === player && stack && stack.klass.name === item) {
+      if (
+        taking.player === player &&
+        (!activeOnly || now - taking.at < PENDING_MS) &&
+        stack &&
+        stack.klass.name === item
+      ) {
         return stack;
       }
     }

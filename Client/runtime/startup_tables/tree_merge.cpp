@@ -235,6 +235,11 @@ bool has_named_child(const Node& node) {
   });
 }
 
+bool has_element_child(const Node& node) {
+  return std::any_of(node.children.begin(), node.children.end(),
+                     [](const Node& child) { return child.element; });
+}
+
 void add_child(Node& parent, const Node& child) {
   if (parent.self_closing) {
     parent.self_closing = false;
@@ -283,7 +288,7 @@ void merge_children(Node& into, const Node& from) {
       add_child(into, patch);
       continue;
     }
-    if (has_named_child(patch) || patch.children.empty()) {
+    if (has_named_child(patch) || !has_element_child(patch)) {
       merge_attributes(*same, patch);
       merge_children(*same, patch);
     } else {

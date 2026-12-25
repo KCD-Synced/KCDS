@@ -9,6 +9,7 @@
 
 #include "../props/prop_entity.hpp"
 #include "MinHook.h"
+#include "alchemy_table.hpp"
 
 namespace kcds::runtime::smart_objects {
 namespace {
@@ -39,6 +40,8 @@ constexpr std::size_t kBrushRecordSize = 112;
 constexpr std::size_t kBrushRecordFlags = 16;
 constexpr std::uint32_t kUnreadFlags = 0xFFFFFFFFu;
 constexpr std::uint32_t kFurnitureFlags = 0x40000008u;  // casts shadows
+// The entity class a blueprint's chair is (its furniture, as a bench's is a brush).
+constexpr char kFurnitureEntityClass[] = "Chair";
 // CEntity: its id.
 constexpr std::size_t kEntityId = 12;
 // A point with nothing to draw (a BasicEntity draws the default pyramid).
@@ -197,6 +200,19 @@ bool mend_brush_flags(void* instance) {
   return mended;
 }
 
+// The entities an instance was built of.
+std::vector<void*> entities_of(void* instance) {
+  const auto* ids = read<const std::uint32_t*>(instance, kInstanceEntities);
+  const std::size_t count = count_of(instance, kInstanceEntities, sizeof(std::uint32_t));
+  std::vector<void*> entities;
+  for (std::size_t i = 0; ids && i < count && i < 1024; ++i) {
+    if (void* entity = props::entity::by_id(ids[i])) {
+      entities.push_back(entity);
+    }
+  }
+  return entities;
+}
+
 // The RTTI name of an object's class ("" when it has none).
 const char* rtti_name(void* object) {
   void** vtable = *static_cast<void***>(object);
@@ -229,6 +245,31 @@ std::size_t hide_brushes(void* instance) {
     }
     (*static_cast<BrushDephysicalize**>(node))[kBrushDephysicalize](node, false);
     (*static_cast<BrushHide**>(node))[kBrushHide](node, true);
+    ++hidden;
+  }
+  return hidden;
+}
+
+// Hides the instance's furniture entities and takes their physics: a chair blueprint
+// (Prefabs/Chair/chair_low.xml) holds its chair as an entity of the class Chair (object_Model
+// chair_rustic_b), not a brush, and a model of the script's own showed that chair inside it. The
+// number hidden.
+std::size_t hide_furniture_entities(void* instance) {
+  if (!natives.entity_system) {
+    return 0;
+  }
+  using GetEntity = void*(__fastcall*)(void*, std::uint32_t);
+  const auto* ids = read<const std::uint32_t*>(instance, kInstanceEntities);
+  const std::size_t count = count_of(instance, kInstanceEntities, sizeof(std::uint32_t));
+  std::size_t hidden = 0;
+  for (std::size_t i = 0; ids && i < count && i < 1024; ++i) {
+    void* entity =
+        (*static_cast<GetEntity**>(natives.entity_system))[14](natives.entity_system, ids[i]);
+    if (!entity || !props::entity::is_of_class(entity, kFurnitureEntityClass)) {
+      continue;
+    }
+    props::entity::physicalize(entity, props::entity::Physics::None, 0.0f);
+    props::entity::hide(entity, true);
     ++hidden;
   }
   return hidden;
@@ -281,11 +322,14 @@ void place(const SmartObjectOrder& order) {
   if (entity) {
     placed[order.id] = Placed{anchor, anchor_id};
   }
+  if (instance && alchemy_table::complete(entities_of(instance)) && log_line) {
+    log_line("SMARTOBJECT %u an alchemy table's missing parts were added", order.id);
+  }
   // Without its furniture: its brushes (the bed, the bench) hidden and without physics, so the
   // interaction serves a model of the script's own.
   std::size_t hidden = 0;
   if (instance && !order.furniture) {
-    hidden = hide_brushes(instance);
+    hidden = hide_brushes(instance) + hide_furniture_entities(instance);
   }
   // The keys its entities have (entity slot 2), which every client should share. A key is the
   // entity's GUID, so it names the entity's place: a corrected entity the build placed again by

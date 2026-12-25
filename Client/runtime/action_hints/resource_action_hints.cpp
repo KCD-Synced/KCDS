@@ -6,10 +6,12 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -20,14 +22,22 @@
 
 #include "../branding/runtime_branding.hpp"
 #include "../input/resource_input.hpp"
+#include "../keybinds/bound_keys.hpp"
 #include "../keybinds/keybind_screen.hpp"
 #include "../npcs/npc_health.hpp"
+#include "held_map_keys.hpp"
 #include "hint_width.hpp"
 
 namespace kcds::runtime::action_hints {
 namespace {
 
 namespace sdk = kcd2s::sdk;
+
+// Hud.setNpcNameRange: the HUD names a person the player looks at only this close (metres), so
+// a name is learnt up close; 0 for the game's own reach. The prompts stay at the game's reach.
+std::atomic<float> npc_name_range{0.0f};
+const void* npc_name_range_owner = nullptr;
+bool (*person_distance)(unsigned entity, float* metres) = nullptr;
 
 // The game control behind each hint key: the superaction's action and action map that are
 // active while the player walks around (Libs/Config/keybindSuperactions.xml). script_action is
@@ -51,6 +61,9 @@ constexpr Control kControls[] = {
     {"companion_interaction", "interaction", "use_horse", 0, "call", "call"},
     {"distract", "crouch", "distract_init"},
     {"jump", "movement", "jump"},
+    // W: the stand-up from a placed seat (Client/resources/placed_seats.cjs), as the game's own
+    // seats show their "Stand up" on it.
+    {"move_forward", "movement", "moveforward"},
     {"script_action", "haste", "haste_keyu", 0x16},
     // Only the game's mouse-wheel icon: the dialog's scroll, which the game binds to the wheel and
     // whose map is not active out in the world, so a hint on it never fires.
@@ -85,6 +98,12 @@ constexpr Alias kAliases[] = {
 
 // The hint key that only shows the mouse wheel's icon.
 constexpr char kWheelKey[] = "mouse_wheel";
+
+// The hint keys whose game actions are in the action map "player" (its includes "interaction",
+// "movement", "draw_holster_torch"; Libs/Config/defaultProfile.xml), each also the name of its
+// superaction in the key bindings: while that map is off their keys are read from the keyboard.
+constexpr const char* kPlayerMapKeys[] = {"primary_action", "attack_special", "torch",
+                                          "companion_interaction", "jump"};
 
 // A key binding action of a resource (Keybinds, keybinds/keybind_screen.hpp), named
 // kcds_a_<resource>__<id>: its control is its own action on the KCDS action map, which the HUD
@@ -140,6 +159,8 @@ bool control_action(const Control& control, const char* action) {
 bool script_key_down = false;
 // Each key binding action hint's keys at the last frame (engine thread).
 std::map<std::string, bool> keybind_down;
+// The hint controls' keys while the action map "player" is off (poll_player_map_keys).
+HeldMapKeys player_map_keys;
 
 // One physical press of a control raises several of the game's actions, its own and its aliases'
 // (use, use_other and the others on E), each as a press: a hint fired three times for
@@ -519,7 +540,14 @@ void show(void* self, const std::vector<void*>& game_hints, unsigned flags) {
   // The listener's third argument is the entity the player looks at: the HUD names it in its
   // corner (the movie's SetActionHints, EntityName). An NPC whose name a script hid is passed as
   // none, so no name is drawn; its prompts stay.
-  const unsigned focused = npcs::health::name_shown_of_entity(flags) ? flags : 0;
+  unsigned focused = npcs::health::name_shown_of_entity(flags) ? flags : 0;
+  // A person further than Hud.setNpcNameRange is passed as none as well.
+  const float range = npc_name_range.load();
+  float metres = 0.0f;
+  if (focused && range > 0.0f && person_distance && person_distance(focused, &metres) &&
+      metres > range) {
+    focused = 0;
+  }
   in_listener = true;
   original_listener(self, &list, focused);
   in_listener = false;
@@ -596,6 +624,7 @@ bool install(const Natives& natives, Logger logger) {
   construct_hint = reinterpret_cast<HintConstructor>(natives.hint_constructor);
   assign_string = natives.string_assign;
   menu_open = natives.menu_open;
+  person_distance = natives.person_distance;
   if (!natives.hud_hints_listener || !construct_hint || !assign_string) {
     return false;
   }
@@ -614,7 +643,23 @@ bool install(const Natives& natives, Logger logger) {
 }
 
 bool handle_runtime_message(const sdk::Value& message) {
-  if (kcd2s::integration::script_operation(message) != "actionHints") {
+  const auto operation = kcd2s::integration::script_operation(message);
+  if (operation == "hudNpcNameRange") {
+    const sdk::Value* range = kcd2s::integration::script_field(message, "range");
+    double metres = 0.0;  // null: the game's reach
+    if (range && range->tag() == sdk::Tag::Double) {
+      metres = range->as_double();
+    } else if (range && range->tag() == sdk::Tag::Int) {
+      metres = static_cast<double>(range->as_int());
+    }
+    npc_name_range.store(metres > 0.0 ? static_cast<float>(metres) : 0.0f);
+    if (log_line) {
+      log_line("ACTIONHINT people named within %.2f m (0: the game's reach)",
+               npc_name_range.load());
+    }
+    return true;
+  }
+  if (operation != "actionHints") {
     return false;
   }
   std::vector<Shown> next;
@@ -765,16 +810,75 @@ void poll_keybind_keys() {
   }
 }
 
-void frame(bool in_world, bool keys_open) {
+// While the action map "player" is off (a request with lockRotation) the game's presses of E, X
+// and the others never reach the player input: the keys the player bound to them are read here and
+// their presses and releases go to the hints (action_hints/held_map_keys.hpp). A game action a
+// resource holds off (Controls.blockAction, Controls.disable) stays off for its hint too, as in the
+// player input. The game's own actions on those keys stay off with the map.
+void poll_player_map_keys(bool held, bool keys_open) {
+  std::map<std::string, bool> now;
+  // The keys whose action is held off now: their physical state is still tracked, but it reaches
+  // no hint, and a press or hold already begun on them is dropped without firing.
+  std::set<std::string> blocked;
+  if (held) {
+    const bool open = keys_open && !kcds::runtime::input::controls_disabled();
+    for (const char* key : kPlayerMapKeys) {
+      const Control* control = control_for(key);
+      if (!open || !control || kcds::runtime::input::action_disabled(control->action)) {
+        blocked.insert(key);
+      }
+      bool down = false;
+      for (const std::string& input : kcds::runtime::keybinds::screen::game_inputs(key)) {
+        const int virtual_key = kcds::runtime::keybinds::virtual_key_of(input);
+        down = down || (virtual_key != 0 && (GetAsyncKeyState(virtual_key) & 0x8000) != 0);
+      }
+      now[key] = down;
+    }
+  }
+  for (const std::string& key : blocked) {
+    presses.erase(key);
+    if (holds.erase(key) != 0) {
+      set_ring(key, 0);
+    }
+  }
+  const bool was_active = player_map_keys.active();
+  for (const HeldKeyEdge& edge : player_map_keys.poll(held, now)) {
+    const Control* control = control_for(edge.key);
+    if (control && blocked.count(edge.key) == 0) {
+      if (log_line && edge.down) {
+        log_line("ACTION HINT %s read from the keyboard: the player action map is off",
+                 edge.key.c_str());
+      }
+      on_player_action(control->action, edge.down ? 1 : 2);
+    }
+  }
+  if (log_line && was_active != player_map_keys.active()) {
+    log_line("ACTION HINT keys %s", player_map_keys.active()
+                                        ? "read from the keyboard: the player action map is off"
+                                        : "back to the game: the player action map is on");
+  }
+  // A key held when the map came back on: its next press from the game is a press again, and a
+  // hold it began rings no more.
+  for (const std::string& key : player_map_keys.forgotten()) {
+    presses.erase(key);
+    if (holds.erase(key) != 0) {
+      set_ring(key, 0);
+    }
+  }
+}
+
+void frame(bool in_world, bool keys_open, bool player_map_held) {
   if (!in_world) {
     holds.clear();
     presses.clear();
     script_key_down = false;
     keybind_down.clear();
+    player_map_keys.poll(false, {});
     return;
   }
   poll_script_key(keys_open);
   poll_keybind_keys();
+  poll_player_map_keys(player_map_held, keys_open);
   // A long hint text is shown whole, not cut before its key.
   tick_hint_width(log_line);
   bool changed = false;
@@ -933,6 +1037,13 @@ void pump(const void* session, const RuntimeSender& send) {
   sdk::Value::Map message{{"op", sdk::Value(std::string("actionHintsShown"))},
                           {"hints", sdk::Value(std::move(hints))}};
   send(sdk::Value(std::move(message)));
+}
+
+void npc_name_range_session(const void* session) {
+  if (session != npc_name_range_owner) {
+    npc_name_range_owner = session;
+    npc_name_range.store(0.0f);
+  }
 }
 
 }  // namespace kcds::runtime::action_hints

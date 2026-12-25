@@ -817,13 +817,12 @@ class ResourceNativeUI {
           address = picture.startsWith('/') ? picture : `/${picture}`;
         }
         // The game draws its screens on instances of their element: every one that has the clip
-        // loads it.
+        // loads it. True when one had it (loadMovie itself answers nothing).
         return (
           this.#ask('elementClip', {
             path,
-            action: 'invoke',
-            method: 'loadMovie',
-            args: [address],
+            action: 'load',
+            address,
             everyInstance: true,
           }) === true
         );

@@ -1290,6 +1290,24 @@ test('a script NPC is named by its name in the HUD; a renamed level person is to
   assert.equal(sent('npcNameInHud').length, 2, 'already named: no message');
 });
 
+test('setTether ties an NPC to a point with a rope every client draws, null unties it', async () => {
+  const { Npc, sent } = await startedHost();
+  const cow = Npc.create({ position: { x: 0, y: 0, z: 0 } });
+  assert.equal(cow.tether, null);
+  cow.setTether({ x: 1, y: 2, z: 0.5 }, { length: 1.2 });
+  assert.deepEqual(cow.tether, { at: '', position: { x: 1, y: 2, z: 0.5 }, length: 1.2 });
+  assert.deepEqual(sent('npcTether').pop(), {
+    op: 'npcTether',
+    id: cow.id,
+    tether: '|1.00|2.00|0.50|1.20',
+  });
+  cow.setTether(null);
+  assert.equal(cow.tether, null);
+  assert.equal(sent('npcTether').pop().tether, '');
+  assert.throws(() => cow.setTether('post'), TypeError);
+  assert.throws(() => cow.setTether({ x: 0, y: 0, z: 0 }, { length: 0.2 }), RangeError);
+});
+
 test('nameShown hides the name in the HUD corner, from the start or later, checked and sent', async () => {
   const { Npc, sent } = await startedHost();
   const npc = Npc.create({ position: { x: 0, y: 0, z: 0 } });

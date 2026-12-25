@@ -267,8 +267,12 @@ void tick_remote_distance_lod(const Frame& frame) {
   std::size_t unsupported_count = 0;
   static std::uint64_t requests = 0;
   for (auto& [id, remote] : remotes) {
+    // A deferred departure must not queue a fresh LOD change on the outgoing render node.
+    if (remote.retirement_pending) {
+      continue;
+    }
     void* entity = get_entity(frame.entity_system, remote.engine_id);
-    void* node = entity ? render_node(entity) : nullptr;
+    void* node = entity && entity == remote.entity ? render_node(entity) : nullptr;
     if (!node) {
       remote.distance_lod.update(nullptr, 0, 0, false);
       ++unsupported_count;

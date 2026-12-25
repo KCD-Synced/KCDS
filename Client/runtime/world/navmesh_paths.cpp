@@ -104,13 +104,19 @@ constexpr char kStraightPath[] =
     "70 A8 0F 29 78 98 44 0F 29";
 
 constexpr std::size_t kQueryBytes = 184;
-constexpr int kQueryNodes = 8192;
+// The search's node pool: 8192 ran out behind a fence in a village (an NPC's moveTo, KCDS issue
+// 10), the way ending at its start; Detour takes at most 65535. The steps leave room for every
+// node.
+constexpr int kQueryNodes = 32768;
 constexpr int kMostPolygons = 2048;
-constexpr int kStepIterations = 2048;
-constexpr int kMostSteps = 32;
+constexpr int kStepIterations = 4096;
+constexpr int kMostSteps = 16;
 constexpr std::uint32_t kFailure = 0x80000000u;
 constexpr std::uint32_t kSuccess = 0x40000000u;
 constexpr std::uint32_t kInProgress = 0x20000000u;
+// Detour's detail flags: the search ran out of nodes, or a buffer was too small.
+constexpr std::uint32_t kOutOfNodes = 0x20u;
+constexpr std::uint32_t kBufferTooSmall = 0x10u;
 // -1.0f: the search has no length limit.
 constexpr std::uint32_t kNoLimit = 0xBF800000u;
 
@@ -295,6 +301,7 @@ Path find(const float from[3], const float to[3]) {
   for (int step = 0; step < kMostSteps && (status & kInProgress) != 0; ++step) {
     int done = 0;
     status = update_sliced(query, kStepIterations, &done);
+    path.iterations += done;
   }
   if ((status & kFailure) != 0 || (status & kInProgress) != 0) {
     return failed(Path::Status::Failed, "search", status);
@@ -307,6 +314,8 @@ Path find(const float from[3], const float to[3]) {
     return failed(Path::Status::Failed, "finalize", status);
   }
   path.reaches = polygons[std::size_t(count - 1)] == goal_polygon;
+  path.detail = status & 0xFFu;
+  path.complete = (status & (kOutOfNodes | kBufferTooSmall)) == 0 && count < kMostPolygons;
   // The way ends at the goal's point when it reaches it, else where the search ended.
   const float* last = path.reaches ? goal : end;
   static std::array<float, kMostPoints * 3> points;

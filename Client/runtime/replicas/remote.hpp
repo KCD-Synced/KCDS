@@ -14,6 +14,7 @@
 #include "../../../Backend/integration/local/runtime.hpp"
 #include "../animation/human_overlay.hpp"
 #include "../buffs/replica_buffs.hpp"
+#include "../knockout/replica_ragdoll_gate.hpp"
 #include "../knockout/replica_wake.hpp"
 #include "distance_lod_policy.hpp"
 
@@ -25,6 +26,12 @@ namespace core = kcd2s::core;
 struct Remote {
   std::uint32_t engine_id;
   void* actor;
+  // Retrying removal must still find the original body. Keep the registered soul as a key
+  // so cleanup never needs to read it back from an actor the engine already released.
+  void* entity;
+  void* combat_soul = nullptr;
+  bool retirement_pending = false;
+  unsigned retirement_deferrals = 0;
   // Made as the game's PlayerFemale (the female skeleton and animation database) for an owner
   // whose body is a woman's; a change of gender makes the body anew.
   bool female = false;
@@ -73,6 +80,8 @@ struct Remote {
   // Its aim pose blender, held where its owner aims (ranged/aim.hpp).
   void* aim{};
   kcds::runtime::knockout::ReplicaWake wake;
+  // How long the game has held the body in its own fall while its owner stood.
+  kcds::runtime::knockout::StrayFall stray_fall;
   std::optional<kcds::runtime::knockout::ReplicaWakeScope> wake_scope;
   bool wake_presentation_held = false;
   void* riposte_ability_soul = nullptr;

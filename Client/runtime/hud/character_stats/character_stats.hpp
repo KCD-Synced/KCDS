@@ -9,6 +9,9 @@
 // filled for that hand-over, so a script cannot edit the panel later. This module changes it at
 // the hand-over: the game's rows a resource hides are left out of a list of its own, and a stat's
 // row the resource sets gets its label and value (the rows are made new for each hand-over).
+// A set row's icon (an img:// address) is loaded into the row's icon clip right after
+// SetSoulProperties, on the screen's own element (screen + 72): NativeUI.element('ApseCharacter')
+// finds the element by its name, whose copies are not always the panel the player sees.
 // Engine thread; the runtime message on the network thread only stores the setting.
 #pragma once
 

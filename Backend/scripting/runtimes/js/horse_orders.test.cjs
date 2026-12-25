@@ -310,3 +310,24 @@ test('horse speedScale sends the share of its pace every client applies', async 
     }, RangeError);
   }
 });
+
+// a horse tied at a post: a rope from its bit to a point every client draws.
+test('horse setTether sends the rope to a point every client draws, null unties it', async () => {
+  const { Horse, sent } = await startedHost();
+  const horse = Horse.spawn({ x: 1, y: 2, z: 3 });
+  assert.equal(horse.tether, null);
+  horse.setTether({ x: 4.5, y: -2, z: 3.25 });
+  assert.deepEqual(horse.tether, { at: '', position: { x: 4.5, y: -2, z: 3.25 }, length: 2 });
+  horse.setTether({ x: 1, y: 2, z: 3 }, { at: 'Jaw', length: 1.5 });
+  horse.setTether(null);
+  assert.equal(horse.tether, null);
+  assert.deepEqual(
+    sent('horseTether').map((m) => m.tether),
+    ['|4.50|-2.00|3.25|2.00', 'Jaw|1.00|2.00|3.00|1.50', ''],
+  );
+  assert.throws(() => horse.setTether({ x: 1, y: 2 }), TypeError);
+  assert.throws(() => horse.setTether({ x: 1, y: 2, z: Number.NaN }), TypeError);
+  assert.throws(() => horse.setTether({ x: 1, y: 2, z: 3 }, { length: 25 }), RangeError);
+  assert.throws(() => horse.setTether({ x: 1, y: 2, z: 3 }, { at: 'a|b' }), TypeError);
+  assert.throws(() => horse.setTether({ x: 1, y: 2, z: 3 }, { tight: true }), TypeError);
+});

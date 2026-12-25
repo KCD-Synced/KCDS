@@ -172,7 +172,11 @@ enum NpcField : core::FieldId {
   // Whether that name is the NPC's NpcName (true, an NPC a script named) or its soul's own
   // (false): the population's people are named by their level entity ("ksuc_man_20"), which is
   // no name to show, until a script names them.
-  NpcNameInHud = 36
+  NpcNameInHud = 36,
+  // The rope tying the NPC (an animal at a post) to a point in the world (Npc.setTether), in the
+  // form of lead_rope.hpp Tether; "" for none. Every client draws it from its head (or the joint
+  // given) to that point (riding/lead_rope.hpp).
+  NpcTether = 37
 };
 
 // A level person's GUID: 16 lowercase hex digits, or "" for none.

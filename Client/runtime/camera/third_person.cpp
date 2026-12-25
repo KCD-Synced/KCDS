@@ -159,10 +159,13 @@ void turned(const float* rotation, const float v[3], float out[3]) {
 }
 
 bool script_animation = false;
+// Whether that animation moves the head, so that the third person keeps only the view's heading.
+bool script_levels_pitch = false;
 
-// Under a script animation the view's rotation follows the body's head, which a cutscene's
-// clip bows and swings (the executioner's whipping put the camera over the head,
-// looking straight down at it): the view keeps only its heading, kScriptPitch down. rotation: the
+// Under a script animation that plays a fragment or a clip the view's rotation follows the body's
+// head, which a cutscene's clip bows and swings (the executioner's whipping put the camera over the
+// head, looking straight down at it): the view keeps only its heading, kScriptPitch down. A walk
+// style of tags only leaves the pitch to the mouse (script_pitch.hpp). rotation: the
 // view's quaternion x, y, z, w (the game's: forward is its y axis), set again; forward: its new
 // forward.
 constexpr float kScriptPitchRadians = -12.0f * 3.14159265f / 180.0f;
@@ -206,7 +209,7 @@ void place_camera(float* params) {
   float forward[3] = {};
   float right[3] = {};
   turned(params + 3, ahead, forward);
-  if (script_animation) {
+  if (script_animation && script_levels_pitch) {
     level_view(params + 3, forward);
   }
   turned(params + 3, side, right);
@@ -370,8 +373,9 @@ void test_mouse_event(float value) {
   }
 }
 
-void set_script_animation(bool running) {
+void set_script_animation(bool running, bool levels_pitch) {
   script_animation = running;
+  script_levels_pitch = running && levels_pitch;
 }
 
 void set_script_view(bool on, float distance, float height, float shoulder) {

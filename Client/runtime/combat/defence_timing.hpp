@@ -21,8 +21,9 @@ struct DefenceTiming {
 extern std::unordered_map<kcd2s::core::EntityId, DefenceTiming> defence_timings;
 // The entity of the replica attacking now (for the defender's target), null for none.
 void* running_attacker_entity(kcd2s::core::EntityId player);
-// The last measured contact-to-answer time of a local swing, in ms.
+// Smoothed time from a local swing's contact to the defender's answer, in ms.
 extern ULONGLONG combat_round_trip_ms;
+void record_combat_round_trip_ms(ULONGLONG sample_ms);
 void start_defence_catch_up(kcd2s::core::EntityId player);
 void tick_defence_catch_ups();
 

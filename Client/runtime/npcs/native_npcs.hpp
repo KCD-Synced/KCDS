@@ -30,6 +30,7 @@
 #include "../../../Backend/integration/local/runtime.hpp"
 #include "kcd2s/integration/player_animation.hpp"
 #include "../replicas/motion_capture.hpp"
+#include "npc_route.hpp"
 #include "npc_walk.hpp"
 #include "combat_mode.hpp"
 
@@ -64,6 +65,16 @@ struct NativeNpc {
   double died_at = -1;
   bool pose_sent{};
   std::string pose_applied;
+  // The dead body came back (a new character after a game screen, shown again): it is laid out
+  // dead again once it can be (dead_body.hpp).
+  bool lay_out_again{};
+  // How often it was made a ragdoll anew since it came back; the pose waits until lay_out_at;
+  // the laid-out pose is checked against its skeleton at pose_check_at (-1: not to check).
+  unsigned lay_out_attempts{};
+  // Given the "alive" profile last tick: "ragdoll" follows (dead_body.hpp LayOutStep).
+  bool ragdoll_next{};
+  double lay_out_at{};
+  double pose_check_at = -1;
   // This client simulates the NPC: the body is of the soul's own class.
   bool authority{};
   // Npc.setExpression as last put on the body here.
@@ -166,6 +177,12 @@ struct NativeNpc {
   core::Vec3 walk_goal{};
   bool walk_goal_set{};
   bool detouring{};
+  // A moveTo's way as KCDS planned it on the navmesh (npc_route.hpp): the ends of its legs and the
+  // one walked now; empty when the game's movement plans the whole walk itself.
+  std::vector<kcds::runtime::npcs::route::Point> route;
+  std::size_t route_at{};
+  // The route ends short of the goal (no way leads there): its end is reported blocked.
+  bool route_short{};
   double next_avoid{};
   // When the order's walk began (-1: just given, taken on the next look) and the last way around
   // another body began (tick_npc_avoid).

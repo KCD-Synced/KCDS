@@ -13,7 +13,11 @@
 //     RndFlags="180060000408") is read as ffffffff: hidden and without physics.
 //     Such brushes get kBrushFlags in the built template before it is laid.
 //   - Brushes laid at run time are left to the on-demand physics, which never comes
-//     for them: each brush is physicalized at once (CBrush slot 33).
+//     for them, and the body CBrush::Physicalize builds for a building's mesh came out without
+//     parts of it (a house's ground floor, a shed's walls; KCDS #25): each brush whose mesh has
+//     physics geometry collides through an unseen static entity of its mesh where it stands
+//     (drawn with nothing, the brush keeps drawing the building), as a Prop's mesh does; a brush
+//     without one is physicalized at once (CBrush slot 33).
 //   - The builder refuses a template that holds another prefab (stops at a nested
 //     "Prefab" object: a house's doors). While such a template is first built, its nested
 //     prefabs' Type reads "" (the read-only XML node's getAttr is hooked for that call), so the

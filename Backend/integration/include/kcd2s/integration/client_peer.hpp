@@ -6,6 +6,7 @@
 #define KCD2S_INTEGRATION_CLIENT_PEER_HPP
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include "kcd2s/integration/body_state_publication.hpp"
 #include "kcd2s/integration/client_natives.hpp"
@@ -104,6 +105,7 @@ class ClientPeer {
   ClientPeer(const replication::SchemaRegistry& schema, transport::IDatagramLink* link)
       : schema_(schema), mirror_(schema), conn_(link) {
     conn_.set_channel_tier(kCombatChannel, transport::DeliveryTier::ReliableOrdered);
+    conn_.set_channel_tier(kCombatStreamChannel, transport::DeliveryTier::UnreliableSequenced);
     conn_.set_channel_tier(kChatChannel, transport::DeliveryTier::ReliableOrdered);
     conn_.set_channel_payload_budget(kScriptChannel, 4096);
     conn_.set_channel_tier(kHorseMotionChannel, transport::DeliveryTier::UnreliableSequenced);
@@ -114,6 +116,11 @@ class ClientPeer {
 
   // One client tick: apply inbound snapshots + control (SET_OWNER), then report applied baseline.
   void tick(double now);
+  // Use the tick clock for urgent sends between ticks. An empty clock keeps tick batching, and
+  // a session that has disconnected can return no timestamp to suppress further flushes.
+  void set_combat_flush_clock(std::function<std::optional<double>()> clock) {
+    combat_flush_clock_ = std::move(clock);
+  }
   bool send_script(const sdk::Value& value);
   std::vector<sdk::Value> take_scripts() {
     auto result = std::move(script_inbox_);
@@ -190,6 +197,9 @@ class ClientPeer {
     world_ready_ = true;
     conn_.queue(0, encode_world_ready(revision));
     announce_features();
+    if (!combat_stream_ready_) {
+      conn_.queue(kCombatChannel, kCombatStreamOffer.data(), kCombatStreamOffer.size());
+    }
     return true;
   }
   // Tells the server what this client can do beyond the first protocol (protocol.hpp).
@@ -1191,6 +1201,10 @@ class ClientPeer {
     observer_contacts_.clear();
     std::erase_if(result, [this](const MeleeEvent& event) {
       const bool current = current_combat_context(event);
+      // This is the engine thread's handoff for application after revalidation.
+      if (current) {
+        record_combat_timing("apply", event);
+      }
       return !current;
     });
     return result;
@@ -1274,6 +1288,11 @@ class ClientPeer {
   }
 
  private:
+  bool queue_combat(MeleeEvent& event);
+  std::function<std::optional<double>()> combat_flush_clock_;
+  bool combat_stream_ready_ = false;
+  unsigned pending_combat_deltas_ = 0;
+
   // Queues an encoded control message once the world is ready; false for an empty message.
   bool send_control(std::vector<std::uint8_t> message) {
     if (!world_ready_ || !world_config_ || message.empty())

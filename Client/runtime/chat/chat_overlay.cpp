@@ -157,7 +157,8 @@ void append_key(WPARAM key, LPARAM key_data) {
     return;
   }
   const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(game_window, nullptr));
-  const UINT scan = UINT((key_data >> 16) & 255);
+  const UINT scan =
+      kcds::web::key_text::scan_code_in(layout, UINT(key), UINT((key_data >> 16) & 255));
   const std::wstring addition =
       kcds::web::key_text::translate(state, layout, UINT(key), scan, dead_accent);
   if (addition.empty()) {
@@ -352,6 +353,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     open.store(true);
     skip_open_character = true;
     pending_surrogate = 0;
+    dead_accent = 0;
     return 0;
   }
   if (open.load()) {
@@ -367,6 +369,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
       }
       if (w == VK_RETURN) {
+        dead_accent = 0;
         if (draft.size() < kCaptureMax) {
           draft += L'\n';
           capture_changed = true;

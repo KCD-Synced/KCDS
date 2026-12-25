@@ -193,7 +193,15 @@ class ResourceAudio {
         Object.assign(request, pointOf(position));
         this.loops += 1;
         request.loop = this.loops;
-        return this.ask(request) ? request.loop : 0;
+        if (this.ask(request) === true) {
+          return request.loop;
+        }
+        // A hitch can expire the caller's wait before the game handles the start request; queue
+        // a matching stop behind it so no unclaimed loop remains active.
+        if (typeof this.sync.post === 'function') {
+          this.sync.post({ op: 'audioLoopStop', loop: request.loop });
+        }
+        return 0;
       },
       stopLoop: (loop) => {
         if (!Number.isInteger(loop) || loop < 1) {

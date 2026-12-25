@@ -1,8 +1,16 @@
 #include "../resources_wait.hpp"
+#include "../../dialogue/game_dialogs.hpp"
 
 #include "kcd2s/testkit.hpp"
 
 using kcds::game_client::ResourcesWait;
+
+KCD2S_TEST(world_transition, native_dialogs_wait_for_the_new_world) {
+  using kcds::runtime::dialogue::game_dialogs::can_start;
+  KCD2S_CHECK(can_start(false, false));
+  KCD2S_CHECK(!can_start(true, false));
+  KCD2S_CHECK(can_start(true, true));
+}
 
 KCD2S_TEST(resources_wait, a_world_waits_from_its_first_request) {
   ResourcesWait wait;

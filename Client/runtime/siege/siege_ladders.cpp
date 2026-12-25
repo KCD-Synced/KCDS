@@ -10,6 +10,7 @@
 
 #include "../action_hints/resource_action_hints.hpp"
 #include "../props/prop_entity.hpp"
+#include "ladder_landing.hpp"
 #include "siege_math.hpp"
 
 namespace kcds::runtime::siege::ladders {
@@ -80,6 +81,14 @@ double asked_at = 0;
 constexpr double kAnswerSeconds = 3.0;
 // The clock of the last frame, for the ask's time.
 double last_frame = 0;
+// The local player as the last frame saw them: where, and whether on a ladder.
+bool player_known = false;
+float player_at[3]{};
+bool player_on_ladder = false;
+// A ladder removed under the local player, watched until the game has put them down.
+landing::Watch landing_watch;
+bool landing_due = false;
+float landing_spot[3]{};
 
 std::mutex reports_mutex;
 std::vector<SiegeLadderReport> reports;
@@ -135,11 +144,24 @@ void top_at(const Ladder& ladder, float degrees, float out[3]) {
   }
 }
 
+// Removes a ladder's climbable entity. When the local player is on it, they are watched: the game
+// ends the climb with the entity and may leave them at the world's origin.
 void remove_climbable(std::uint32_t id, Ladder& ladder) {
-  if (ladder.climbable) {
-    entity::remove(climbable_name(id));
-    ladder.climbable = false;
+  if (!ladder.climbable) {
+    return;
   }
+  float top[3];
+  top_at(ladder, ladder.lean, top);
+  const landing::Watch watch = landing::watch(player_known ? player_at : nullptr, player_on_ladder,
+                                              ladder.position, top, ladder.rotation, last_frame);
+  if (watch.active) {
+    landing_watch = watch;
+    if (log_line) {
+      log_line("SIEGE ladder %u: removed under the local player, watching where they land", id);
+    }
+  }
+  entity::remove(climbable_name(id));
+  ladder.climbable = false;
 }
 
 void remove_prop(std::uint32_t id) {
@@ -341,7 +363,10 @@ void offer(std::uint32_t id, Offer what) {
   action_hints::EngineHint hint;
   hint.id = kLadderHint;
   hint.key = kUseKey;
-  hint.text = what == Offer::Push ? "Push the ladder" : "Raise the ladder";
+  // The push in the game's own words ("Drop the ladder", "Shodit žebřík"); the game has none for
+  // raising one.
+  hint.text = what == Offer::Push ? "@push_ladder" : "Raise the ladder";
+  hint.localized = what == Offer::Push;
   const LadderAction action = what == Offer::Push ? LadderAction::Push : LadderAction::Raise;
   hint.on_fire = [id, action] {
     SiegeLadderReport report;
@@ -359,24 +384,6 @@ void offer(std::uint32_t id, Offer what) {
   action_hints::set_engine_hint(hint);
   offered = what;
   offered_ladder = id;
-}
-
-// The distance from the point to the segment from `a` to `b`.
-float distance_to_segment(const float point[3], const float a[3], const float b[3]) {
-  float ab[3];
-  float ap[3];
-  for (std::size_t i = 0; i < 3; ++i) {
-    ab[i] = b[i] - a[i];
-    ap[i] = point[i] - a[i];
-  }
-  const float length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-  float share = length > 1e-6f ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / length : 0.0f;
-  share = std::clamp(share, 0.0f, 1.0f);
-  float closest[3];
-  for (std::size_t i = 0; i < 3; ++i) {
-    closest[i] = a[i] + ab[i] * share;
-  }
-  return math::distance(point, closest);
 }
 
 // The standing ladder whose top the player is at (push), else the lying one beside them (raise).
@@ -403,7 +410,7 @@ void offer_use(double now, const float* player, bool allowed) {
     } else if (ladder.pose == LadderPose::Down) {
       float top[3];
       top_at(ladder, kLyingDegrees, top);
-      distance = distance_to_segment(player, ladder.position, top);
+      distance = landing::distance_to_segment(player, ladder.position, top);
     } else {
       continue;
     }
@@ -414,6 +421,33 @@ void offer_use(double now, const float* player, bool allowed) {
     }
   }
   offer(nearest, what);
+}
+
+// Puts the local player at the foot of a ladder removed under them when the game lost them.
+void watch_landing(double now, const float* player) {
+  if (!landing_watch.active) {
+    return;
+  }
+  switch (landing::judge(landing_watch, player, now)) {
+    case landing::Verdict::Land:
+      for (std::size_t i = 0; i < 3; ++i) {
+        landing_spot[i] = landing_watch.spot[i];
+      }
+      landing_due = true;
+      if (log_line) {
+        log_line(
+            "SIEGE ladder: the local player was lost at (%.1f %.1f %.1f), put at its foot "
+            "(%.2f %.2f %.2f)",
+            player[0], player[1], player[2], landing_spot[0], landing_spot[1], landing_spot[2]);
+      }
+      landing_watch = {};
+      break;
+    case landing::Verdict::Done:
+      landing_watch = {};
+      break;
+    case landing::Verdict::Wait:
+      break;
+  }
 }
 
 }  // namespace
@@ -445,10 +479,29 @@ void apply(const SiegeLadderOrder& order, double now) {
   }
 }
 
-void frame(double now, const float* player, bool allowed) {
+void frame(double now, const float* player, bool allowed, bool on_ladder) {
   last_frame = now;
+  player_known = player != nullptr;
+  if (player) {
+    for (std::size_t i = 0; i < 3; ++i) {
+      player_at[i] = player[i];
+    }
+  }
+  player_on_ladder = on_ladder;
   animate(now);
-  offer_use(now, player, allowed);
+  offer_use(now, player, allowed && !on_ladder);
+  watch_landing(now, player);
+}
+
+bool take_landing(float out[3]) {
+  if (!landing_due) {
+    return false;
+  }
+  landing_due = false;
+  for (std::size_t i = 0; i < 3; ++i) {
+    out[i] = landing_spot[i];
+  }
+  return true;
 }
 
 std::vector<SiegeLadderReport> take_reports() {
@@ -464,6 +517,11 @@ void reset() {
     remove_prop(id);
   }
   ladders.clear();
+  // The world is gone with the ladders: nobody to put back at one.
+  landing_watch = {};
+  landing_due = false;
+  player_known = false;
+  player_on_ladder = false;
 }
 
 }  // namespace kcds::runtime::siege::ladders

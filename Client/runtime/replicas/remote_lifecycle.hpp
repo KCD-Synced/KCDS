@@ -8,6 +8,10 @@
 
 namespace kcds::game_client {
 
+struct Remote;
+// Called before any replica state is detached. A busy native update retries next frame.
+bool prepare_replica_retirement(const Remote& remote);
+
 // C_AIObject's constructor and destructor (hooked), the transform manager's cancel and the AI
 // module's grid removal.
 using AIObjectCtor = void*(__fastcall*)(void*, const void*, void*);

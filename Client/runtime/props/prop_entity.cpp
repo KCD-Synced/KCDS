@@ -60,6 +60,8 @@ constexpr char kPropClass[] = "BasicEntity";
 constexpr std::size_t kEntityId = 12;
 // Its name, a pointer to the characters of a string, as the script binding's GetName reads it
 constexpr std::size_t kEntityName = 224;
+constexpr std::size_t kEntityGuid = 2;
+constexpr std::size_t kAddEntityLink = 119;
 constexpr std::size_t kSetPos = 39;
 constexpr std::size_t kSetRotation = 41;
 constexpr std::size_t kGetWorldTM = 32;
@@ -693,13 +695,28 @@ std::string mesh_file(void* entity, std::size_t max_length) {
   return path ? std::string(path, strnlen(path, max_length)) : std::string();
 }
 
-bool show_mesh(void* entity, const std::string& model) {
+bool show_mesh(void* entity, const std::string& model, int mesh_slot) {
   if (!entity) {
     return false;
   }
   const int loaded =
-      slot<LoadGeometry>(entity, kLoadGeometry)(entity, kCharacterSlot, model.c_str(), nullptr, 0);
+      slot<LoadGeometry>(entity, kLoadGeometry)(entity, mesh_slot, model.c_str(), nullptr, 0);
   return loaded >= 0;
+}
+
+bool set_script_properties(void* entity, const std::vector<ScriptProperty>& properties) {
+  return entity && set_properties(entity, properties);
+}
+
+bool link(void* from, void* to, const char* name) {
+  using EntityKey = std::uint64_t(__fastcall*)(void* entity);
+  using AddEntityLink =
+      void*(__fastcall*)(void* entity, const char* name, std::uint32_t target, std::uint64_t key);
+  if (!from || !to || !name) {
+    return false;
+  }
+  const std::uint64_t key = slot<EntityKey>(to, kEntityGuid)(to);
+  return slot<AddEntityLink>(from, kAddEntityLink)(from, name, id_of(to), key) != nullptr;
 }
 
 void* material(void* entity) {

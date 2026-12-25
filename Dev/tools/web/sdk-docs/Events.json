@@ -332,7 +332,7 @@
       "summary": "A player's game took health off them.",
       "args": [
         ["player", "The player hurt."],
-        ["attacker", "The player responsible, or null."],
+        ["attacker", "The player responsible, or null. For a collision with a horse, the player riding it (since 1.3.3)."],
         ["amount", "The health taken."],
         [
           "bodyPart",
@@ -341,6 +341,10 @@
         [
           "reason",
           "Why the health was lost: 'combat' (a melee blow or an arrow), 'collision' (a horse or a body running into them), 'fall', 'bleeding', 'poison', 'starvation', 'scripted' (a game script or a resource's setHealth), 'gunshot', 'disintegrate', 'selfHarm' or 'unknown'."
+        ],
+        [
+          "horse",
+          "For a collision, the Horse that ran into them: the one that trampled them (a ridden horse's trample, which the game takes as scripted damage, comes as a collision), the one the game named, the one under the rider it named, or else the nearest within 4 m. Null otherwise (since 1.3.3)."
         ]
       ],
       "example": "kcds.core.Events.on('playerDamage', (player, attacker, amount, bodyPart) => {\n  if (bodyPart === 'head' && amount > 30) {\n    kcds.core.Chat.sendToPlayer(player, 'A hard blow to the head!');\n  }\n});",
@@ -1009,6 +1013,17 @@
       "exampleLua": "-- client\nkcds.core.Events.on(\"nativeScreenClosed\", function(name)\n  if name == \"ApseMap\" then\n    print(\"the map closed\")\n  end\nend)",
       "exampleCs": "// client\nEvents.On(\"nativeScreenClosed\", (string name) =>\n{\n    if (name == \"ApseMap\")\n    {\n        Log.Info(\"the map closed\");\n    }\n});"
     },
+    "nativeHudShown": {
+      "summary": "The game showed or hid a part of its own HUD in this game: 'hud' (the whole HUD), 'vitals' (the health and stamina frame) or 'compass', as Hud.isShown reads it. The game hides its parts itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them out (told once faded out); a resource's setHudPart counts too. It is checked every frame and comes only on a change; on joining, each part already shown comes once.",
+      "args": [
+        ["part", "'hud', 'vitals' or 'compass'."],
+        ["shown", "true when the game draws it now."]
+      ],
+      "since": "1.3.3",
+      "example": "// client: your own needs bar comes and goes with the game's health and stamina frame\nconst bar = kcds.ui.Web.open('kcds://resources/my_hud/ui/needs.html', { width: 300, height: 20 });\nkcds.core.Events.on('nativeHudShown', (part, shown) => {\n  if (part !== 'vitals') {\n    return;\n  }\n  if (shown) {\n    kcds.ui.Web.show(bar);\n  } else {\n    kcds.ui.Web.hide(bar);\n  }\n});",
+      "exampleLua": "-- client: your own needs bar comes and goes with the game's health and stamina frame\nlocal bar = kcds.ui.Web.open(\"kcds://resources/my_hud/ui/needs.html\", { width = 300, height = 20 })\nkcds.core.Events.on(\"nativeHudShown\", function(part, shown)\n  if part ~= \"vitals\" then\n    return\n  end\n  if shown then\n    kcds.ui.Web.show(bar)\n  else\n    kcds.ui.Web.hide(bar)\n  end\nend)",
+      "exampleCs": "// client: your own needs bar comes and goes with the game's health and stamina frame\nvar bar = Web.Open(\"kcds://resources/my_hud/ui/needs.html\", new { width = 300, height = 20 });\nEvents.On(\"nativeHudShown\", (string part, bool shown) =>\n{\n    if (part != \"vitals\")\n    {\n        return;\n    }\n    if (shown)\n    {\n        Web.Show(bar);\n    }\n    else\n    {\n        Web.Hide(bar);\n    }\n});"
+    },
     "nativeMenuOpened": {
       "summary": "The game's Esc menu opened in this game. It is checked every frame, so it comes the frame the menu shows.",
       "args": [],
@@ -1671,7 +1686,7 @@
         ],
         [
           "harm",
-          "{ damage, reason, bodyPart, attacker }: the health it would take, the reason and the body part as in playerDamage, and the NPC that struck, or null."
+          "{ damage, reason, bodyPart, attacker, horse, rider }: the health it would take, the reason and the body part as in playerDamage, and the NPC that struck, or null. For a collision with a horse (reason 'collision'), horse is the Horse, as in playerDamage, and rider the Player riding it, or null; both null otherwise (since 1.3.3)."
         ]
       ],
       "example": "// No fall damage, and half from NPCs' blows.\nkcds.core.Events.on('playerHarm', (player, harm) => {\n  if (harm.reason === 'fall') {\n    return false;\n  }\n  if (harm.attacker) {\n    harm.damage = harm.damage / 2;\n  }\n});",

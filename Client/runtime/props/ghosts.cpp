@@ -8,6 +8,7 @@
 #include "../gizmos/gizmos.hpp"
 #include "pose_math.hpp"
 #include "prop_entity.hpp"
+#include "retired_entities.hpp"
 
 namespace kcds::runtime::props::ghosts {
 namespace {
@@ -31,9 +32,14 @@ struct Ghost {
 Logger log_line = nullptr;
 // Engine thread only: server ghost number -> the preview.
 std::unordered_map<std::uint32_t, Ghost> ghosts;
+// The hidden entities waiting to be removed, and the frames counted for them (frame()).
+retired::Queue retirees;
+std::uint64_t frames = 0;
+// The last showing given out; every show takes the next (Preview::showing).
+std::uint32_t last_showing = 0;
 
 std::string piece_name(const Preview& preview, std::size_t piece) {
-  return preview.name + "_" + std::to_string(piece);
+  return preview.name + "_" + std::to_string(preview.showing) + "_" + std::to_string(piece);
 }
 
 // The game's own see-through filter material (Illum at 0.7 opacity, IPL_GameData.pak).
@@ -109,6 +115,7 @@ void create(const GhostOrder& order) {
 
 bool show(Preview& preview) {
   hide(preview);
+  preview.showing = ++last_showing;
   bool any = false;
   for (std::size_t i = 0; i < preview.pieces.size(); ++i) {
     const auto& piece = preview.pieces[i];
@@ -149,8 +156,14 @@ void fade(const Preview& preview) {
 }
 
 void hide(Preview& preview) {
+  // Hidden, the entities go into no view the renderer is yet to compile; removed at once, a view
+  // of the frame before could still hold a mesh whose render node is gone (retired_entities.hpp).
   for (std::size_t i = 0; i < preview.pieces.size(); ++i) {
-    entity::remove(piece_name(preview, i));
+    std::string name = piece_name(preview, i);
+    if (void* body = entity::find(name)) {
+      entity::hide(body, true);
+      retirees.add(std::move(name), frames);
+    }
   }
   preview.shown = false;
 }
@@ -207,6 +220,10 @@ void apply(const GhostOrder& order) {
 }
 
 void frame() {
+  ++frames;
+  for (const std::string& name : retirees.take_due(frames)) {
+    entity::remove(name);
+  }
   for (const auto& [number, ghost] : ghosts) {
     (void)number;
     draw_ring(ghost.preview);
@@ -256,6 +273,7 @@ std::vector<BoundsChange> take_local_bounds() {
 }
 
 void reset() {
+  // The hidden entities stay queued: removing one the level already took finds nothing.
   ghosts.clear();
 }
 

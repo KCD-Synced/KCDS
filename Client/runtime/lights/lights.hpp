@@ -22,6 +22,9 @@
 // Engine thread only, except handle_runtime_message and pump.
 #pragma once
 
+#include <array>
+#include <vector>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -55,6 +58,13 @@ void apply(const kcd2s::integration::LightOrder& order);
 
 // The scripts' orders since the last frame (engine thread).
 void tick();
+
+// The lights this client shows in the world (not on a body) within `radius` metres of `center`
+// are put a centimetre up and back: a light keeps the clip volume it stood in when it last moved,
+// so the lights in a building whose rooms came after them light its rooms again
+// (prefabs/clip_volumes.hpp). Engine thread.
+// Answers where those lights stand.
+std::vector<std::array<float, 3>> refresh_near(const float center[3], float radius);
 
 // The world went: its lights went with it. The server sends its own again; the scripts hear that
 // theirs are gone.

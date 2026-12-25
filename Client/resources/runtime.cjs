@@ -202,6 +202,7 @@ class BrowserResourceRuntime {
       send,
       screenSize: () => this.web.screen,
       ask: (request) => this.sync.call(request) ?? null,
+      shipImage: (resource, path) => this.nativeUI.shipTexture(resource, path),
       emit: (name, args) =>
         this.services.emit('shared', name, args).catch((error) => log('host', String(error))),
     });
@@ -332,7 +333,11 @@ class BrowserResourceRuntime {
       entities: this.entities,
     });
     // The seats and beds of placed smart objects: the game's seat key and the stand-up hint.
-    this.placedSeats = new ResourcePlacedSeats({ send, actionHints: this.actionHints });
+    this.placedSeats = new ResourcePlacedSeats({
+      send,
+      actionHints: this.actionHints,
+      input: this.input,
+    });
     this.follow = new ResourceFollow({
       entities: this.entities,
       sync: this.sync,

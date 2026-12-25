@@ -28,12 +28,19 @@ std::filesystem::path root_of(const std::filesystem::path& exe) {
 
 #ifdef _WIN32
 std::filesystem::path root() {
-  wchar_t exe[MAX_PATH] = {};
-  const DWORD length = GetModuleFileNameW(nullptr, exe, MAX_PATH);
-  if (length == 0 || length >= MAX_PATH) {
-    return {};
+  std::wstring exe(MAX_PATH, L'\0');
+  while (exe.size() <= 32768) {
+    const DWORD length = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
+    if (length == 0) {
+      return {};
+    }
+    if (length < exe.size()) {
+      exe.resize(length);
+      return root_of(std::filesystem::path(exe));
+    }
+    exe.resize(exe.size() * 2);
   }
-  return root_of(std::filesystem::path(std::wstring(exe, length)));
+  return {};
 }
 #endif
 

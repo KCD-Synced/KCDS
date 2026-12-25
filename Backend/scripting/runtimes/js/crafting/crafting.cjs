@@ -361,23 +361,8 @@ class CraftingSessions {
 
   // A batch or a workpiece starts: craftingStarted.
   startRun(player, visit, recipe, id = `${visit.kind}-${this.next++}`) {
-    const continuationOf = visit.kind === 'alchemy' ? visit.lastRun : '';
-    // materials: item class -> units taken; held: the units taken and not returned, with their
-    // properties; returned: the rows the game gave materials back to.
-    // An alchemy batch also keeps what lies on the table (resources, as its client reports it),
-    // how many changes of it were seen (sequence), and the row each material was taken from.
-    visit.run = {
-      id,
-      recipe,
-      materials: new Map(),
-      held: [],
-      returned: [],
-      continuationOf,
-      resources: [],
-      sequence: 0,
-      nextResource: 1,
-      rowOf: new Map(),
-    };
+    visit.run = this.newRun(visit, recipe, id);
+    const continuationOf = visit.run.continuationOf;
     this.events.emit(
       'craftingStarted',
       player,
@@ -390,6 +375,26 @@ class CraftingSessions {
         continuationOf,
       }),
     );
+  }
+
+  // A batch or a workpiece, not started yet.
+  newRun(visit, recipe, id = `${visit.kind}-${this.next++}`) {
+    // materials: item class -> units taken; held: the units taken and not returned, with their
+    // properties; returned: the rows the game gave materials back to.
+    // An alchemy batch also keeps what lies on the table (resources, as its client reports it),
+    // how many changes of it were seen (sequence), and the row each material was taken from.
+    return {
+      id,
+      recipe,
+      materials: new Map(),
+      held: [],
+      returned: [],
+      continuationOf: visit.kind === 'alchemy' ? visit.lastRun : '',
+      resources: [],
+      sequence: 0,
+      nextResource: 1,
+      rowOf: new Map(),
+    };
   }
 
   // The visit's batch or workpiece is over: craftingEnded.
@@ -489,7 +494,11 @@ class CraftingSessions {
   // as it hands the product over): the workpiece completes as it would at the station. False when
   // the waiting run is not a smith's unbroken workpiece or nothing gained is its product.
   completeWaiting(player, waiting, gained) {
-    if (waiting.visit.kind !== 'smithing' || waiting.reason === 'craftingFailed') {
+    if (
+      waiting.visit.kind !== 'smithing' ||
+      waiting.reason === 'craftingFailed' ||
+      waiting.refused
+    ) {
       return false;
     }
     const output = gained.find((unit) => PRODUCTS.smithing.has(unit.row.item));
@@ -645,8 +654,9 @@ class CraftingSessions {
   }
 
   // A run that did not finish: it leaves the visit and settles once the game had a moment to
-  // give materials back (at once when `now` is null).
-  unfinished(player, visit, run, reason, now) {
+  // give materials back (at once when `now` is null). A refused run never started: it settles
+  // without events and gives back everything it held.
+  unfinished(player, visit, run, reason, now, refused = false) {
     visit.run = null;
     visit.lastRun = run.id;
     // One run waits at a time: an earlier one settles first.
@@ -654,7 +664,7 @@ class CraftingSessions {
     if (earlier) {
       this.settle(earlier);
     }
-    const waiting = { player, visit, run, reason, due: (now ?? 0) + SETTLE_MS };
+    const waiting = { player, visit, run, reason, refused, due: (now ?? 0) + SETTLE_MS };
     this.settling.set(player.id, waiting);
     if (now === null) {
       this.settle(waiting);
@@ -667,6 +677,13 @@ class CraftingSessions {
     const { player, visit, run, reason } = waiting;
     if (this.settling.get(player.id) === waiting) {
       this.settling.delete(player.id);
+    }
+    if (waiting.refused) {
+      if (run.held.length > 0 && this.events.give) {
+        this.events.give(player, run.held);
+      }
+      run.held = [];
+      return;
     }
     let open = true;
     let asked = false;
@@ -743,6 +760,17 @@ class CraftingSessions {
       this.events.sendVerdict(player, 0, false);
       this.closing.add(player.id);
       this.sessions.delete(player.id);
+      // The game takes a workpiece's materials as the minigame gets its recipe, so they may be
+      // gone by the time the refusal reaches it: what it took, now or in the moment after, goes
+      // back to the player, without the events of a workpiece that never started.
+      this.unfinished(
+        player,
+        visit,
+        this.newRun(visit, recipe),
+        'craftingStartingRefused',
+        now,
+        true,
+      );
       return;
     }
     this.startRun(player, visit, recipe);

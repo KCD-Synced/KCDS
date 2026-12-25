@@ -44,6 +44,10 @@ struct Natives {
 // anywhere the game allows.
 bool install(const Natives& natives, Logger logger);
 
+// Whether entity `id` is one of a placed smart object's (a script's bench, bed or chair). False
+// before install. Engine thread.
+bool placed_entity(std::uint32_t id);
+
 // A world is left: the refusals already logged may be logged again.
 void reset();
 

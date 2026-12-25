@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -49,6 +50,23 @@ std::wstring game_folder() {
   return kcds::runtime::game_folder::root().wstring();
 }
 
+// Formats a path for log output without code-page conversion exceptions.
+std::string log_path(const std::filesystem::path& path) {
+  const std::wstring wide = path.wstring();
+  if (wide.empty()) {
+    return {};
+  }
+  const int needed =
+      WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) {
+    return "<unprintable path>";
+  }
+  std::string utf8(std::size_t(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), utf8.data(), needed, nullptr,
+                      nullptr);
+  return utf8;
+}
+
 // The studio's level made from the player's own klaster level (studio_level.hpp), read from its
 // level.pak on disk only where needed; nullopt when that pak is missing or does not read.
 std::optional<std::vector<std::uint8_t>> level_from_game_files() {
@@ -78,21 +96,34 @@ std::optional<std::vector<std::uint8_t>> level_from_game_files() {
 }
 
 void write_level_stub() {
-  std::wstring folder = game_folder();
-  if (folder.empty()) {
+  const std::wstring base = game_folder();
+  if (base.empty()) {
+    game_client::log("STUDIO level stub skipped: game install folder could not be resolved");
     return;
   }
-  folder += L"\\Data\\Levels\\";
-  folder += std::wstring(kLevel, kLevel + std::strlen(kLevel));
-  CreateDirectoryW(folder.c_str(), nullptr);
-  const std::wstring stub = folder + L"\\level.pak";
-  if (GetFileAttributesW(stub.c_str()) != INVALID_FILE_ATTRIBUTES) {
+  const std::filesystem::path folder = std::filesystem::path(base) / L"Data" / L"Levels" /
+                                       std::wstring(kLevel, kLevel + std::strlen(kLevel));
+  std::error_code error;
+  std::filesystem::create_directories(folder, error);
+  if (error) {
+    game_client::log("STUDIO level stub folder could not be created (%s): %s",
+                     log_path(folder).c_str(), error.message().c_str());
+    return;
+  }
+  const std::filesystem::path stub = folder / L"level.pak";
+  if (std::filesystem::exists(stub, error) && !error) {
     return;
   }
   // An end-of-central-directory record and nothing else: a zip with no files.
   const std::uint8_t empty_zip[22] = {0x50, 0x4B, 0x05, 0x06};
   std::ofstream out(stub, std::ios::binary);
   out.write(reinterpret_cast<const char*>(empty_zip), sizeof(empty_zip));
+  if (!out.good()) {
+    const DWORD winerr = GetLastError();
+    game_client::log("STUDIO level stub could not be written (%s): winerr=%lu",
+                     log_path(stub).c_str(), winerr);
+    return;
+  }
   game_client::log("STUDIO level stub written (no game data)");
 }
 
@@ -129,9 +160,12 @@ bool provide_level() {
   if (!pak) {
     pak = level_from_game_files();
     if (!pak) {
-      game_client::log(
-          "STUDIO level could not be made: the game's klaster level.pak is missing "
-          "or does not read");
+      const std::filesystem::path base = kcds::runtime::game_folder::root();
+      const std::string expected =
+          base.empty() ? std::string("<unknown>")
+                       : log_path(base / L"Data" / L"Levels" / L"klaster" / L"level.pak");
+      game_client::log("STUDIO level could not be made: %s is missing or does not read",
+                       expected.c_str());
       return false;
     }
     game_client::log("STUDIO level made from the game's files, %zu bytes", pak->size());

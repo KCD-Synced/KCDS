@@ -314,20 +314,14 @@ void tick_scripted_input(void* local_actor, double now) {
   // Movement keys held at a switch to another window are let go (input/focus_release.hpp).
   kcds::runtime::input::focus::tick(hooked_player_input_action, log);
   keep_sitting_map();
+  keep_crouch_map();
 }
 
-// The game's seat action map held off while a resource blocks a seat's exits
-// (input/resource_input.hpp sitting_map_held): turned off every frame, as the seat turns it on
-// when the player sits (and could again), and on once when the block ends. The exits are in the
-// include map "sitting", which only "sitting_chair" and "sitting_bed" include
-// (defaultProfile.xml); turning the include off did nothing, "sitting_chair" is the map the
-// game turns on. With it go the seat's camera keys and script_action (U): the client binds U as a
-// key of its own then (Client/resources/tabletop.cjs). The action map manager's
-// EnableActionMap(name, enable), as free look turns "player" off (camera/free_look.cpp):
-// services + 8 the input module, its slot 224 / 8 the manager, the manager's slot 232 / 8.
-void keep_sitting_map() {
-  static bool held = false;
-  const bool wanted = kcds::runtime::input::sitting_map_held();
+// The action map manager's EnableActionMap(name, enable), as free look turns "player" off
+// (camera/free_look.cpp): services + 8 the input module, its slot 224 / 8 the manager, the
+// manager's slot 232 / 8. The named map goes off every frame while wanted (the game turns its
+// maps on again as the player sits or crouches), and on once when it no longer is.
+void keep_map_off(const char* map, bool wanted, bool& held) {
   if (!wanted && !held) {
     return;
   }
@@ -344,11 +338,30 @@ void keep_sitting_map() {
   if (!maps) {
     return;
   }
-  slot<EnableActionMap>(maps, kEnableActionMap / 8)(maps, "sitting_chair", !wanted);
+  slot<EnableActionMap>(maps, kEnableActionMap / 8)(maps, map, !wanted);
   if (wanted != held) {
-    log("INPUT sitting_chair action map %s", wanted ? "held off" : "back on");
+    log("INPUT %s action map %s", map, wanted ? "held off" : "back on");
   }
   held = wanted;
+}
+
+// The game's seat action map held off while a resource blocks a seat's exits
+// (input/resource_input.hpp sitting_map_held). The exits are in the include map "sitting", which
+// only "sitting_chair" and "sitting_bed" include (defaultProfile.xml); turning the include off did
+// nothing, "sitting_chair" is the map the game turns on. With it go the seat's camera keys and
+// script_action (U): the client binds U as a key of its own then (Client/resources/tabletop.cjs).
+void keep_sitting_map() {
+  static bool held = false;
+  keep_map_off("sitting_chair", kcds::runtime::input::sitting_map_held(), held);
+}
+
+// The game's crouch action map held off (input/resource_input.hpp crouch_map_held): its only
+// action is the pebble throw of a crouching player (distract_init), which the game takes past the
+// player input. Without the map a crouching player throws nothing; the crouch itself is in the
+// player's own map and stays.
+void keep_crouch_map() {
+  static bool held = false;
+  keep_map_off("crouch", kcds::runtime::input::crouch_map_held(), held);
 }
 
 void press_player_action(const char* action, unsigned mode, float value) {

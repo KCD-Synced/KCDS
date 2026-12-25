@@ -95,7 +95,7 @@ const { Carts } = require('./carts/carts.cjs');
 const { Vfxs } = require('./vfx/vfx.cjs');
 const { ServerAudio } = require('./audio/server_audio.cjs');
 const { WebAudio } = require('./web/web_audio.cjs');
-const { leadRopeOf, leadRopeField } = require('./props/lead_rope.cjs');
+const { leadRopeOf, leadRopeField, tetherOf, tetherField } = require('./props/lead_rope.cjs');
 const { Lights } = require('./lights/lights.cjs');
 const { Lanterns } = require('./lanterns/lanterns.cjs');
 const { SmartObjects } = require('./smart_objects/smart_objects.cjs');
@@ -287,6 +287,8 @@ const MAX_HORSE_RIDERS = 32;
 const horseDirt = Symbol('kcds.horseDirt');
 // Horse.speedScale: the share of its pace it moves at, set by a script.
 const horseSpeedScale = Symbol('kcds.horseSpeedScale');
+// Horse.setTether: the rope tying it to a point in the world.
+const horseTether = Symbol('kcds.horseTether');
 const SPEED_SCALE_MIN = 0.1;
 const SPEED_SCALE_MAX = 2;
 // How long player.opponents remembers a swing between two players.
@@ -908,7 +910,10 @@ class ResourceHost {
     // NPCs on the seats and beds of placed smart objects (Npc.useObject).
     this.objectUses = new ObjectUses(this);
     // Players on the seats and beds of placed smart objects (their own press of the seat's key).
-    this.playerSeats = new PlayerSeats(this, seatGeometry);
+    this.playerSeats = new PlayerSeats(this, {
+      ...seatGeometry,
+      log: (text) => bridge.log('host', text),
+    });
     // Debug shapes drawn in the players' worlds (Gizmo).
     this.gizmos = new Gizmos(this);
     // Edits to the objects the level placed, and the world exports that bring them.
@@ -3157,6 +3162,26 @@ class ResourceHost {
           scale: value === null ? -1 : value,
         });
       }
+      // The rope tying it to a point in the world (setTether): { at, position, length }, or null.
+      get tether() {
+        const tether = this[horseTether];
+        return tether ? { ...tether, position: { ...tether.position } } : null;
+      }
+      // Ties it with a rope from its head (or the joint `at`) to a point in the world, a post or
+      // a fence, which every client draws like a lead rope; null unties it. Drawing only: it
+      // does not hold the horse, freeze it or tell it to stay.
+      setTether(point, options) {
+        if (point === null) {
+          if (!host.horses.has(this.id)) return;
+          this[horseTether] = null;
+          host.bridge.send({ op: 'horseTether', id: this.id, tether: '' });
+          return;
+        }
+        const tether = tetherOf(point, options, 'Horse.setTether');
+        if (!host.horses.has(this.id)) return;
+        this[horseTether] = tether;
+        host.bridge.send({ op: 'horseTether', id: this.id, tether: tetherField(tether) });
+      }
       // Makes it dirtier by `amount` (0 to 1, default 0.25), up to fully dirty. Returns its dirt.
       soil(amount = 0.25) {
         if (typeof amount !== 'number' || !(amount >= 0 && amount <= 1)) {
@@ -4915,15 +4940,23 @@ class ResourceHost {
     if (p[playerDown] && this.players.get(id) === p) this.stashes.knockedOut(p);
     return true;
   }
+  // The horse a collision's report names (its client sends the horse's id as the attacker), or
+  // null.
+  collisionHorse(attacker, reason) {
+    if (reason !== 'collision' || !attacker) return null;
+    return this.horses.get(attacker) ?? null;
+  }
   // Health a player's own game took off them: playerDamage with the attacker (a player,
-  // or null for none or anyone else), the amount, the body part and the game's reason.
+  // or null for none or anyone else; for a collision with a horse its rider), the amount, the
+  // body part, the game's reason and, for a collision, the horse (or null).
   playerDamage({ id, attacker, amount, reason, subpart }) {
     const p = this.players.get(id);
     const damage = damageOf({ amount, reason, subpart });
     if (!p || !damage) return false;
-    const by = (attacker && this.players.get(attacker)) || null;
+    const horse = this.collisionHorse(attacker, damage.reason);
+    const by = horse ? horse.rider ?? null : (attacker && this.players.get(attacker)) || null;
     p[playerLastDamage] = { attacker: by?.id ?? 0, reason: damage.reason, at: Date.now() };
-    this.emit('playerDamage', p, by, damage.amount, damage.bodyPart, damage.reason);
+    this.emit('playerDamage', p, by, damage.amount, damage.bodyPart, damage.reason, horse);
     return true;
   }
   // A blow from another player the hit player's client holds for a ruling:
@@ -4982,8 +5015,9 @@ class ResourceHost {
     }
   }
   // Harm the player's own game holds for a ruling: playerHarm(player, harm) with { damage,
-  // reason, bodyPart, attacker } (an Npc or null). False refuses it, harm.damage sets the health it
-  // takes (0 none); the verdict goes back to their game.
+  // reason, bodyPart, attacker, horse, rider }: the attacker an Npc or null; for a collision with a
+  // horse the Horse and the Player riding it (else null). False refuses it, harm.damage sets the
+  // health it takes (0 none); the verdict goes back to their game.
   playerHarm({ id, request, amount, reason, subpart, attacker }) {
     const p = this.players.get(id);
     if (!p) return false;
@@ -4993,11 +5027,14 @@ class ResourceHost {
       verdict({ ruling: RULING.native, value: 0 });
       return true;
     }
+    const horse = this.collisionHorse(attacker, damage.reason);
     const harm = {
       damage: damage.amount,
       reason: damage.reason,
       bodyPart: damage.bodyPart,
-      attacker: (attacker && this.npcs.npcs.get(attacker)) || null,
+      attacker: (!horse && attacker && this.npcs.npcs.get(attacker)) || null,
+      horse,
+      rider: horse?.rider ?? null,
     };
     if (!this.emit('playerHarm', p, harm)) {
       verdict({ ruling: RULING.refused, value: 0 });

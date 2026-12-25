@@ -6,6 +6,7 @@
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "../replicas/remote.hpp"
+#include "dodges.hpp"
 
 #include <algorithm>
 #include <unordered_map>
@@ -54,18 +55,22 @@ struct DefenceCatchUp {
 };
 std::unordered_map<core::EntityId, DefenceCatchUp> defence_catch_ups;
 constexpr float kDefenceCatchUpScale = 4.0f;
-// The last measured contact-to-answer time of a local swing, in ms (47-110).
+// Use a short estimate until the first local swing gets an answer.
 ULONGLONG combat_round_trip_ms = 80;
-constexpr ULONGLONG kMinRoundTripMs = 30;
-constexpr ULONGLONG kMaxRoundTripMs = 200;
+constexpr ULONGLONG kMinRoundTripMs = kcds::runtime::combat::kMinRoundTripMs;
+constexpr ULONGLONG kMaxRoundTripMs = kcds::runtime::combat::kMaxRoundTripMs;
+
+void record_combat_round_trip_ms(ULONGLONG sample_ms) {
+  combat_round_trip_ms =
+      kcds::runtime::combat::smoothed_round_trip_ms(combat_round_trip_ms, sample_ms);
+}
 
 void start_defence_catch_up(core::EntityId player) {
   const auto replica = remotes.find(player);
   if (replica == remotes.end() || !replica->second.skeleton || defence_catch_ups.count(player)) {
     return;
   }
-  const ULONGLONG round_trip =
-      (std::min)((std::max)(combat_round_trip_ms, kMinRoundTripMs), kMaxRoundTripMs);
+  const auto round_trip = std::clamp(combat_round_trip_ms, kMinRoundTripMs, kMaxRoundTripMs);
   const ULONGLONG now = GetTickCount64();
   auto local_actor = static_cast<std::uint8_t*>(local_combat_actor.load());
   auto local_movement = local_actor ? *reinterpret_cast<void**>(local_actor + 632) : nullptr;

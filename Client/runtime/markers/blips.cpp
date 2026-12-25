@@ -1,4 +1,5 @@
 #include "blips.hpp"
+#include "objective_match.hpp"
 
 #include <algorithm>
 #include <array>
@@ -500,18 +501,7 @@ bool image_at(const float position[3], std::string& name) {
 }
 
 bool objective_at(const float position[3], int& objective) {
-  constexpr float kSamePlace = 0.05f;
-  if (!position) {
-    return false;
-  }
-  for (const auto& [key, point] : objective_points) {
-    if (std::fabs(point.position[0] - position[0]) < kSamePlace &&
-        std::fabs(point.position[1] - position[1]) < kSamePlace) {
-      objective = int(key & 0xffffffffu);
-      return true;
-    }
-  }
-  return false;
+  return match_objective_at(objective_points, position, objective);
 }
 
 bool point_image(const void* point, std::string& name) {

@@ -42,4 +42,8 @@ KCD2S_TEST(game_folder, store_layout_keeps_the_exe_in_the_install_folder) {
   // A folder only named like Bin's build folder is not mistaken for one.
   KCD2S_CHECK(root_of("C:/Binaries/Game/KingdomCome.exe") ==
               std::filesystem::path("C:/Binaries/Game"));
+  // Mixed-case BIN inside a Content folder still resolves to Content.
+  KCD2S_CHECK(root_of("D:/XboxGames/KCD2/Content/BIN/Win64MasterMaster/KingdomCome.exe") ==
+              std::filesystem::path("D:/XboxGames/KCD2/Content"));
+  KCD2S_CHECK(root_of("") == std::filesystem::path());
 }

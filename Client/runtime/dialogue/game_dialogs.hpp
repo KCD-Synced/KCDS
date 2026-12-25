@@ -16,6 +16,11 @@ namespace kcds::runtime::dialogue::game_dialogs {
 
 using Logger = void (*)(const char* format, ...);
 
+// Participants belong to a single world. Leave the game's menu and campaign alone.
+inline bool can_start(bool multiplayer_world, bool world_ready) {
+  return !multiplayer_world || world_ready;
+}
+
 // Hooks the start (the address from its signature). False when it cannot.
 bool install(void* start, Logger logger);
 

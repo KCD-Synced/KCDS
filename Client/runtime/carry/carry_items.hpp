@@ -22,6 +22,10 @@
 // A replica carries what its owner carries the same way, and lets go at once when its owner's
 // carry ends.
 //
+// The game's carry action must not lose its item or its place on the actor while it runs
+// (carry_guard.hpp): a new carry starts only on an actor with no carry action left, and an item
+// laid for a carry is taken away only once no carry action holds it.
+//
 // Engine thread.
 #ifndef KCDS_RUNTIME_CARRY_CARRY_ITEMS_HPP
 #define KCDS_RUNTIME_CARRY_CARRY_ITEMS_HPP
@@ -69,8 +73,9 @@ bool carry_new(void* actor, const Guid& item_class, const float* position);
 // with the game's clip and carry it. False when the game will not.
 bool carry_laid(void* actor, void* item);
 
-// Has the actor put the carried item down: with the game's put-down, or let go at once. False
-// when it carries none.
+// Has the actor put the carried item down: with the game's put-down, or let go at once. Let go
+// at once also ends a carry that has let its item go and still plays its put-down clip. False when
+// it carries none.
 bool put_down(void* actor, bool at_once);
 
 // The "carry" field of the local actor (kcd2s/integration/carry.hpp). Once the carry of an item
@@ -84,8 +89,17 @@ std::string capture(void* actor);
 void keep_replica(std::uint32_t player, void* actor, const float* position,
                   const std::string& field);
 
-// The replica of player is gone.
-void forget(std::uint32_t player);
+// The replica of player (its actor, still there) is gone: a carry shown on it is ended and its
+// items go.
+void forget(std::uint32_t player, void* actor);
+
+// Whether a carry action of the actor holds an item, in any phase.
+bool holds(void* actor, void* item);
+
+// The ground items would take away an item a carry action of the local actor holds (a stack the
+// game's own carry took up): this module takes it over instead. It is reported where the carry
+// lets it go, as an item of its own, and taken away once no carry action holds it.
+void take_over(void* actor, void* item);
 
 // The replicas of this world go.
 void reset();

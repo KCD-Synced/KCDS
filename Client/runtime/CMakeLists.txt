@@ -1,10 +1,20 @@
 # Native multiplayer client and launchers. Shared contracts come from Backend/integration.
 option(KCD2S_BUILD_GAME_CLIENT "Build native experimental multiplayer adapter" OFF)
 if(KCD2S_BUILD_TESTS)
+  kcd2s_add_test(NAME runtime.hud_common_events TARGET test_runtime_hud_common_events
+    SOURCES hud/tests/common_events_test.cpp)
+  kcd2s_add_test(NAME runtime.hud_knockout_clips TARGET test_runtime_hud_knockout_clips
+    SOURCES hud/tests/knockout_clips_test.cpp)
+  kcd2s_add_test(NAME runtime.collision_source TARGET test_runtime_collision_source
+    SOURCES combat/collision_source_test.cpp)
   kcd2s_add_test(NAME runtime.material_capacity TARGET test_runtime_material_capacity
     SOURCES characters/tests/material_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.interior_rooms TARGET test_runtime_interior_rooms
     SOURCES prefabs/tests/interior_rooms_test.cpp prefabs/interior_rooms.cpp)
+  kcd2s_add_test(NAME runtime.clip_volume_file TARGET test_runtime_clip_volume_file
+    SOURCES prefabs/tests/clip_volume_file_test.cpp prefabs/clip_volume_file.cpp)
+  kcd2s_add_test(NAME runtime.brush_pose TARGET test_runtime_brush_pose
+    SOURCES prefabs/tests/brush_pose_test.cpp)
   kcd2s_add_test(NAME runtime.feature_capacity TARGET test_runtime_feature_capacity
     SOURCES characters/tests/feature_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.pipeline_metrics TARGET test_runtime_pipeline_metrics
@@ -25,12 +35,16 @@ if(KCD2S_BUILD_TESTS)
     SOURCES npcs/combat_mode_test.cpp)
   kcd2s_add_test(NAME runtime.npc_ui_restore TARGET test_runtime_npc_ui_restore
     SOURCES npcs/npc_ui_restore_test.cpp)
+  kcd2s_add_test(NAME runtime.npc_route TARGET test_runtime_npc_route
+    SOURCES npcs/npc_route_test.cpp)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest
     SOURCES dev_tools/launch/tests/package_manifest_test.cpp dev_tools/launch/package_manifest.cpp)
   kcd2s_add_test(NAME runtime.store_copy TARGET test_runtime_store_copy
     SOURCES dev_tools/launch/tests/store_copy_test.cpp dev_tools/launch/store_copy.cpp)
   kcd2s_add_test(NAME runtime.gog_report TARGET test_runtime_gog_report
     SOURCES identity/tests/gog_report_test.cpp identity/gog_report.cpp)
+  kcd2s_add_test(NAME runtime.epic_catalog TARGET test_runtime_epic_catalog
+    SOURCES identity/tests/epic_catalog_test.cpp)
   kcd2s_add_test(NAME runtime.game_folder TARGET test_runtime_game_folder
     SOURCES game_folder/tests/game_folder_test.cpp game_folder/game_folder.cpp)
   kcd2s_add_test(NAME runtime.table_patch TARGET test_runtime_table_patch
@@ -52,6 +66,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/replica_drift_test.cpp)
   kcd2s_add_test(NAME runtime.ladder_hold TARGET test_runtime_ladder_hold
     SOURCES movement/tests/ladder_hold_test.cpp)
+  kcd2s_add_test(NAME runtime.ladder_landing TARGET test_runtime_ladder_landing
+    SOURCES siege/tests/ladder_landing_test.cpp)
+  kcd2s_add_test(NAME runtime.carry_guard TARGET test_runtime_carry_guard
+    SOURCES carry/tests/carry_guard_test.cpp)
   kcd2s_add_test(NAME runtime.resources_wait TARGET test_runtime_resources_wait
     SOURCES session/tests/resources_wait_test.cpp)
   kcd2s_add_test(NAME runtime.arm_ik TARGET test_runtime_arm_ik
@@ -60,12 +78,16 @@ if(KCD2S_BUILD_TESTS)
     SOURCES animation/tests/hand_ik_test.cpp)
   kcd2s_add_test(NAME runtime.replica_hands TARGET test_runtime_replica_hands
     SOURCES weapons/tests/replica_hands_test.cpp)
+  kcd2s_add_test(NAME runtime.torch_crouch TARGET test_runtime_torch_crouch
+    SOURCES weapons/tests/torch_crouch_test.cpp)
   kcd2s_add_test(NAME runtime.web_world_screen TARGET test_runtime_web_world_screen
     SOURCES ../ui/web/tests/world_screen_test.cpp)
   kcd2s_add_test(NAME runtime.web_frame_slots TARGET test_runtime_web_frame_slots
     SOURCES ../ui/web/tests/frame_slots_test.cpp)
   kcd2s_add_test(NAME runtime.web_key_tracker TARGET test_runtime_web_key_tracker
     SOURCES ../ui/web/tests/key_tracker_test.cpp)
+  kcd2s_add_test(NAME runtime.interaction_menu TARGET test_runtime_interaction_menu
+    SOURCES interactions/tests/interaction_menu_test.cpp)
   kcd2s_add_test(NAME runtime.creator_stage TARGET test_runtime_creator_stage
     SOURCES character_creator/tests/creator_stage_test.cpp LIBS kcd2s::sdk)
   kcd2s_add_test(NAME runtime.world_texture_match TARGET test_runtime_world_texture_match
@@ -82,8 +104,12 @@ if(KCD2S_BUILD_TESTS)
     SOURCES appearance/tests/animation_events_test.cpp appearance/animation_events.cpp)
   kcd2s_add_test(NAME runtime.character_stats TARGET test_runtime_character_stats
     SOURCES hud/character_stats/tests/stat_rows_test.cpp)
+  kcd2s_add_test(NAME runtime.hud_parts_shown TARGET test_runtime_hud_parts_shown
+    SOURCES hud/tests/parts_shown_test.cpp)
   kcd2s_add_test(NAME runtime.marker_shapes TARGET test_runtime_marker_shapes
     SOURCES markers/tests/marker_shapes_test.cpp markers/marker_shapes.cpp)
+  kcd2s_add_test(NAME runtime.objective_match TARGET test_runtime_objective_match
+    SOURCES markers/tests/objective_match_test.cpp)
   kcd2s_add_test(NAME runtime.key_places TARGET test_runtime_key_places
     SOURCES keybinds/tests/key_places_test.cpp)
   kcd2s_add_test(NAME runtime.keybind_conflicts TARGET test_runtime_keybind_conflicts
@@ -106,6 +132,9 @@ if(KCD2S_BUILD_TESTS)
     SOURCES props/tests/glide_path_test.cpp props/glide_path.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.props_shadow_model TARGET test_runtime_props_shadow_model
     SOURCES props/tests/shadow_model_test.cpp)
+  # When a hidden preview entity is removed (props).
+  kcd2s_add_test(NAME runtime.props_retired_entities TARGET test_runtime_props_retired_entities
+    SOURCES props/tests/retired_entities_test.cpp)
   kcd2s_add_test(NAME runtime.layer_catalog TARGET test_runtime_layer_catalog
     SOURCES level/tests/layer_catalog_test.cpp level/layer_catalog.cpp)
   kcd2s_add_test(NAME runtime.zip_read TARGET test_runtime_zip_read
@@ -129,6 +158,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/motion_index_test.cpp)
   kcd2s_add_test(NAME runtime.view_steps TARGET test_runtime_view_steps
     SOURCES camera/tests/view_steps_test.cpp)
+  kcd2s_add_test(NAME runtime.dice_pieces TARGET test_runtime_dice_pieces
+    SOURCES dice/tests/dice_pieces_test.cpp)
+  kcd2s_add_test(NAME runtime.script_pitch TARGET test_runtime_script_pitch
+    SOURCES camera/tests/script_pitch_test.cpp)
   kcd2s_add_test(NAME runtime.remote_ui_role TARGET test_runtime_remote_ui_role
     SOURCES replicas/remote_ui_role_test.cpp replicas/remote_interactor_scope_test.cpp)
   kcd2s_add_test(NAME runtime.retirement_fence TARGET test_runtime_retirement_fence
@@ -136,11 +169,14 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.damage_reports TARGET test_runtime_damage_reports
     SOURCES combat/damage_reports_test.cpp combat/damage_reports.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.replica_wake TARGET test_runtime_replica_wake
-    SOURCES knockout/replica_wake_test.cpp LIBS kcd2s::integration)
+    SOURCES knockout/replica_wake_test.cpp knockout/replica_ragdoll_gate_test.cpp
+    LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.faint TARGET test_runtime_faint
     SOURCES knockout/faint_test.cpp knockout/faint.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.fall_knockout TARGET test_fall_knockout
     SOURCES knockout/fall_knockout_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.carried_slave TARGET test_runtime_carried_slave
+    SOURCES carry/carried_slave_test.cpp)
   kcd2s_add_test(NAME runtime.npc_health TARGET test_runtime_npc_health
     SOURCES npcs/npc_health_test.cpp npcs/npc_health.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.replica_contact TARGET test_runtime_replica_contact
@@ -153,8 +189,14 @@ if(KCD2S_BUILD_TESTS)
     SOURCES combat/held_attack_presses_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.refused_pair TARGET test_runtime_refused_pair
     SOURCES combat/refused_pair_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.reaction_return TARGET test_runtime_reaction_return
+    SOURCES combat/reaction_return_test.cpp)
   kcd2s_add_test(NAME runtime.owned_horse TARGET test_runtime_owned_horse
     SOURCES riding/owned_horse_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.ragdoll_pose TARGET test_runtime_ragdoll_pose
+    SOURCES riding/ragdoll_pose_test.cpp)
+  kcd2s_add_test(NAME runtime.dead_body TARGET test_runtime_dead_body
+    SOURCES npcs/dead_body_test.cpp)
   kcd2s_add_test(NAME runtime.dodges TARGET test_runtime_dodges
     SOURCES combat/dodges_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.priced_hits TARGET test_runtime_priced_hits
@@ -168,6 +210,8 @@ if(KCD2S_BUILD_TESTS)
     LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.smart_object_floors TARGET test_runtime_smart_object_floors
     SOURCES smart_objects/floor_reach_test.cpp)
+  kcd2s_add_test(NAME runtime.alchemy_table TARGET test_runtime_alchemy_table
+    SOURCES smart_objects/alchemy_table_test.cpp)
   kcd2s_add_test(NAME runtime.max_column_movie TARGET test_runtime_max_column_movie
     SOURCES inventory/max_column_movie_test.cpp inventory/max_column_movie.cpp)
   kcd2s_add_test(NAME runtime.collider_within TARGET test_runtime_collider_within
@@ -185,6 +229,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES voice/listener_place_test.cpp)
   kcd2s_add_test(NAME runtime.hint_width_movie TARGET test_runtime_hint_width_movie
     SOURCES action_hints/hint_width_movie_test.cpp action_hints/hint_width_movie.cpp)
+  kcd2s_add_test(NAME runtime.held_map_keys TARGET test_runtime_held_map_keys
+    SOURCES action_hints/held_map_keys_test.cpp)
   kcd2s_add_test(NAME runtime.discord_activity TARGET test_runtime_discord_activity
     SOURCES discord/discord_activity_test.cpp)
   kcd2s_add_test(NAME runtime.discord_login TARGET test_runtime_discord_login
@@ -199,6 +245,10 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
     SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.quiver_place TARGET test_runtime_quiver_place
+    SOURCES animation/quiver_place_test.cpp)
+  kcd2s_add_test(NAME runtime.feet_lock_holds TARGET test_runtime_feet_lock_holds
+    SOURCES animation/feet_lock_holds_test.cpp)
   kcd2s_add_test(NAME runtime.pe_sections TARGET test_runtime_pe_sections
     SOURCES core/pe_sections_test.cpp)
   kcd2s_add_test(NAME runtime.game_layouts TARGET test_runtime_game_layouts
@@ -557,7 +607,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            prefabs/game_prefabs.cpp prefabs/local_prefabs.cpp
                                            prefabs/prefab_links.cpp
                                            prefabs/prefab_interiors.cpp
-                                           prefabs/interior_rooms.cpp
+                                           prefabs/interior_rooms.cpp prefabs/clip_volume_file.cpp
+                                           prefabs/clip_volumes.cpp
                                            terrain/terrain_edits.cpp terrain/terrain_ops.cpp
                                            vegetation/local_vegetation.cpp
                                            collision/local_collision.cpp
@@ -703,6 +754,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            ground/ground_install.cpp hud/notices_install.cpp
                                            campaign/campaign_scripts.cpp
                                            carry/body_carry_install.cpp
+                                           carry/carried_slave_hook.cpp
                                            replicas/replica_guards_install.cpp
                                            ranged/aim_install.cpp
                                            pickpocket/pickpocket_install.cpp
@@ -892,6 +944,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE animation/player_animation.cpp
                                            animation/animation_props.cpp
                                            animation/upper_body.cpp
+                                           animation/feet_lock.cpp
                                            animation/no_gravity.cpp
                                            animation/pointing.cpp
                                            animation/hand_targets.cpp
@@ -985,6 +1038,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   target_sources(kcd2s-game-client PRIVATE graves/graves.cpp)
   # The smart objects scripts place, the game's prefabs built natively (smart_objects).
   target_sources(kcd2s-game-client PRIVATE smart_objects/placed_smart_objects.cpp
+                                           smart_objects/alchemy_table.cpp
                                            smart_objects/floor_reach.cpp
                                            smart_objects/nested_prefabs.cpp)
   # The server's level edits: level entities and brushes hidden or moved (level).
@@ -1113,5 +1167,23 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   if(TARGET kcds_launcher_sentry)
     target_link_libraries(kcd2s-game-client PRIVATE kcds::launcher_sentry)
     kcds_ship_crash_handler(kcd2s-game-client)
+  endif()
+  if(KCD2S_BUILD_TESTS)
+    kcd2s_add_test(NAME runtime.resource_audio TARGET test_runtime_resource_audio
+      SOURCES audio/tests/resource_audio_test.cpp audio/resource_audio.cpp audio/audio_install.cpp
+              audio/voice_files.cpp
+      LIBS kcd2s::integration kcd2s_runtime_minhook)
+    target_compile_definitions(test_runtime_resource_audio PRIVATE NOMINMAX)
+    target_include_directories(test_runtime_resource_audio PRIVATE ${KCD2S_MINHOOK_DIR}/include)
+    kcd2s_add_test(NAME runtime.web_view_lifetime TARGET test_runtime_web_view_lifetime
+      SOURCES ../ui/web/tests/view_lifetime_test.cpp ../ui/web/page_keyboard.cpp
+      LIBS kcds::cef kcds::loader_abi d3d11 dxgi d2d1 user32 gdi32 advapi32 ole32 shell32 shlwapi)
+    target_include_directories(test_runtime_web_view_lifetime PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../ui/web")
+    add_dependencies(test_runtime_web_view_lifetime kcds-web-helper)
+    kcds_ship_cef(test_runtime_web_view_lifetime)
+    add_custom_command(TARGET test_runtime_web_view_lifetime POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:kcds-web-helper>"
+              "$<TARGET_FILE_DIR:test_runtime_web_view_lifetime>")
   endif()
 endif()

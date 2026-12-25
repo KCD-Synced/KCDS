@@ -44,13 +44,11 @@ namespace native_chat = kcd2s::native_chat;
 
 namespace {
 
-// A relayed combat event to apply; for a contact on the local player, when it arrived and whether
-// the dodger's screen answered it (dodges.hpp answer_contact).
+// A relayed combat event and its arrival time for the local dodge window.
 struct Incoming {
   integration::MeleeEvent impact;
   std::optional<integration::HitVerdict> verdict;
   std::uint64_t arrived = 0;
-  bool dodge_answered = false;
 };
 // Contacts on the local player waiting while a dodge window is open on it (engine thread).
 std::vector<Incoming> dodge_waiting;
@@ -242,16 +240,24 @@ void tick_combat_relay(const Frame& frame) {
         keep_lock_until.store(GetTickCount64() + kKeepLockMs);
         log("COMBAT TARGET auto lock on striker %u", impact.source);
       }
-      // The dodger's own screen answers the blow first.
-      if (!entry.dodge_answered) {
+      // A contact returning with a verdict already passed the dodge check before it was held.
+      if (!entry.verdict) {
         namespace combat = kcds::runtime::combat;
-        const auto answer = combat::answer_contact(tick_ms, entry.arrived, local_slot_dodge_at(),
-                                                   local_dodge_windows(local_actor));
+        const auto one_way_ms = combat_round_trip_ms / 2;
+        const auto max_wait_ms = combat::dodge_wait_ms(one_way_ms, combat::kDefaultReplicaDelayMs);
+        // The perfect block continues into its riposte under the same defence action.
+        const bool early_release =
+            local_action == kNativeGuardAction || local_action == kNativeDefenceAction ||
+            local_action == kNativeMasterStrikeAction ||
+            local_action == kNativeMasterStruckAction || local_action == kNativeAttackAction ||
+            local_action == kNativeHitAction;
+        const auto answer =
+            combat::answer_contact(tick_ms, entry.arrived, local_slot_dodge_at(),
+                                   local_dodge_windows(local_actor), max_wait_ms, early_release);
         if (answer == combat::DodgeAnswer::Wait) {
           dodge_waiting.push_back(entry);
           continue;
         }
-        entry.dodge_answered = true;
         if (answer == combat::DodgeAnswer::Dodged) {
           log("COMBAT DODGE relayed blow source=%u dodged on this screen (%llu ms after it came)",
               impact.source, static_cast<unsigned long long>(tick_ms - entry.arrived));
@@ -748,7 +754,7 @@ void tick_combat_relay(const Frame& frame) {
       // swing stays at the blades until the game starts the attacker's deflection clip below, so
       // it does not run on through the defender's weapon first.
       if (swing_hold.skeleton && impact.target == swing_hold.victim) {
-        combat_round_trip_ms = GetTickCount64() - swing_hold.started;
+        record_combat_round_trip_ms(GetTickCount64() - swing_hold.started);
         const bool defended = impact.reaction_data[161] || impact.reaction_data[163];
         if (defended) {
           swing_hold.until = GetTickCount64() + kDeflectionWaitMs;
@@ -791,6 +797,8 @@ void tick_combat_relay(const Frame& frame) {
         // then plays the collision reaction.
         const float health_before = *reinterpret_cast<float*>(target_soul + 1800);
         clip_trace_until.store(GetTickCount64() + kTrampleFallMs);
+        // The game's scripted damage that follows is this horse's collision (held_harm.cpp).
+        note_trample(impact.source, horse_engine);
         const bool native_event =
             apply_trample_damage(data, ridden_horse_actor(impact.source), target_actor);
         auto rules = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(get_services()) + 416);

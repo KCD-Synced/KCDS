@@ -5,7 +5,10 @@
 
 #include "../book/resource_book.hpp"
 #include "../core/log.hpp"
+#include "../doors/doors.hpp"
 #include "../input/resource_input.hpp"
+#include "../interactions/station_prompts.hpp"
+#include "../smart_objects/floor_reach.hpp"
 #include "../core/natives.hpp"
 #include "../npcs/npc_attack.hpp"
 #include "../npcs/npc_health.hpp"
@@ -105,8 +108,23 @@ void __fastcall hooked_combat_input(void* self, const void* action, int mode, fl
   }
   // A press of the game's seat keys: a placed smart object's seat, which the game itself does not
   // seat the player on, is the server's to seat them on (Client/resources/placed_seats.cjs).
+  // The key acts on what the interactor aims at: a press aimed at another thing (a door, a chest)
+  // is that thing's, and must not seat the player on a bench beside it. Aimed at nothing it may
+  // still be a placed alchemy table's, which the game offers no use on.
   if (local && name && mode == 1) {
-    kcds::runtime::input::game_use_pressed(name);
+    const unsigned focus = kcds::runtime::interactions::stations::focus();
+    bool at_door = false;
+    if (view_matrix_valid) {
+      const float eye[3] = {view_matrix[3], view_matrix[7], view_matrix[11]};
+      const float forward[3] = {view_matrix[1], view_matrix[5], view_matrix[9]};
+      at_door = kcds::runtime::doors::door_ahead(eye, forward);
+    }
+    if (!at_door && (focus == 0 || kcds::runtime::smart_objects::floors::placed_entity(focus))) {
+      const float forward[2] = {view_matrix[1], view_matrix[5]};
+      kcds::runtime::input::game_use_pressed(name, view_matrix_valid ? forward : nullptr);
+    } else if (std::strcmp(name, "use_bed_sit") == 0) {
+      log("COMBAT INPUT seat key left to %s", at_door ? "a door ahead" : "the aimed entity");
+    }
   }
   // A lock on: an NPC replica near the player is engaged (NPC_ENGAGE, npcs/native_npcs).
   if (local && name && mode == 1 && std::strcmp(name, "opponent_lock") == 0)
