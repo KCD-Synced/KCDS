@@ -65,6 +65,16 @@ struct NativeNpc {
   double died_at = -1;
   bool pose_sent{};
   std::string pose_applied;
+  // The dead body came back (a new character after a game screen, shown again): it is laid out
+  // dead again once it can be (dead_body.hpp).
+  bool lay_out_again{};
+  // How often it was made a ragdoll anew since it came back; the pose waits until lay_out_at;
+  // the laid-out pose is checked against its skeleton at pose_check_at (-1: not to check).
+  unsigned lay_out_attempts{};
+  // Given the "alive" profile last tick: "ragdoll" follows (dead_body.hpp LayOutStep).
+  bool ragdoll_next{};
+  double lay_out_at{};
+  double pose_check_at = -1;
   // This client simulates the NPC: the body is of the soul's own class.
   bool authority{};
   // Npc.setExpression as last put on the body here.
