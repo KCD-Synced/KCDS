@@ -1,4 +1,5 @@
 #include "epic_licence.hpp"
+#include "epic_catalog.hpp"
 
 #include <Windows.h>
 
@@ -74,8 +75,6 @@ constexpr std::int32_t kOwnershipAPIVersion = 2;
 constexpr std::int32_t kLoggedIn = 2;
 constexpr std::int32_t kSuccess = 0;
 constexpr std::size_t kMaxTokenBytes = 48 * 1024;
-constexpr char kNamespace[] = "e5429798296d4f78b8090f243b00cf11";
-constexpr char kCatalogItem[] = "d7a97fd7d48c4963bdae64681e4cd874";
 constexpr auto kDispatchWait = std::chrono::seconds(2);
 constexpr auto kTokenWait = std::chrono::seconds(10);
 
@@ -105,7 +104,7 @@ struct Request {
   std::uint64_t epoch = 0;
   Account account = nullptr;
   OwnershipOptions options{};
-  const char* items[1] = {kCatalogItem};
+  std::array<const char*, kEpicCatalogItems.size()> items = kEpicCatalogItems;
   bool started = false;
   bool done = false;
   bool abandoned = false;
@@ -281,7 +280,8 @@ void dispatch_on_tick(Platform handle) {
     request->platform = handle;
     request->epoch = epoch;
     request->account = account;
-    request->options = {kOwnershipAPIVersion, account, request->items, 1, kNamespace};
+    request->options = {kOwnershipAPIVersion, account, request->items.data(),
+                        static_cast<std::uint32_t>(request->items.size()), kEpicCatalogNamespace};
     request->started = true;
     current.changed.notify_all();
   }

@@ -43,6 +43,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES dev_tools/launch/tests/store_copy_test.cpp dev_tools/launch/store_copy.cpp)
   kcd2s_add_test(NAME runtime.gog_report TARGET test_runtime_gog_report
     SOURCES identity/tests/gog_report_test.cpp identity/gog_report.cpp)
+  kcd2s_add_test(NAME runtime.epic_catalog TARGET test_runtime_epic_catalog
+    SOURCES identity/tests/epic_catalog_test.cpp)
   kcd2s_add_test(NAME runtime.game_folder TARGET test_runtime_game_folder
     SOURCES game_folder/tests/game_folder_test.cpp game_folder/game_folder.cpp)
   kcd2s_add_test(NAME runtime.table_patch TARGET test_runtime_table_patch
