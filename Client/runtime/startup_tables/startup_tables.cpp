@@ -117,7 +117,11 @@ std::string narrow(const std::filesystem::path& path) {
 // The game's own text of a table (its game path) from the game's Data/Tables.pak; nullopt when the
 // pack or the table cannot be read.
 std::optional<std::string> game_table(const std::string& game_path) {
-  const std::filesystem::path pack = game_folder::root() / L"Data" / L"Tables.pak";
+  const std::filesystem::path root = game_folder::root();
+  if (root.empty()) {
+    return std::nullopt;
+  }
+  const std::filesystem::path pack = root / L"Data" / L"Tables.pak";
   std::ifstream in(pack, std::ios::binary);
   std::error_code error;
   const std::uint64_t size = std::filesystem::file_size(pack, error);
@@ -310,6 +314,9 @@ void mount(void* pak, const char* binding_root, Logger logger) {
   if (entries.empty()) {
     return;
   }
+  std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
+    return normal_path(left.first) < normal_path(right.first);
+  });
   merge_tree_tables(entries, folder.c_str());
   const std::filesystem::path pack = base / (folder + ".pak");
   {
@@ -379,18 +386,8 @@ bool keep(const std::string& path, const std::string& text) {
     out.write(text.data(), std::streamsize(text.size()));
   }
   if (log_line) {
-    // The perk database's rows (C_PerkDatabase: rows from + 0x30 to + 0x38, 120 bytes
-    // each; the game's own tables hold 945), for the log.
-    std::size_t rows = 0;
-    if (crypak_global) {
-      const auto* database =
-          reinterpret_cast<const std::uint8_t*>(crypak_global) - (0x18492D850 - 0x18532E150);
-      const auto begin = *reinterpret_cast<const std::uintptr_t*>(database + 0x30);
-      const auto end = *reinterpret_cast<const std::uintptr_t*>(database + 0x38);
-      rows = end > begin ? (end - begin) / 120 : 0;
-    }
-    log_line("STARTUP TABLES %s: %s kept, %s (the game's perk table has %zu rows)", folder.c_str(),
-             path.c_str(), loaded ? "loaded at this start" : "for the next start", rows);
+    log_line("STARTUP TABLES %s: %s kept, %s", folder.c_str(), path.c_str(),
+             loaded ? "loaded at this start" : "for the next start");
   }
   if (tell && notify_player) {
     notify_player(kRestartNotice);

@@ -30,13 +30,31 @@ DWORD resolve_animation_targets(StartupTargets& targets) {
                      "48 8D 81 10 01 00 00 C3 CC CC CC CC CC CC CC CC 48 8D 41 24 C3");
   human_overlay_natives.resolveHash =
       resolve_unique("HumanOverlayAlias", "48 83 C1 28 E9 57 FA FF FF");
+  if (!human_overlay_natives.resolveHash) {
+    // The alias thunk tail-jumps by a build-specific displacement; fall back to its vtable slot.
+    void* vtable = resolve_by_vtable_class(
+        "AnimationSetVtable",
+        "48 89 5C 24 08 57 48 83 EC 20 48 8D 05 ?? ?? ?? ?? 48 8B F9 48 89 01 E8 ?? ?? ?? ?? "
+        "48 8D 9F 88 00 00 00",
+        13, 17, ".?AVCAnimationSet@@", true);
+    if (vtable) {
+      constexpr std::size_t kAliasVtableSlot = 8;
+      const auto* slots = static_cast<void* const*>(vtable);
+      const auto* end = reinterpret_cast<const std::uint8_t*>(slots + kAliasVtableSlot + 1);
+      if (end <= image + image_size && slots[kAliasVtableSlot]) {
+        human_overlay_natives.resolveHash = slots[kAliasVtableSlot];
+        log("Signature HumanOverlayAlias matched via AnimationSet vtable");
+      }
+    }
+  }
   human_overlay_natives.entry =
       resolve_unique("HumanOverlayEntry",
                      "48 83 EC 28 4C 8B 41 08 4C 8B C9 41 83 78 FC 00 74 21 85 D2 0F 88 "
                      "?? ?? ?? ?? 41 3B 50 FC");
-  human_overlay_natives.characterManager = static_cast<void* const*>(resolve_unique(
+  human_overlay_natives.characterManager = static_cast<void* const*>(resolve_any(
       "HumanOverlayCharacterManagerSlot",
-      "48 8B 05 ?? ?? ?? ?? 48 05 C8 01 00 00 C3 CC CC 48 8B 81 A0 03 00 00 C3", 3, 7));
+      {{"48 8B 05 ?? ?? ?? ?? 48 05 C8 01 00 00 C3 CC CC 48 8B 81 A0 03 00 00 C3", 3, 7},
+       {"48 8B 05 ?? ?? ?? ?? 48 05 C8 01 00 00 C3", 3, 7}}));
   auto facial_pak_changed = resolve_unique(
       "HumanOverlayFacialPakChanged",
       "40 55 56 48 8D 6C 24 98 48 81 EC 68 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 "
@@ -45,7 +63,14 @@ DWORD resolve_animation_targets(StartupTargets& targets) {
   if (!human_overlay_natives.getAnimationSet || !human_overlay_natives.getSkeleton ||
       !human_overlay_natives.resolveHash || !human_overlay_natives.entry ||
       !human_overlay_natives.characterManager || !facial_pak_changed) {
-    log("HUMAN OVERLAY native identity signatures missing; adapter not started");
+    log("HUMAN OVERLAY native identity signatures missing (set=%u skel=%u alias=%u entry=%u "
+        "mgr=%u pak=%u); adapter not started",
+        unsigned(human_overlay_natives.getAnimationSet != nullptr),
+        unsigned(human_overlay_natives.getSkeleton != nullptr),
+        unsigned(human_overlay_natives.resolveHash != nullptr),
+        unsigned(human_overlay_natives.entry != nullptr),
+        unsigned(human_overlay_natives.characterManager != nullptr),
+        unsigned(facial_pak_changed != nullptr));
     return 1;
   }
   human_overlay_install_pending.store(true);

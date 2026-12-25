@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -38,6 +39,12 @@ std::string lower(std::string text) {
   return text;
 }
 
+bool is_pak_path(const fs::path& path) {
+  const std::wstring ext = path.extension().wstring();
+  return ext.size() == 4 && ext[0] == L'.' && std::towlower(ext[1]) == L'p' &&
+         std::towlower(ext[2]) == L'a' && std::towlower(ext[3]) == L'k';
+}
+
 bool ends_with(const std::string& text, const char* end) {
   const std::size_t size = std::char_traits<char>::length(end);
   return text.size() > size && text.compare(text.size() - size, size, end) == 0;
@@ -61,7 +68,8 @@ std::vector<Request> waiting;
 
 // The game's Data folder, in its install folder (game_folder/game_folder.hpp).
 fs::path data_folder() {
-  return kcds::runtime::game_folder::root() / "Data";
+  const fs::path root = kcds::runtime::game_folder::root();
+  return root.empty() ? fs::path{} : root / "Data";
 }
 
 // A pack's file names (none when it is not a zip).
@@ -94,8 +102,14 @@ void read_packs() {
   std::vector<std::string> found_objects;
   std::vector<std::string> found_clips;
   std::error_code error;
-  for (const auto& entry : fs::directory_iterator(data_folder(), error)) {
-    if (entry.path().extension() != ".pak") {
+  const fs::path data = data_folder();
+  if (data.empty()) {
+    game_client::log("STUDIO game files: game install folder could not be resolved");
+    ready.store(true);
+    return;
+  }
+  for (const auto& entry : fs::directory_iterator(data, error)) {
+    if (!is_pak_path(entry.path())) {
       continue;
     }
     for (const std::string& name : pack_names(entry.path())) {
