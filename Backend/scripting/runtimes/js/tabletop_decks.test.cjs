@@ -236,7 +236,7 @@ test('decks: draw and pass keys with their labels, restock, a 32-card deck', asy
   const henry = f.report(7);
   f.table.sit(henry, 0);
   // At first a pass key and a look key, no draw key.
-  const look = 'Look closer';
+  const look = '@ui_hud_examine';
   assert.deepEqual(lastTabletop(f, 7).actions, { draw: false, pass: 'Pass', look });
   key(f, henry, 'draw');
   key(f, henry, 'pass');

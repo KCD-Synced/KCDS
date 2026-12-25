@@ -52,7 +52,7 @@ class ResourcePlacedSeats {
       return;
     }
     // The game's own seats show their stand-up on W only.
-    this.standHint = this.hints.create({ key: 'move_forward', text: 'Stand up' }, () => {
+    this.standHint = this.hints.create({ key: 'move_forward', text: '@ui_use_standup' }, () => {
       this.request({ op: 'stand' });
     });
     // W gets them up as from the game's own seats (the hint shows it); their sitting holds the

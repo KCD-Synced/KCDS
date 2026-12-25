@@ -96,5 +96,5 @@ test('prsi resource: four cards each, only a following card goes on the table, t
   // Now theirs: a draw key, or Stand after an ace.
   const keys = deck.actions(other);
   assert.ok(keys.draw !== false || keys.pass === 'Stand');
-  assert.deepEqual(deck.actions(mover), { draw: false, pass: false, look: 'Look closer' });
+  assert.deepEqual(deck.actions(mover), { draw: false, pass: false, look: '@ui_hud_examine' });
 });
