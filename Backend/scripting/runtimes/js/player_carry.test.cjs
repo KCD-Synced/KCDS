@@ -305,6 +305,45 @@ test('a late confirmation of a take-up still consumes the ground item', async ()
   assert.equal(GroundItem.all().length, 1);
 });
 
+test('an expired take-up of one kind survives a named holdItem of another kind', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const first = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(first), true);
+  host.carries.pending.get(first.id).at -= 6000;
+  assert.equal(p.holdItem('milkBucket'), true);
+  // The client confirms the first order late, after the order for the other kind.
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(first.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  assert.equal(GroundItem.all().length, 1);
+});
+
+test('an expired take-up of one kind survives a take-up of another kind', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const water = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  const milk = GroundItem.spawn('milkBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(water), true);
+  host.carries.pending.get(water.id).at -= 6000;
+  assert.equal(p.holdItem(milk), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(water.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  const waters = GroundItem.all().filter((g) => g.klass.name === 'waterBucket');
+  assert.equal(waters.length, 1);
+});
+
 test('a put-down lays a carryable ground item where the item fell', async () => {
   const { host, report, chat } = await fixture();
   const { GroundItem } = host.makeAPI();
