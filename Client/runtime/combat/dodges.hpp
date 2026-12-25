@@ -60,6 +60,14 @@ constexpr std::uint64_t kMinDodgeWaitMs = 40;
 constexpr std::uint64_t kMaxDodgeWaitMs = 130;
 constexpr std::uint64_t kDodgeWaitMarginMs = 20;
 constexpr std::uint64_t kDefaultReplicaDelayMs = 50;
+constexpr std::uint64_t kMinRoundTripMs = 30;
+constexpr std::uint64_t kMaxRoundTripMs = 200;
+
+constexpr std::uint64_t smoothed_round_trip_ms(std::uint64_t previous_ms, std::uint64_t sample_ms) {
+  const std::uint64_t previous = std::clamp(previous_ms, kMinRoundTripMs, kMaxRoundTripMs);
+  const std::uint64_t sample = std::clamp(sample_ms, kMinRoundTripMs, kMaxRoundTripMs);
+  return (3 * previous + sample + 2) / 4;
+}
 
 constexpr std::uint64_t dodge_wait_ms(std::uint64_t one_way_ms, std::uint64_t replica_delay_ms) {
   if (one_way_ms >= kMaxDodgeWaitMs || replica_delay_ms >= kMaxDodgeWaitMs) {

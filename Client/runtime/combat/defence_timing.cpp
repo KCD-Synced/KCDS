@@ -6,6 +6,7 @@
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "../replicas/remote.hpp"
+#include "dodges.hpp"
 
 #include <algorithm>
 #include <unordered_map>
@@ -56,13 +57,12 @@ std::unordered_map<core::EntityId, DefenceCatchUp> defence_catch_ups;
 constexpr float kDefenceCatchUpScale = 4.0f;
 // Use a short estimate until the first local swing gets an answer.
 ULONGLONG combat_round_trip_ms = 80;
-constexpr ULONGLONG kMinRoundTripMs = 30;
-constexpr ULONGLONG kMaxRoundTripMs = 200;
+constexpr ULONGLONG kMinRoundTripMs = kcds::runtime::combat::kMinRoundTripMs;
+constexpr ULONGLONG kMaxRoundTripMs = kcds::runtime::combat::kMaxRoundTripMs;
 
 void record_combat_round_trip_ms(ULONGLONG sample_ms) {
-  // Limit the effect of a late answer before giving it a quarter of the weight.
-  const auto sample = std::clamp(sample_ms, kMinRoundTripMs, kMaxRoundTripMs);
-  combat_round_trip_ms = (3 * combat_round_trip_ms + sample + 2) / 4;
+  combat_round_trip_ms =
+      kcds::runtime::combat::smoothed_round_trip_ms(combat_round_trip_ms, sample_ms);
 }
 
 void start_defence_catch_up(core::EntityId player) {

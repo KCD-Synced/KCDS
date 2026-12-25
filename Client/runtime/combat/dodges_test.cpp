@@ -13,6 +13,7 @@ using kcds::runtime::combat::dodge_wait_ms;
 using kcds::runtime::combat::DodgeAnswer;
 using kcds::runtime::combat::DodgeVector;
 using kcds::runtime::combat::kDefaultReplicaDelayMs;
+using kcds::runtime::combat::smoothed_round_trip_ms;
 
 namespace {
 
@@ -104,4 +105,30 @@ KCD2S_TEST(dodges, early_release_skips_the_wait_but_honours_a_slot_dodge) {
   KCD2S_CHECK(answer_contact(1000, 1000, 1001, 1, 90, true) == DodgeAnswer::Take);
   KCD2S_CHECK(answer_contact(1000, 1000, 600, 1, 90, true) == DodgeAnswer::Dodged);
   KCD2S_CHECK(answer_contact(1040, 1000, 1030, 1, 90, true) == DodgeAnswer::Dodged);
+}
+
+KCD2S_TEST(dodges, smoothed_round_trip_clamps_converges_and_limits_outliers) {
+  // Samples are clamped to [30, 200] before smoothing.
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(80, 0), 68u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(80, 10000), 110u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(0, 0), 30u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(10000, 10000), 200u);
+
+  // Single 200 ms outlier only moves the 80 ms estimate by a quarter of the gap.
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(80, 200), 110u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(110, 80), 103u);
+
+  // Rounding near the 30 ms and 200 ms boundaries reaches the exact bounds.
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(31, 30), 31u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(32, 30), 32u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(199, 200), 199u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(198, 200), 199u);
+  KCD2S_CHECK_EQ(smoothed_round_trip_ms(197, 200), 198u);
+
+  // Repeated samples converge cleanly from the 80 ms initial estimate.
+  std::uint64_t rtt = 80;
+  for (int i = 0; i < 16; ++i) {
+    rtt = smoothed_round_trip_ms(rtt, 160);
+  }
+  KCD2S_CHECK(rtt >= 158u && rtt <= 160u);
 }
