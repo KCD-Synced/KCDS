@@ -43,14 +43,84 @@ KCD2S_TEST(npc_ui_restore, screen_open_to_close_unhides_promptly_and_resets_sile
   KCD2S_CHECK_EQ(watches.clip_id, -1);
   KCD2S_CHECK(!animation_end_sent);
 
-  // Once unhidden with a live skeleton, animation queueing is allowed immediately.
-  KCD2S_CHECK(can_drive_npc_animation(true, action.body_hidden, true));
+  // Once the screen closes and the body is unhidden with a live skeleton, animation queueing is
+  // allowed immediately.
+  KCD2S_CHECK(can_drive_npc_animation(true, action.body_hidden, true, false));
+  // While a native screen is still open, driving script animations waits until close.
+  KCD2S_CHECK(!can_drive_npc_animation(true, false, true, true));
 
-  // On the following visible tick, restoration does not repeat.
+  // On the following visible tick, restoration does not repeat, and the one-shot settle reapply
+  // fires only once after the settle delay elapses.
   action = evaluate_body_visibility(state, true, false, false, false, 15.05);
   KCD2S_CHECK(!action.body_hidden);
   KCD2S_CHECK(!action.unhide);
   KCD2S_CHECK(!action.restored_visible);
+  KCD2S_CHECK(!action.screen_closed);
+  KCD2S_CHECK(!action.reapply_loop);
+
+  action = evaluate_body_visibility(state, true, false, false, false,
+                                    15.0 + kRestoreReapplyDelaySeconds);
+  KCD2S_CHECK(!action.restored_visible);
+  KCD2S_CHECK(action.reapply_loop);
+
+  action = evaluate_body_visibility(state, true, false, false, false, 16.0);
+  KCD2S_CHECK(!action.reapply_loop);
+}
+
+KCD2S_TEST(npc_ui_restore, screen_close_while_visible_flags_screen_closed_without_full_reset) {
+  UiRestoreState state;
+
+  auto action = evaluate_body_visibility(state, true, false, true, false, 5.0);
+  KCD2S_CHECK(!action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  KCD2S_CHECK(!action.restored_visible);
+  KCD2S_CHECK(!action.screen_closed);
+  KCD2S_CHECK(!can_drive_npc_animation(true, action.body_hidden, true, true));
+
+  action = evaluate_body_visibility(state, true, false, false, false, 7.0);
+  KCD2S_CHECK(!action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  KCD2S_CHECK(!action.restored_visible);
+  KCD2S_CHECK(action.screen_closed);
+  KCD2S_CHECK(!action.reapply_loop);
+  KCD2S_CHECK(can_drive_npc_animation(true, action.body_hidden, true, false));
+
+  // Subsequent visible ticks do not repeat screen_closed.
+  action = evaluate_body_visibility(state, true, false, false, false, 7.05);
+  KCD2S_CHECK(!action.screen_closed);
+  KCD2S_CHECK(!action.restored_visible);
+  KCD2S_CHECK(!action.reapply_loop);
+}
+
+KCD2S_TEST(npc_ui_restore, reopening_screen_cancels_pending_reapply_loop) {
+  UiRestoreState state;
+
+  auto action = evaluate_body_visibility(state, true, true, true, false, 1.0);
+  KCD2S_CHECK(action.body_hidden);
+
+  action = evaluate_body_visibility(state, true, true, false, false, 2.0);
+  KCD2S_CHECK(action.unhide);
+  KCD2S_CHECK(action.restored_visible);
+  KCD2S_CHECK(action.screen_closed);
+  KCD2S_CHECK(!action.reapply_loop);
+
+  // Reopening a screen before the settle delay cancels the pending reapply.
+  action = evaluate_body_visibility(state, true, false, true, false, 2.05);
+  KCD2S_CHECK(!action.reapply_loop);
+
+  action = evaluate_body_visibility(state, true, false, false, false, 3.0);
+  KCD2S_CHECK(action.screen_closed);
+  KCD2S_CHECK(!action.reapply_loop);
+}
+
+KCD2S_TEST(npc_ui_restore, detects_looping_animation_fields) {
+  KCD2S_CHECK(is_looping_animation_field("1|1||SellerLoop|"));
+  KCD2S_CHECK(is_looping_animation_field("12|1|idle_loop.caf"));
+  KCD2S_CHECK(is_looping_animation_field("7|1"));
+  KCD2S_CHECK(!is_looping_animation_field("1|0||Wave|"));
+  KCD2S_CHECK(!is_looping_animation_field("12|0|wave.caf"));
+  KCD2S_CHECK(!is_looping_animation_field(""));
+  KCD2S_CHECK(!is_looping_animation_field("invalid"));
 }
 
 KCD2S_TEST(npc_ui_restore, game_unhiding_body_itself_still_triggers_silent_restore) {
