@@ -31,8 +31,8 @@ struct UiRestoreState {
   bool was_hidden = false;
   // Whether the body was observed hidden while a game screen was open.
   bool hidden_during_screen = false;
-  // Whether a native screen covered the world or held the menu pointer on the previous tick.
-  bool was_screen_open = false;
+  // Whether a full-screen native menu covered the world on the previous tick.
+  bool was_world_covered = false;
 };
 
 // Action to take for an NPC body's visibility on the current tick.
@@ -44,9 +44,9 @@ struct BodyVisibilityAction {
   // True when the body transitioned from hidden to visible on this tick (unhidden by the client or
   // by the game), so all cached animation state should be silently cleared and re-applied.
   bool restored_visible = false;
-  // True when a game screen closed on this tick, so looping animations, expressions and replica
-  // clip sequences should be silently cleared and re-applied without restarting one-shots that
-  // were never hidden.
+  // True when a world-covering screen closed on this tick, so looping animations, expressions and
+  // replica clip sequences should be silently cleared and re-applied without restarting one-shots
+  // that were never hidden. Dialogue choices that only hold the pointer do not trigger this.
   bool screen_closed = false;
   // True once after an unhide settle window so a looping animation dropped by a delayed engine
   // reset after showing the entity is silently re-applied.
@@ -68,14 +68,18 @@ inline bool is_looping_animation_field(std::string_view field) {
 }
 
 // Decides whether a hidden NPC body should stay hidden, be shown again, or have its animation state
-// silently reset after becoming visible or after a game screen closes. Level NPCs are left to the
-// game to unhide, but their hidden-to-visible and screen-close transitions still trigger resets.
+// silently reset after becoming visible or after a world-covering screen closes. `screen_open`
+// includes pointer-holding overlays such as dialogue choices so hiding grace timers stay paused;
+// `world_covered` is true only for full screens that actually cover the world and drive animation
+// reset/gating. Level NPCs are left to the game to unhide, but their hidden-to-visible and
+// screen-close transitions still trigger resets and delayed looping reapply.
 inline BodyVisibilityAction evaluate_body_visibility(UiRestoreState& state, bool has_entity,
                                                      bool entity_hidden, bool screen_open,
-                                                     bool level_npc, double now) {
+                                                     bool world_covered, bool level_npc,
+                                                     double now) {
   BodyVisibilityAction action;
-  const bool screen_just_closed = state.was_screen_open && !screen_open;
-  state.was_screen_open = screen_open;
+  const bool screen_just_closed = state.was_world_covered && !world_covered;
+  state.was_world_covered = world_covered;
 
   if (!has_entity) {
     state.hidden_since = -1.0;
@@ -84,14 +88,16 @@ inline BodyVisibilityAction evaluate_body_visibility(UiRestoreState& state, bool
     return action;
   }
 
-  if (screen_open) {
+  if (world_covered) {
     state.reapply_at = -1.0;
   }
 
   if (!entity_hidden) {
     action.restored_visible = state.was_hidden;
     action.screen_closed = screen_just_closed;
-    if (!screen_open && state.reapply_at >= 0.0 && now >= state.reapply_at) {
+    if (action.restored_visible) {
+      state.reapply_at = world_covered ? -1.0 : now + kRestoreReapplyDelaySeconds;
+    } else if (!world_covered && state.reapply_at >= 0.0 && now >= state.reapply_at) {
       action.reapply_loop = true;
       state.reapply_at = -1.0;
     }
@@ -106,12 +112,14 @@ inline BodyVisibilityAction evaluate_body_visibility(UiRestoreState& state, bool
   if (screen_open) {
     state.hidden_during_screen = true;
     state.hidden_since = -1.0;
+    state.reapply_at = -1.0;
     action.body_hidden = true;
     return action;
   }
 
   if (level_npc) {
     state.hidden_since = -1.0;
+    state.reapply_at = -1.0;
     action.body_hidden = true;
     return action;
   }
@@ -130,6 +138,7 @@ inline BodyVisibilityAction evaluate_body_visibility(UiRestoreState& state, bool
 
   if (state.hidden_since < 0.0) {
     state.hidden_since = now;
+    state.reapply_at = -1.0;
     action.body_hidden = true;
     return action;
   }
@@ -150,9 +159,10 @@ inline BodyVisibilityAction evaluate_body_visibility(UiRestoreState& state, bool
 }
 
 // Whether a simulated NPC body is ready to queue or watch a script animation or facial expression.
+// Only full world-covering screens pause animation driving; dialogue choices keep NPCs animating.
 inline bool can_drive_npc_animation(bool has_entity, bool body_hidden, bool has_skeleton,
-                                    bool screen_open = false) {
-  return has_entity && !body_hidden && has_skeleton && !screen_open;
+                                    bool world_covered = false) {
+  return has_entity && !body_hidden && has_skeleton && !world_covered;
 }
 
 // Whether a replica NPC body is safe to touch during replica transform, prop, weapon and animation

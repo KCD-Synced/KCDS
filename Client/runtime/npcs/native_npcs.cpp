@@ -629,11 +629,11 @@ void refresh_skeleton(core::EntityId id, NativeNpc& npc, void* entity) {
 // game leaves it hidden after a screen closes or past the fallback grace window.
 kcds::runtime::npcs::BodyVisibilityAction sync_body_visibility(core::EntityId id, NativeNpc& npc,
                                                                void* entity, bool screen_open,
-                                                               double now) {
+                                                               bool world_covered, double now) {
   auto& restore = npc_ui_restores[id];
   const bool hidden = entity ? is_entity_hidden(entity) : true;
-  auto action = kcds::runtime::npcs::evaluate_body_visibility(restore, entity != nullptr, hidden,
-                                                              screen_open, npc.level, now);
+  auto action = kcds::runtime::npcs::evaluate_body_visibility(
+      restore, entity != nullptr, hidden, screen_open, world_covered, npc.level, now);
   npc.hidden_since = restore.hidden_since;
   if (action.unhide && entity) {
     slot<void(__fastcall*)(void*, bool)>(entity, kHideSlot)(entity, false);
@@ -2846,7 +2846,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         log("NPC level body npc=%u soul=%p", id, soul);
       }
     }
-    const auto visibility = sync_body_visibility(id, npc, entity, screen_open, now);
+    const auto visibility = sync_body_visibility(id, npc, entity, screen_open, world_covered, now);
     refresh_skeleton(id, npc, entity);
     if (visibility.restored_visible || visibility.screen_closed || visibility.reapply_loop) {
       reset_restored_body_animation(id, npc, visibility.restored_visible);
@@ -2965,7 +2965,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       const auto& animation = std::get<std::string>(e.fields[integration::NpcAnimation]);
       if (animation != npc.animation &&
           kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
-                                                       npc.skeleton != nullptr, screen_open)) {
+                                                       npc.skeleton != nullptr, world_covered)) {
         apply_npc_animation(id, npc, entity, animation);
         npc.clip_started = 0;
         npc.animation = animation;
@@ -2990,7 +2990,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       }
       // Npc.setExpression: the simulator's body holds it, the clip sync shows it.
       if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
-                                                       npc.skeleton != nullptr, screen_open) &&
+                                                       npc.skeleton != nullptr, world_covered) &&
           e.fields.size() > integration::NpcFace) {
         const auto& wanted = std::get<std::string>(e.fields[integration::NpcFace]);
         if (wanted != npc.face) {
@@ -3063,7 +3063,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         tick_npc_stall(id, npc, entity, now);
         tick_npc_glide(id, npc, entity, now);
         if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
-                                                         npc.skeleton != nullptr, screen_open)) {
+                                                         npc.skeleton != nullptr, world_covered)) {
           tick_npc_clip(id, npc, entity, now);
         }
         tick_npc_look(entities, npc, entity, now);
@@ -3378,7 +3378,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       if (!clip.sequence || clip.sequence <= applied) {
         continue;
       }
-      if (!npc.skeleton || is_entity_hidden(entity)) {
+      if (!npc.skeleton) {
         break;
       }
       replaying_animation = true;
