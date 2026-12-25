@@ -560,4 +560,16 @@ std::map<std::string, Binding> bindings() {
   return result;
 }
 
+std::vector<std::string> game_inputs(const std::string& superaction) {
+  if (!ready()) {
+    return {};
+  }
+  for (void* node : nodes_of(kSuperactionList)) {
+    if (name_of(node) == superaction) {
+      return inputs_at(node, kCurrent);
+    }
+  }
+  return {};
+}
+
 }  // namespace kcds::runtime::keybinds::screen

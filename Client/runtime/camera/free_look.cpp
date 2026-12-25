@@ -66,7 +66,7 @@ bool own_limits = false;
 // moved it half a metre, and the view shook with it).
 double head_height = 1.6;
 // Whether the game's player controls are held off now.
-bool controls_held = false;
+bool controls_off = false;
 // A seat's view (the controls kept) runs now. When it ends the game's own view turns as the game
 // turns it (the climb down's clip), nothing levels it.
 bool seat_view = false;
@@ -103,10 +103,10 @@ double turn(double from, double to) {
 }
 
 void set_controls_held(bool hold) {
-  if (hold == controls_held) {
+  if (hold == controls_off) {
     return;
   }
-  controls_held = hold;
+  controls_off = hold;
   void* services = natives.services ? natives.services() : nullptr;
   void* input =
       services ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + kServicesInput)
@@ -272,6 +272,10 @@ void test_turn(double degrees) {
 
 bool active() {
   return view.active();
+}
+
+bool controls_held() {
+  return controls_off;
 }
 
 bool mouse_turn(double& yaw_degrees, double& pitch_degrees) {

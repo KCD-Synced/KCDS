@@ -20,8 +20,10 @@
 
 #include "../branding/runtime_branding.hpp"
 #include "../input/resource_input.hpp"
+#include "../keybinds/bound_keys.hpp"
 #include "../keybinds/keybind_screen.hpp"
 #include "../npcs/npc_health.hpp"
+#include "held_map_keys.hpp"
 #include "hint_width.hpp"
 
 namespace kcds::runtime::action_hints {
@@ -89,6 +91,12 @@ constexpr Alias kAliases[] = {
 // The hint key that only shows the mouse wheel's icon.
 constexpr char kWheelKey[] = "mouse_wheel";
 
+// The hint keys whose game actions are in the action map "player" (its includes "interaction",
+// "movement", "draw_holster_torch"; Libs/Config/defaultProfile.xml), each also the name of its
+// superaction in the key bindings: while that map is off their keys are read from the keyboard.
+constexpr const char* kPlayerMapKeys[] = {"primary_action", "attack_special", "torch",
+                                          "companion_interaction", "jump"};
+
 // A key binding action of a resource (Keybinds, keybinds/keybind_screen.hpp), named
 // kcds_a_<resource>__<id>: its control is its own action on the KCDS action map, which the HUD
 // draws with the key the player bound, and its press is read from those keys (a hint's inputs).
@@ -143,6 +151,8 @@ bool control_action(const Control& control, const char* action) {
 bool script_key_down = false;
 // Each key binding action hint's keys at the last frame (engine thread).
 std::map<std::string, bool> keybind_down;
+// The hint controls' keys while the action map "player" is off (poll_player_map_keys).
+HeldMapKeys player_map_keys;
 
 // One physical press of a control raises several of the game's actions, its own and its aliases'
 // (use, use_other and the others on E), each as a press: a hint fired three times for
@@ -768,16 +778,65 @@ void poll_keybind_keys() {
   }
 }
 
-void frame(bool in_world, bool keys_open) {
+// While the action map "player" is off (a request with lockRotation) the game's presses of E, X
+// and the others never reach the player input: the keys the player bound to them are read here and
+// their presses and releases go to the hints (action_hints/held_map_keys.hpp). A game action a
+// resource holds off (Controls.blockAction, Controls.disable) stays off for its hint too, as in the
+// player input. The game's own actions on those keys stay off with the map.
+void poll_player_map_keys(bool held, bool keys_open) {
+  std::map<std::string, bool> now;
+  if (held) {
+    const bool open = keys_open && !kcds::runtime::input::controls_disabled();
+    for (const char* key : kPlayerMapKeys) {
+      const Control* control = control_for(key);
+      bool down = false;
+      if (open && control && !kcds::runtime::input::action_disabled(control->action)) {
+        for (const std::string& input : kcds::runtime::keybinds::screen::game_inputs(key)) {
+          const int virtual_key = kcds::runtime::keybinds::virtual_key_of(input);
+          down = down || (virtual_key != 0 && (GetAsyncKeyState(virtual_key) & 0x8000) != 0);
+        }
+      }
+      now[key] = down;
+    }
+  }
+  const bool was_active = player_map_keys.active();
+  for (const HeldKeyEdge& edge : player_map_keys.poll(held, now)) {
+    const Control* control = control_for(edge.key);
+    if (control) {
+      if (log_line && edge.down) {
+        log_line("ACTION HINT %s read from the keyboard: the player action map is off",
+                 edge.key.c_str());
+      }
+      on_player_action(control->action, edge.down ? 1 : 2);
+    }
+  }
+  if (log_line && was_active != player_map_keys.active()) {
+    log_line("ACTION HINT keys %s", player_map_keys.active()
+                                        ? "read from the keyboard: the player action map is off"
+                                        : "back to the game: the player action map is on");
+  }
+  // A key held when the map came back on: its next press from the game is a press again, and a
+  // hold it began rings no more.
+  for (const std::string& key : player_map_keys.forgotten()) {
+    presses.erase(key);
+    if (holds.erase(key) != 0) {
+      set_ring(key, 0);
+    }
+  }
+}
+
+void frame(bool in_world, bool keys_open, bool player_map_held) {
   if (!in_world) {
     holds.clear();
     presses.clear();
     script_key_down = false;
     keybind_down.clear();
+    player_map_keys.poll(false, {});
     return;
   }
   poll_script_key(keys_open);
   poll_keybind_keys();
+  poll_player_map_keys(player_map_held, keys_open);
   // A long hint text is shown whole, not cut before its key.
   tick_hint_width(log_line);
   bool changed = false;

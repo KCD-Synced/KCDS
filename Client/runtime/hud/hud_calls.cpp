@@ -10,6 +10,7 @@
 #include "../architect/user_assets.hpp"
 #include "../book/resource_book.hpp"
 #include "../branding/watermark.hpp"
+#include "../camera/free_look.hpp"
 #include "../camera/photo_mode.hpp"
 #include "../camera/third_person.hpp"
 #include "../character_creator/creator_stage.hpp"
@@ -96,7 +97,10 @@ void run_hud_calls(bool in_world) {
   // Nothing to loot or pick up while the player lies unconscious.
   kcds::runtime::action_hints::hide_world_hints(kcds::runtime::knockout::knocked_out() ||
                                                 kcds::runtime::knockout::fainted());
-  kcds::runtime::action_hints::frame(in_world, keys_open);
+  // A request with lockRotation holds the game's player controls off: the hints on E, X and the
+  // others read their keys from the keyboard meanwhile.
+  kcds::runtime::action_hints::frame(in_world, keys_open,
+                                     kcds::runtime::camera::free_look::controls_held());
   kcds::runtime::beds::frame(in_world);
   kcds::runtime::world_map::frame(in_world);
   kcds::runtime::book::frame(in_world);

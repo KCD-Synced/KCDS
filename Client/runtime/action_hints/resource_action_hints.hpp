@@ -88,8 +88,11 @@ void hide_game_hint(const char* action, bool hidden);
 
 // Engine thread, every frame: fills hold rings and redraws the hint list when it changed.
 // keys_open: the game window is in front and nothing captures typed input (the script action key
-// is read from the keyboard then).
-void frame(bool in_world, bool keys_open);
+// is read from the keyboard then). player_map_held: the game's action map "player" is off (a
+// request with lockRotation, camera/free_look.hpp): the keys of the hint controls in it (E, X, F,
+// R, Space) are read from the keyboard then, as the player bound them
+// (action_hints/held_map_keys.hpp).
+void frame(bool in_world, bool keys_open, bool player_map_held = false);
 
 // Network thread: reports fired hints to the runtime of session; a new session drops all hints.
 void pump(const void* session, const RuntimeSender& send);
