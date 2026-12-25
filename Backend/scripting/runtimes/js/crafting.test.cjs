@@ -1153,3 +1153,29 @@ test('a player at a smithy, an alchemy table or a grindstone cannot be fought', 
   ResourceHost.prototype.pumpHitRules.call(host);
   assert.deepEqual(sent.pop(), { op: 'hitRules', enabled: false, harm: false });
 });
+
+test('a refused smithing recipe gives back what the game took for it, with no workpiece events', () => {
+  const { sessions, events, given } = settling({ craftingStarting: () => false });
+  const smith = { id: 7 };
+  const [steel, leather] = recipes.define().get('basic_sword').ingredients;
+  sessions.observe(smith, 'smith S1997.1200,2498.7451,115.0716', 0, 1000);
+  sessions.chooseRecipe(smith, 'basic_sword', 1000);
+  // The game took the materials as the minigame got the recipe; they reach the server after the
+  // refusal, and the game gives a share back as it closes the smithy.
+  sessions.inventoryChanged(smith, dropped(steel.item, 5, 'steel'));
+  sessions.inventoryChanged(smith, dropped(leather.item, 2, 'leather'));
+  sessions.inventoryChanged(smith, change('loot', leather.item, 1, 'leather'));
+  sessions.observe(smith, '', 0, 1200);
+  sessions.tick(Date.now() + 5000);
+  assert.deepEqual(
+    events.map((e) => e.name),
+    ['craftingStarting'],
+  );
+  assert.deepEqual(given, [
+    { item: steel.item, amount: 5, metadata: { quality: 2 } },
+    { item: leather.item, amount: 1, metadata: { quality: 2 } },
+  ]);
+  // Settled once: nothing more later.
+  sessions.tick(Date.now() + 10000);
+  assert.equal(given.length, 2);
+});
