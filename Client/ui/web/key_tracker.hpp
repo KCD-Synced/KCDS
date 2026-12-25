@@ -16,9 +16,55 @@ class KeyTracker {
  public:
   enum class Action { kNone, kPress, kRepeat, kRelease };
 
+  struct Transition {
+    bool send = false;
+    bool released = false;
+    bool repeat = false;
+  };
+
   // A held key types again after this long, then this often (ms), as Windows' own repeat does.
   static constexpr std::uint64_t kRepeatDelayMs = 500;
   static constexpr std::uint64_t kRepeatEveryMs = 33;
+
+  // Keys that should not synthesize auto-repeat events while held: modifiers, lock/system keys,
+  // and navigation or cancel keys whose hold can stick without a matching release (for example
+  // Shift+Numpad1 releasing Shift first).
+  static bool auto_repeats(int key) {
+    switch (key) {
+      case 0x10:  // VK_SHIFT
+      case 0x11:  // VK_CONTROL
+      case 0x12:  // VK_MENU
+      case 0x13:  // VK_PAUSE
+      case 0x14:  // VK_CAPITAL
+      case 0x1B:  // VK_ESCAPE
+      case 0x23:  // VK_END
+      case 0x24:  // VK_HOME
+      case 0x2C:  // VK_SNAPSHOT
+      case 0x2D:  // VK_INSERT
+      case 0x5B:  // VK_LWIN
+      case 0x5C:  // VK_RWIN
+      case 0x90:  // VK_NUMLOCK
+      case 0x91:  // VK_SCROLL
+        return false;
+      default:
+        return true;
+    }
+  }
+
+  // Converts a tracker action into the release and repeat flags passed to the key sink.
+  static Transition transition(Action action) {
+    switch (action) {
+      case Action::kPress:
+        return {true, false, false};
+      case Action::kRepeat:
+        return {true, false, true};
+      case Action::kRelease:
+        return {true, true, false};
+      case Action::kNone:
+      default:
+        return {};
+    }
+  }
 
   // The page took the keyboard; `held` says which keys read as held at that moment.
   template <typename Held>

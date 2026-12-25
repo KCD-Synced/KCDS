@@ -115,19 +115,15 @@ bool extended_key(int key) {
   }
 }
 
-void hand(int key, bool released) {
+void hand(int key, bool released, bool repeat = false) {
   Key event;
   event.virtual_key = static_cast<unsigned>(key);
   event.scan_code = MapVirtualKeyW(static_cast<UINT>(key), MAPVK_VK_TO_VSC) & 0xFF;
   event.extended = extended_key(key);
   event.released = released;
+  event.repeat = !released && repeat;
   event.alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
   sink(event);
-}
-
-bool is_modifier(int key) {
-  return key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_CAPITAL ||
-         key == VK_LWIN || key == VK_RWIN;
 }
 
 std::atomic<bool> stopping{false};
@@ -160,11 +156,10 @@ void run() {
         continue;
       }
       const bool pressed = (GetAsyncKeyState(key) & 0x8000) != 0;
-      const KeyTracker::Action action = keys.read(key, pressed, now, !is_modifier(key));
-      if (action == KeyTracker::Action::kRelease) {
-        hand(key, true);
-      } else if (action != KeyTracker::Action::kNone) {
-        hand(key, false);
+      const KeyTracker::Action action = keys.read(key, pressed, now, KeyTracker::auto_repeats(key));
+      const KeyTracker::Transition transition = KeyTracker::transition(action);
+      if (transition.send) {
+        hand(key, transition.released, transition.repeat);
       }
     }
     Sleep(kReadEveryMs);

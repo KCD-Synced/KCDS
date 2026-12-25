@@ -3107,6 +3107,9 @@ void page_key(const page_keyboard::Key& key) {
   event.native_key_code = static_cast<int>(scan | (key.extended ? 0xE000u : 0u));
   event.is_system_key = system;
   event.modifiers = static_cast<uint32_t>(async_modifiers());
+  if (!key.released && key.repeat) {
+    event.modifiers |= EVENTFLAG_IS_REPEAT;
+  }
   event.type = key.released ? KEYEVENT_KEYUP : KEYEVENT_RAWKEYDOWN;
   std::wstring typed;
   if (!key.released) {
@@ -3342,6 +3345,9 @@ bool handle_window_message(void* window_handle, unsigned message, std::uintptr_t
       event.is_system_key = message == WM_SYSKEYDOWN || message == WM_SYSKEYUP;
       event.modifiers = static_cast<uint32_t>(key_modifiers());
       bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+      if (down && (l & (1LL << 30)) != 0) {
+        event.modifiers |= EVENTFLAG_IS_REPEAT;
+      }
       event.type = down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP;
       std::wstring typed = down ? typed_text(window, w, l) : std::wstring();
       // On a screen with a bar, the keys go to the part clicked last.
