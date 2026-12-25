@@ -20,6 +20,7 @@
 #include "../animation/animation_capture.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/pointing.hpp"
+#include "../camera/script_pitch.hpp"
 #include "../camera/third_person.hpp"
 #include "../camera/camera_shot.hpp"
 #include "../noclip/free_camera.hpp"
@@ -359,7 +360,14 @@ void send_local_state(const Frame& frame, bool& sent) {
   // while a script animation moves it away from the camera.
   const bool animating = kcds::runtime::player_animation::running_request() != 0 &&
                          !kcds::runtime::noclip::active() && !kcds::runtime::camera::shot_active();
-  kcds::runtime::camera::third_person::set_script_animation(animating);
+  // The third person's pitch is levelled only under a request that moves the head: a walk style of
+  // tags leaves it to the player (camera/script_pitch.hpp).
+  kcds::runtime::camera::script_pitch::Request pitch_request;
+  pitch_request.running = animating;
+  pitch_request.plays_on_body = kcds::runtime::player_animation::plays_on_body_running();
+  pitch_request.lock_rotation = kcds::runtime::player_animation::lock_rotation_running();
+  kcds::runtime::camera::third_person::set_script_animation(
+      animating, kcds::runtime::camera::script_pitch::levels_view(pitch_request));
   kcds::runtime::stash::aim_chests(view_matrix_valid ? view_matrix.data() : nullptr);
   kcds::runtime::appearance::first_person_head::keep(
       local_actor, local_entity, view_matrix_valid ? view_matrix.data() : nullptr, animating, log);

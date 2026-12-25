@@ -141,6 +141,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES camera/tests/view_steps_test.cpp)
   kcd2s_add_test(NAME runtime.dice_pieces TARGET test_runtime_dice_pieces
     SOURCES dice/tests/dice_pieces_test.cpp)
+  kcd2s_add_test(NAME runtime.script_pitch TARGET test_runtime_script_pitch
+    SOURCES camera/tests/script_pitch_test.cpp)
   kcd2s_add_test(NAME runtime.remote_ui_role TARGET test_runtime_remote_ui_role
     SOURCES replicas/remote_ui_role_test.cpp replicas/remote_interactor_scope_test.cpp)
   kcd2s_add_test(NAME runtime.retirement_fence TARGET test_runtime_retirement_fence
