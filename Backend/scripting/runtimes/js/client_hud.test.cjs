@@ -238,6 +238,25 @@ test("the game's XP notices are off by default and again after a session", () =>
   assert.throws(() => facade.setXpNotices('yes'), TypeError);
 });
 
+test('the HUD names people at the game reach until setNpcNameRange, again after a session', () => {
+  const sent = [];
+  const hud = new ResourceHud({ send: (message) => sent.push(message), emit: () => {} });
+  hud.receiveHost({ ready: true });
+  const facade = hud.facade('hud');
+  assert.equal(facade.npcNameRange(), null);
+  facade.setNpcNameRange(2);
+  assert.equal(facade.npcNameRange(), 2);
+  assert.deepEqual(sent.at(-1), { op: 'hudNpcNameRange', range: 2 });
+  facade.setNpcNameRange(null);
+  assert.deepEqual(sent.at(-1), { op: 'hudNpcNameRange', range: null });
+  facade.setNpcNameRange(1.5);
+  hud.receiveHost({ ready: false });
+  assert.equal(facade.npcNameRange(), null);
+  for (const wrong of [0, 0.2, 51, '2', NaN, undefined]) {
+    assert.throws(() => facade.setNpcNameRange(wrong), TypeError);
+  }
+});
+
 test('story cutscenes are suppressed by default and raise storyCutsceneSuppressed until enabled', () => {
   const sent = [];
   const emitted = [];

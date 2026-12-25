@@ -508,6 +508,23 @@ public static class Hud
     public static bool XpNoticesOn() => Sdk.Call<bool>("ui", "Hud", "xpNoticesOn");
 
     /// <summary>
+    /// How close a person (an NPC or another player) the player looks at must be for the HUD to name
+    /// them in its bottom right corner, so on a roleplay server a name is learnt up close. Further away
+    /// the corner shows no name, and the prompts (talk, ...) stay at the game's reach. null gives the
+    /// game's own reach again; a new session starts with it. Npc.nameShown false still hides a name at
+    /// any distance. (Client only.)
+    /// </summary>
+    /// <param name="range">Metres, 0.5 to 50, or null.</param>
+    /// <returns>void</returns>
+    public static void SetNpcNameRange(object? range) => Sdk.Call("ui", "Hud", "setNpcNameRange", range);
+
+    /// <summary>
+    /// The distance set by setNpcNameRange, in metres, or null for the game's own reach. (Client only.)
+    /// </summary>
+    /// <returns>number | null</returns>
+    public static double? NpcNameRange() => Sdk.Call<double?>("ui", "Hud", "npcNameRange");
+
+    /// <summary>
     /// Sets whether the horse inspect screen shows the player's horse beside the one looked at. (Client
     /// only.)
     /// </summary>

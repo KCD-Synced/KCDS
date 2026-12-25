@@ -40,13 +40,20 @@ struct Natives {
   StringAssign string_assign = nullptr;
   // True while a game menu (map, inventory, ...) is up: hints are drawn only in free play.
   bool (*menu_open)() = nullptr;
+  // How far the local player stands from the entity of that engine id, when it is a person (an
+  // NPC or another player's body): false for anything else. Optional: without it every name shows.
+  bool (*person_distance)(unsigned entity, float* metres) = nullptr;
 };
 
 // Hooks the listener; false when a native is missing or the hook fails.
 bool install(const Natives& natives, Logger logger);
 
-// For local::Client::set_local_runtime_handler: true when the message was ActionHint's.
+// For local::Client::set_local_runtime_handler: true when the message was ActionHint's (or
+// { op: 'hudNpcNameRange', range }: Hud.setNpcNameRange).
 bool handle_runtime_message(const kcd2s::sdk::Value& message);
+
+// Hud.setNpcNameRange holds for one session: a new one names people at the game's reach again.
+void npc_name_range_session(const void* session);
 
 // From the player's input action hook (engine thread): the action's name and activation mode
 // (1 press, 2 release). True when an enabled hint took the press: the game's own action on that
