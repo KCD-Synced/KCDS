@@ -1,16 +1,31 @@
 #pragma once
 #include <array>
 #include <algorithm>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <mutex>
 #include <vector>
 #include "kcd2s/core/ids.hpp"
 
 namespace kcd2s::integration {
 // Separate reliable ordered channel; never coalesce impacts into a latest-value snapshot.
 inline constexpr std::uint8_t kCombatChannel = 6;
+// Both ends advertise this version on the ordered channel. Older peers ignore the offer and
+// keep receiving all inputs there. The sequenced channel carries the same encoded mouse inputs.
+inline constexpr std::uint8_t kCombatStreamChannel = 12;
+inline constexpr std::array<std::uint8_t, 4> kCombatStreamOffer{'K', 'C', 'S', 1};
+// Keep a burst of deltas within one transport flush and bound the work between engine frames.
+inline constexpr unsigned kMaxCombatDeltas = 256;
+
+inline bool is_combat_stream_offer(const std::vector<std::uint8_t>& bytes) {
+  return std::equal(bytes.begin(), bytes.end(), kCombatStreamOffer.begin(),
+                    kCombatStreamOffer.end());
+}
+
 // Optional spectator previews must not consume an unbounded authority queue.
 inline constexpr std::size_t kMaxObserverContacts = 64;
 inline constexpr unsigned kMaxObserverContactsPerTick = 4;
@@ -209,6 +224,11 @@ enum class CombatAction : std::uint8_t {
   // replayed, so a replica dodges only where its owner's game did.
   Dodge
 };
+
+constexpr bool is_combat_stream(CombatAction action) {
+  return action == CombatAction::ZoneX || action == CombatAction::ZoneY;
+}
+
 // Network ids travel as whole floats; every id below 2^24 is exact.
 constexpr float kMaxCombatTargetId = 16777215.0f;
 // A dodge direction is an angle in degrees within a half turn either way.
@@ -377,6 +397,73 @@ struct MeleeEvent {
   std::uint64_t attack_generation = 0;
   std::uint8_t native_attack_kind = 0;
 };
+
+constexpr bool is_combat_stream(const MeleeEvent& event) {
+  return event.input && is_combat_stream(event.input_data.action);
+}
+
+constexpr std::uint8_t combat_channel(const MeleeEvent& event, bool stream_ready) {
+  return stream_ready && is_combat_stream(event) ? kCombatStreamChannel : kCombatChannel;
+}
+
+// The sender addresses attack generations and off-target lock reports to every spectator.
+// Leave those in the ordered batch so one change of target cannot force a flush per viewer.
+constexpr bool urgent_combat(const MeleeEvent& event) {
+  if (!event.input) {
+    return !event.attack_generation_marker;
+  }
+  const auto action = event.input_data.action;
+  return !is_combat_stream(action) && action != CombatAction::TargetOther &&
+         !(action == CombatAction::Target && event.input_data.mode == 2);
+}
+
+// Process-local timestamps can be compared across the network and engine threads. Match a
+// relayed event by its author and sequence. A busy reader costs a sample, never a stalled tick.
+struct CombatTiming {
+  struct Sample {
+    std::chrono::steady_clock::time_point at;
+    const char* stage;
+    core::EntityId author;
+    std::uint64_t sequence;
+  };
+  std::mutex mutex;
+  std::array<Sample, 256> samples{};
+  std::size_t written = 0;
+};
+
+inline bool combat_timing_enabled() {
+  static const bool enabled = [] {
+#ifdef _MSC_VER
+    char setting[2]{};
+    std::size_t length = 0;
+    return getenv_s(&length, setting, sizeof(setting), "KCDS_COMBAT_TIMING") == 0 &&
+           setting[0] == '1';
+#else
+    const char* setting = std::getenv("KCDS_COMBAT_TIMING");
+    return setting && std::strcmp(setting, "1") == 0;
+#endif
+  }();
+  return enabled;
+}
+
+inline CombatTiming& combat_timing() {
+  static CombatTiming timing;
+  return timing;
+}
+
+inline void record_combat_timing(const char* stage, const MeleeEvent& event) {
+  if (!combat_timing_enabled()) {
+    return;
+  }
+  auto& timing = combat_timing();
+  std::unique_lock lock(timing.mutex, std::try_to_lock);
+  if (lock) {
+    const auto author = event.authority_is_target ? event.target : event.source;
+    timing.samples[timing.written++ % timing.samples.size()] = {std::chrono::steady_clock::now(),
+                                                                stage, author, event.sequence};
+  }
+}
+
 inline std::vector<std::uint8_t> encode_melee(const MeleeEvent& e) {
   if (e.attack_generation_marker &&
       (!e.attack_generation || (e.native_attack_kind != 3 && e.native_attack_kind != 4) ||

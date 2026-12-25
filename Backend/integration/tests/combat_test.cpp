@@ -18,11 +18,16 @@ struct MutatingLink : transport::IDatagramLink {
   transport::IDatagramLink* link;
   std::function<void(MeleeEvent&)> change;
   bool drop_snapshots = false;
+  bool legacy_combat = false;
+  bool fail_next_send = false;
   explicit MutatingLink(transport::IDatagramLink* value) : link(value) {
   }
   void send(const std::uint8_t* bytes, std::size_t size) override {
+    if (std::exchange(fail_next_send, false)) {
+      throw std::runtime_error("simulated send failure");
+    }
     wire::Packet packet;
-    if (!change || !wire::read_packet(bytes, size, packet)) {
+    if ((!change && !legacy_combat) || !wire::read_packet(bytes, size, packet)) {
       link->send(bytes, size);
       return;
     }
@@ -38,7 +43,10 @@ struct MutatingLink : transport::IDatagramLink {
           for (std::uint64_t i = 0; i < length; ++i)
             body.push_back(std::uint8_t(reader.read_bits(8)));
           MeleeEvent e;
-          if (decode_melee(body, e)) {
+          if (legacy_combat && is_combat_stream_offer(body)) {
+            // An unknown offer is ignored while keeping the transport sequence intact.
+            body.back() = 0;
+          } else if (change && decode_melee(body, e)) {
             change(e);
             body = encode_melee(e);
           }
@@ -84,7 +92,7 @@ struct Pair {
   core::EntityId ae{}, be{};
   core::PeerId ap{}, bp{};
   double now = 0;
-  explicit Pair(bool lossy = false) {
+  explicit Pair(bool lossy = false, bool legacy_a = false) {
     auto type = schema.define("Player")
                     .field("position", replication::FieldKind::Vec3, replication::Priority::High,
                            replication::Authority::Owner)
@@ -112,6 +120,7 @@ struct Pair {
     server->set_owner(ae, ap);
     server->set_owner(be, bp);
     mutate = std::make_unique<MutatingLink>(al.second.get());
+    mutate->legacy_combat = legacy_a;
     a = std::make_unique<ClientPeer>(schema, mutate.get());
     b = std::make_unique<ClientPeer>(schema, bl.second.get());
     pump(240);
@@ -171,7 +180,239 @@ struct Pair {
     return effects ? *a : *b;
   }
 };
+
+// Take the next datagram carrying this channel, skipping keep-alives and snapshot ACKs.
+wire::Packet take_packet(transport::SimLink& link, std::uint8_t channel) {
+  transport::Datagram bytes;
+  while (link.recv(bytes)) {
+    wire::Packet packet;
+    if (wire::read_packet(bytes, packet) &&
+        std::any_of(packet.channels.begin(), packet.channels.end(),
+                    [channel](const auto& block) { return block.channel == channel; })) {
+      return packet;
+    }
+  }
+  throw std::runtime_error("expected channel was not sent");
+}
 }  // namespace
+
+KCD2S_TEST(combat, only_mouse_deltas_use_the_negotiated_stream) {
+  using A = CombatAction;
+  MeleeEvent event;
+  event.input = true;
+  for (const auto action : {A::ZoneX, A::ZoneY}) {
+    event.input_data.action = action;
+    KCD2S_CHECK(is_combat_stream(action));
+    KCD2S_CHECK_EQ(combat_channel(event, false), kCombatChannel);
+    KCD2S_CHECK_EQ(combat_channel(event, true), kCombatStreamChannel);
+    KCD2S_CHECK(!urgent_combat(event));
+  }
+  for (const auto action :
+       {A::Attack, A::AttackMouse, A::AttackZone, A::Block, A::PerfectBlock, A::SyncPerfectBlock,
+        A::DefenceGuard, A::Clinch, A::Dodge, A::HitAction}) {
+    event.input_data.action = action;
+    KCD2S_CHECK_EQ(combat_channel(event, true), kCombatChannel);
+    KCD2S_CHECK(urgent_combat(event));
+  }
+  event.input_data = {A::Target, 1, 1};
+  KCD2S_CHECK(urgent_combat(event));
+  event.input_data = {A::Target, 2, 0};
+  KCD2S_CHECK(!urgent_combat(event));
+  event.input_data = {A::TargetOther, 1, 1};
+  KCD2S_CHECK(!urgent_combat(event));
+  KCD2S_CHECK_EQ(combat_channel(event, true), kCombatChannel);
+  event.input = false;
+  event.input_data.action = A::ZoneX;
+  event.contact = true;
+  KCD2S_CHECK_EQ(combat_channel(event, true), kCombatChannel);
+  KCD2S_CHECK(urgent_combat(event));
+  event.contact = false;
+  event.reaction = true;
+  KCD2S_CHECK_EQ(combat_channel(event, true), kCombatChannel);
+  KCD2S_CHECK(urgent_combat(event));
+}
+
+KCD2S_TEST(combat, urgent_sends_flush_before_the_next_client_tick) {
+  Pair p;
+  p.a->set_combat_flush_clock([&] { return p.now; });
+  NativeSyncHitData hit{};
+  hit[0] = hit[61] = 1;
+  KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, {CombatAction::Block, 1, 1}));
+  KCD2S_CHECK(p.a->send_combat_action_to_viewers(p.ae, p.be, {CombatAction::Dodge, 1, 90}));
+  KCD2S_CHECK(p.a->send_melee(p.ae, p.be, cause()));
+  KCD2S_CHECK(p.a->send_sync_hit(p.ae, p.be, hit));
+  KCD2S_CHECK(p.a->send_native_contact(p.ae, p.be, {}));
+  KCD2S_CHECK(p.a->send_reaction(p.ae, p.be, {}));
+  KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, {CombatAction::ZoneX, 1, 1}));
+  p.server->tick(p.now);
+  p.b->tick(p.now);
+  KCD2S_CHECK_EQ(p.b->take_melee().size(), std::size_t(6));
+  p.pump(2);
+  const auto mouse = p.b->take_melee();
+  KCD2S_CHECK(mouse.size() == 1 && mouse.front().input_data.action == CombatAction::ZoneX);
+  p.a->set_combat_flush_clock({});
+  KCD2S_CHECK(p.a->send_melee(p.ae, p.be, cause()));
+  p.server->tick(p.now);
+  p.b->tick(p.now);
+  KCD2S_CHECK(p.b->take_melee().empty());
+  p.pump(2);
+  KCD2S_CHECK_EQ(p.b->take_melee().size(), std::size_t(1));
+}
+
+KCD2S_TEST(combat, failed_immediate_flush_retries_on_the_worker_without_requeuing_the_hit) {
+  Pair p;
+  p.a->set_combat_flush_clock([&] { return p.now; });
+  p.mutate->fail_next_send = true;
+  KCD2S_CHECK(p.a->send_native_contact(p.ae, p.be, {}));
+  KCD2S_CHECK(!p.mutate->fail_next_send);
+  p.pump(90);
+  const auto events = p.b->take_melee();
+  KCD2S_CHECK(events.size() == 1 && events.front().contact);
+}
+
+KCD2S_TEST(combat, the_opponent_flushes_each_input_and_contact_while_the_watcher_gets_one_batch) {
+  Pair p;
+  p.add_observer();
+  KCD2S_CHECK(p.a->send_combat_action_to_viewers(p.ae, p.be, {CombatAction::Attack, 1, 1}));
+  KCD2S_CHECK(p.a->send_native_contact(p.ae, p.be, {}, 1));
+  p.a->tick(p.now);
+  p.server->tick(p.now);
+  auto message_counts = [&](transport::SimLink& link) {
+    std::vector<std::uint64_t> counts;
+    transport::Datagram bytes;
+    while (link.recv(bytes)) {
+      wire::Packet packet;
+      KCD2S_CHECK(wire::read_packet(bytes, packet));
+      for (const auto& block : packet.channels) {
+        if (block.channel == kCombatChannel) {
+          counts.push_back(core::BitReader(block.bytes).read_bits(16));
+        }
+      }
+    }
+    return counts;
+  };
+  KCD2S_CHECK(message_counts(*p.bl.second) == std::vector<std::uint64_t>({1, 1}));
+  KCD2S_CHECK(message_counts(*p.cl.second) == std::vector<std::uint64_t>({2}));
+}
+
+KCD2S_TEST(combat, losing_a_mouse_delta_does_not_hold_the_next_block) {
+  Pair p;
+  KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, {CombatAction::ZoneY, 1, 1}));
+  p.a->tick(p.now);
+  take_packet(*p.al.first, kCombatStreamChannel);
+  p.a->set_combat_flush_clock([&] { return p.now; });
+  KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, {CombatAction::Block, 1, 1}));
+  p.pump(1);
+  const auto events = p.b->take_melee();
+  KCD2S_CHECK(events.size() == 1 && events.front().input_data.action == CombatAction::Block);
+  p.pump(30);
+  KCD2S_CHECK(p.b->take_melee().empty());
+}
+
+KCD2S_TEST(combat, mouse_bursts_leave_room_for_contacts_and_spectator_previews) {
+  Pair p;
+  p.add_observer();
+  const CombatActionData delta{CombatAction::ZoneX, 1, 1};
+  for (unsigned i = 0; i < kMaxCombatDeltas; ++i) {
+    KCD2S_CHECK(p.a->send_combat_action_to_viewers(p.ae, p.be, delta));
+  }
+  KCD2S_CHECK(!p.a->send_combat_action_to_viewers(p.ae, p.be, delta));
+  p.a->tick(p.now);
+  KCD2S_CHECK(p.a->send_combat_action_to_viewers(p.ae, p.be, delta));
+  p.a->tick(p.now);
+  KCD2S_CHECK(p.a->send_native_contact(p.ae, p.be, {}, 1));
+  p.a->tick(p.now);
+  p.server->tick(p.now);
+  for (auto* link : {&p.bl, &p.cl}) {
+    const auto packet = take_packet(*link->second, kCombatStreamChannel);
+    for (const auto& block : packet.channels) {
+      if (block.channel == kCombatStreamChannel) {
+        KCD2S_CHECK_EQ(core::BitReader(block.bytes).read_bits(16), kMaxCombatDeltas);
+      }
+    }
+    link->first->send(wire::write_packet(packet));
+  }
+  for (auto* viewer : {p.b.get(), p.c.get()}) {
+    viewer->tick(p.now);
+    const auto events = viewer->take_melee();
+    KCD2S_CHECK(std::count_if(events.begin(), events.end(),
+                              [](const auto& event) { return event.contact; }) == 1);
+  }
+}
+
+KCD2S_TEST(combat, the_mouse_stream_cannot_carry_a_discrete_action) {
+  for (const bool upstream : {true, false}) {
+    Pair p;
+    KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, {CombatAction::Attack, 1, 1}));
+    p.a->tick(p.now);
+    if (!upstream) {
+      p.server->tick(p.now);
+    }
+    auto packet = take_packet(upstream ? *p.al.first : *p.bl.second, kCombatChannel);
+    for (auto& block : packet.channels) {
+      if (block.channel == kCombatChannel) {
+        block.channel = kCombatStreamChannel;
+      }
+    }
+    (upstream ? p.al.second : p.bl.first)->send(wire::write_packet(packet));
+    p.pump(1);
+    KCD2S_CHECK(p.b->take_melee().empty());
+    if (upstream) {
+      KCD2S_CHECK(p.server->take_player_attacks().empty());
+    }
+  }
+}
+
+KCD2S_TEST(combat, opt_in_timing_tracks_a_single_attack_through_the_engine_handoff) {
+  Pair p;
+  auto& timing = combat_timing();
+  const auto before = timing.written;
+  p.a->set_combat_flush_clock([&] { return p.now; });
+  KCD2S_CHECK(p.a->send_combat_action_to_viewers(p.ae, p.be, {CombatAction::Attack, 1, 1}));
+  p.pump(1);
+  KCD2S_CHECK_EQ(p.b->take_melee().size(), std::size_t(1));
+  if (!combat_timing_enabled()) {
+    KCD2S_CHECK_EQ(timing.written, before);
+    return;
+  }
+  constexpr std::array stages{"send", "flush", "server_relay", "recv", "apply"};
+  KCD2S_CHECK_EQ(timing.written, before + stages.size());
+  for (std::size_t i = 0; i < stages.size(); ++i) {
+    const auto& sample = timing.samples[(before + i) % timing.samples.size()];
+    KCD2S_CHECK(sample.stage && std::strcmp(sample.stage, stages[i]) == 0);
+    KCD2S_CHECK_EQ(sample.author, p.ae);
+    KCD2S_CHECK_EQ(sample.sequence, std::uint64_t{1});
+  }
+}
+
+KCD2S_TEST(combat, an_overtaking_delta_cannot_hide_a_reliable_attack_from_any_viewer) {
+  Pair p(false, true);
+  p.add_observer();
+  p.b->set_combat_flush_clock([&] { return p.now; });
+  KCD2S_CHECK(p.b->send_combat_action_to_viewers(p.be, p.ce, {CombatAction::Attack, 1, 1}));
+  const auto delayed = take_packet(*p.bl.first, kCombatChannel);
+  KCD2S_CHECK(p.b->send_combat_action_to_viewers(p.be, p.ce, {CombatAction::ZoneX, 1, 1}));
+  p.b->tick(p.now);
+  p.pump(1);
+  const auto delta = p.c->take_melee();
+  KCD2S_CHECK(delta.size() == 1 && delta.front().input_data.action == CombatAction::ZoneX);
+  KCD2S_CHECK(p.a->take_melee().empty());
+  p.bl.second->send(wire::write_packet(delayed));
+  p.pump(1);
+  for (auto* viewer : {p.a.get(), p.c.get()}) {
+    const auto events = viewer->take_melee();
+    KCD2S_CHECK(events.size() == 1 && events.front().input_data.action == CombatAction::Attack);
+  }
+  // An unrecognized offer keeps mouse inputs on the ordered channel in both directions.
+  KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, {CombatAction::ZoneY, 1, 1}));
+  p.a->tick(p.now);
+  take_packet(*p.al.first, kCombatChannel);
+  KCD2S_CHECK(p.c->send_combat_action(p.ce, p.ae, {CombatAction::ZoneY, 1, 1}));
+  p.c->tick(p.now);
+  p.server->tick(p.now);
+  take_packet(*p.al.second, kCombatChannel);
+}
+
 KCD2S_TEST(combat, original_cause_reliable_exactly_once_under_loss_and_reorder) {
   Pair p(true);
   auto data = cause();

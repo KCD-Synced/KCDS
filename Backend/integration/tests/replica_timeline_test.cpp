@@ -44,6 +44,61 @@ KCD2S_TEST(replica_timeline, nothing_before_the_first_sample) {
   KCD2S_CHECK(timeline.shown(1.0, pose) == nullptr);
 }
 
+KCD2S_TEST(replica_timeline, combat_lowers_the_clean_link_floor_without_stepping_back) {
+  using Timeline = ReplicaTimeline<int>;
+  Timeline timeline(kTeleportMeters);
+  KCD2S_CHECK(!timeline.combat_active());
+  TimelinePose pose;
+  for (int i = 0; i <= 180; ++i) {
+    if (i == 60) {
+      KCD2S_CHECK_EQ(timeline.delay(), 0.05);
+      timeline.set_combat_active(true);
+    } else if (i == 120) {
+      KCD2S_CHECK_EQ(timeline.delay(), 0.025);
+      timeline.set_combat_active(false);
+    }
+    const auto ms = owner_ms(1000, i);
+    const double now = ms / 1000.0 + 0.04;
+    timeline.add(ms, i, owner_pose(ms / 1000.0), now);
+    const float previous_x = pose.position.x;
+    KCD2S_CHECK(timeline.shown(now, pose) != nullptr);
+    KCD2S_CHECK(pose.position.x >= previous_x);
+  }
+  KCD2S_CHECK_EQ(timeline.delay(), Timeline::kDelaySeconds);
+}
+
+KCD2S_TEST(replica_timeline, combat_keeps_sparse_sample_protection_and_recovers_faster) {
+  using Timeline = ReplicaTimeline<int>;
+  Timeline normal(kTeleportMeters);
+  Timeline combat(kTeleportMeters);
+  combat.set_combat_active(true);
+  TimelinePose pose;
+  for (int i = 0; i <= 20; ++i) {
+    const auto ms = 1000 + i * 200;
+    const double now = ms / 1000.0;
+    normal.add(ms, i, owner_pose(now), now);
+    combat.add(ms, i, owner_pose(now), now);
+    normal.shown(now, pose);
+    combat.shown(now, pose);
+  }
+  KCD2S_CHECK(combat.delay() >= 0.25);
+  double fastest_fall = 0.0;
+  for (int i = 1; i <= 60; ++i) {
+    const auto ms = owner_ms(5000, i);
+    const double now = ms / 1000.0;
+    const double before = combat.delay();
+    normal.add(ms, i, owner_pose(now), now);
+    combat.add(ms, i, owner_pose(now), now);
+    normal.shown(now, pose);
+    combat.shown(now, pose);
+    const double elapsed = (ms - owner_ms(5000, i - 1)) / 1000.0;
+    fastest_fall = std::max(fastest_fall, (before - combat.delay()) / elapsed);
+  }
+  KCD2S_CHECK(fastest_fall > 0.14);
+  KCD2S_CHECK(fastest_fall <= Timeline::kCombatDelayFallSlew + 1e-8);
+  KCD2S_CHECK(combat.delay() < normal.delay() - 0.05);
+}
+
 KCD2S_TEST(replica_timeline, jittered_deliveries_show_the_owner_a_delay_behind) {
   // 60 Hz owner samples delivered 40-120 ms late; the replica is shown every 7 ms (144 fps).
   ReplicaTimeline<int> timeline(kTeleportMeters);
@@ -244,6 +299,29 @@ float player_x(const PlayerState& state) {
   return std::get<Vec3>(state.fields[local::Position]).x;
 }
 }  // namespace
+
+KCD2S_TEST(replica_timeline, player_combat_uses_the_newest_zone_unless_overridden) {
+  PlayerTimeline timeline(kTeleportMeters);
+  PlayerState output;
+  auto latest = player_state(1000);
+  kcd2s::integration::PlayerPosture fighter;
+  fighter.combat_zone = 0;
+  latest.fields[local::Posture] = posture_field(fighter);
+  timeline.shown(latest, 1.05, output);
+  KCD2S_CHECK(timeline.combat_active());
+  KCD2S_CHECK_EQ(timeline.timeline().delay(), 0.025);
+  timeline.shown(player_state(990), 1.06, output);
+  KCD2S_CHECK(timeline.combat_active());
+  timeline.shown(player_state(1020), 1.07, output);
+  KCD2S_CHECK(!timeline.combat_active());
+  timeline.set_combat_active(true);
+  timeline.shown(player_state(1040), 1.09, output);
+  KCD2S_CHECK(timeline.timeline().combat_active());
+  timeline.set_combat_active(false);
+  latest.fields[local::MotionClock] = std::int64_t{1060};
+  timeline.shown(latest, 1.11, output);
+  KCD2S_CHECK(!timeline.timeline().combat_active());
+}
 
 KCD2S_TEST(replica_timeline,
            idle_player_keeps_latest_server_fields_and_returns_without_state_copy) {

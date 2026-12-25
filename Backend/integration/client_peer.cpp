@@ -1,5 +1,7 @@
 #include "kcd2s/integration/client_peer.hpp"
 
+#include <stdexcept>
+
 #include "kcd2s/core/bits.hpp"
 #include "kcd2s/integration/control.hpp"
 #include "kcd2s/integration/mount_order.hpp"
@@ -737,17 +739,31 @@ void ClientPeer::tick(double now) {
         }
       }
     }
-    if (msg.channel == kCombatChannel) {
-      MeleeEvent e;
-      if (!decode_melee(msg.bytes, e) || !current_combat_context(e))
+    if (msg.channel == kCombatChannel || msg.channel == kCombatStreamChannel) {
+      if (msg.channel == kCombatChannel && is_combat_stream_offer(msg.bytes)) {
+        combat_stream_ready_ = true;
         continue;
+      }
+      MeleeEvent e;
+      const bool stream = msg.channel == kCombatStreamChannel;
+      if (!decode_melee(msg.bytes, e) ||
+          (stream && combat_channel(e, combat_stream_ready_) != kCombatStreamChannel) ||
+          (is_combat_stream(e) && melee_inbox_.size() >= kMaxCombatDeltas) ||
+          !current_combat_context(e)) {
+        continue;
+      }
       // Sequences count per sending player: a reaction is sent by its target (the victim).
       const auto author = e.authority_is_target ? e.target : e.source;
       const auto author_epoch = e.authority_is_target ? e.target_epoch : e.source_epoch;
       auto& seen = melee_received_[author];
       if (seen.first == author_epoch && e.sequence <= seen.second)
         continue;
-      seen = {author_epoch, e.sequence};
+      // The stream is sequenced by the transport. It may overtake a reliable attack, so it
+      // must never advance the sequence used to reject duplicate attacks.
+      if (!stream) {
+        seen = {author_epoch, e.sequence};
+      }
+      record_combat_timing("recv", e);
       const bool observer = ((e.contact && e.attack_generation) || e.reaction) &&
                             !owned_.count(e.source) && !owned_.count(e.target);
       if (observer) {
@@ -792,6 +808,7 @@ void ClientPeer::tick(double now) {
     replication_ack_at_ = now;
   }
   conn_.flush(now);
+  pending_combat_deltas_ = 0;
 }
 
 bool ClientPeer::send_script(const sdk::Value& value) {
@@ -1249,6 +1266,40 @@ void ClientPeer::send_input(
   conn_.queue(static_cast<std::uint8_t>(wire::Channel::Upstream), w.bytes());
 }
 
+bool ClientPeer::queue_combat(MeleeEvent& event) {
+  const auto channel = combat_channel(event, combat_stream_ready_);
+  const bool delta = is_combat_stream(event);
+  if (delta &&
+      (pending_combat_deltas_ >= kMaxCombatDeltas ||
+       (channel == kCombatChannel && conn_.outstanding_reliable() >= kObserverReliableLimit))) {
+    return false;
+  }
+  event.sequence = next_melee_sequence_;
+  const auto bytes = encode_melee(event);
+  if (bytes.empty()) {
+    return false;
+  }
+  record_combat_timing("send", event);
+  conn_.queue(channel, bytes);
+  ++next_melee_sequence_;
+  if (delta) {
+    ++pending_combat_deltas_;
+  } else if (combat_flush_clock_ && urgent_combat(event)) {
+    if (const auto now = combat_flush_clock_()) {
+      try {
+        conn_.flush(*now);
+        pending_combat_deltas_ = 0;
+        record_combat_timing("flush", event);
+      } catch (const std::runtime_error&) {
+        // A socket error must not escape through a game hook. The reliable event is still
+        // outstanding and the network worker will retry it.
+        record_combat_timing("flush_failed", event);
+      }
+    }
+  }
+  return true;
+}
+
 bool ClientPeer::send_native_effects(core::EntityId source, core::EntityId target,
                                      const NativeMeleeData& cause, const NativeEffects& effects,
                                      bool executor_is_target) {
@@ -1267,15 +1318,10 @@ bool ClientPeer::send_native_effects(core::EntityId source, core::EntityId targe
   e.executor_is_target = executor_is_target;
   e.source_epoch = combat_epochs_.count(source) ? combat_epochs_.at(source) : other->epoch;
   e.target_epoch = grant->second.epoch;
-  e.sequence = next_melee_sequence_++;
   e.effects = true;
   e.data = cause;
   e.effect_data = effects;
-  auto bytes = encode_melee(e);
-  if (bytes.empty())
-    return false;
-  conn_.queue(kCombatChannel, bytes);
-  return true;
+  return queue_combat(e);
 }
 bool ClientPeer::send_native_contact(core::EntityId source, core::EntityId target,
                                      const NativeContactData& data,
@@ -1292,15 +1338,10 @@ bool ClientPeer::send_native_contact(core::EntityId source, core::EntityId targe
   e.target = target;
   e.source_epoch = grant->second.epoch;
   e.target_epoch = combat_epochs_.count(target) ? combat_epochs_.at(target) : other->epoch;
-  e.sequence = next_melee_sequence_++;
   e.contact = true;
   e.contact_data = data;
   e.attack_generation = attack_generation;
-  auto bytes = encode_melee(e);
-  if (bytes.empty())
-    return false;
-  conn_.queue(kCombatChannel, bytes);
-  return true;
+  return queue_combat(e);
 }
 
 bool ClientPeer::send_attack_generation(core::EntityId source, core::EntityId recipient,
@@ -1320,16 +1361,10 @@ bool ClientPeer::send_attack_generation(core::EntityId source, core::EntityId re
   event.source_epoch = grant->second.epoch;
   event.target_epoch =
       combat_epochs_.count(recipient) ? combat_epochs_.at(recipient) : other->epoch;
-  event.sequence = next_melee_sequence_++;
   event.attack_generation_marker = true;
   event.attack_generation = generation;
   event.native_attack_kind = native_kind;
-  const auto bytes = encode_melee(event);
-  if (bytes.empty()) {
-    return false;
-  }
-  conn_.queue(kCombatChannel, bytes);
-  return true;
+  return queue_combat(event);
 }
 
 bool ClientPeer::send_melee(core::EntityId source, core::EntityId target,
@@ -1351,11 +1386,9 @@ bool ClientPeer::send_melee(core::EntityId source, core::EntityId target,
                                : victim->epoch;
   e.source_epoch = authority_is_target ? other_epoch : grant->second.epoch;
   e.target_epoch = authority_is_target ? grant->second.epoch : other_epoch;
-  e.sequence = next_melee_sequence_++;
   e.data = data;
   e.executor_is_target = executor_is_target;
-  conn_.queue(kCombatChannel, encode_melee(e));
-  return true;
+  return queue_combat(e);
 }
 
 bool ClientPeer::send_combat_action(core::EntityId source, core::EntityId target,
@@ -1372,11 +1405,9 @@ bool ClientPeer::send_combat_action(core::EntityId source, core::EntityId target
   e.target = target;
   e.source_epoch = grant->second.epoch;
   e.target_epoch = combat_epochs_.count(target) ? combat_epochs_.at(target) : other->epoch;
-  e.sequence = next_melee_sequence_++;
   e.input = true;
   e.input_data = data;
-  conn_.queue(kCombatChannel, encode_melee(e));
-  return true;
+  return queue_combat(e);
 }
 
 bool ClientPeer::send_combat_action_to_viewers(core::EntityId source, core::EntityId opponent,
@@ -1398,12 +1429,10 @@ bool ClientPeer::send_combat_action_to_viewers(core::EntityId source, core::Enti
       e.target_epoch = combat_epochs_.count(opponent) ? combat_epochs_.at(opponent) : other->epoch;
     }
   }
-  e.sequence = next_melee_sequence_++;
   e.input = true;
   e.to_viewers = true;
   e.input_data = data;
-  conn_.queue(kCombatChannel, encode_melee(e));
-  return true;
+  return queue_combat(e);
 }
 
 bool ClientPeer::send_sync_hit(core::EntityId source, core::EntityId target,
@@ -1420,11 +1449,9 @@ bool ClientPeer::send_sync_hit(core::EntityId source, core::EntityId target,
   e.target = target;
   e.source_epoch = grant->second.epoch;
   e.target_epoch = combat_epochs_.count(target) ? combat_epochs_.at(target) : victim->epoch;
-  e.sequence = next_melee_sequence_++;
   e.sync_hit = true;
   e.sync_hit_data = data;
-  conn_.queue(kCombatChannel, encode_melee(e));
-  return true;
+  return queue_combat(e);
 }
 
 bool ClientPeer::send_reaction(core::EntityId source, core::EntityId target,
@@ -1445,10 +1472,8 @@ bool ClientPeer::send_reaction(core::EntityId source, core::EntityId target,
                                : victim->epoch;
   e.source_epoch = authority_is_target ? other_epoch : grant->second.epoch;
   e.target_epoch = authority_is_target ? grant->second.epoch : other_epoch;
-  e.sequence = next_melee_sequence_++;
   e.reaction = true;
   e.reaction_data = data;
-  conn_.queue(kCombatChannel, encode_melee(e));
-  return true;
+  return queue_combat(e);
 }
 }  // namespace kcd2s::integration

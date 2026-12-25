@@ -14,6 +14,16 @@ class PlayerReplicaTimeline {
   explicit PlayerReplicaTimeline(float teleport_meters) : timeline_(teleport_meters) {
   }
 
+  // An explicit choice takes precedence over the owner's reported combat posture.
+  void set_combat_active(bool active) {
+    automatic_combat_ = false;
+    timeline_.set_combat_active(active);
+  }
+
+  bool combat_active() const {
+    return timeline_.combat_active();
+  }
+
   const State& shown(const State& latest, double now, State& output) {
     static const auto schema = local::player_schema();
     const auto& type = *schema.get("NetworkPlayer");
@@ -44,6 +54,14 @@ class PlayerReplicaTimeline {
         if (newest && !same_state(type, *newest, latest)) {
           timeline_.refresh_newest(*clock, latest, arrived, stationary);
         }
+      }
+      if (automatic_combat_) {
+        // The owner reports a combat zone only while fighting. Read the newest sample so a
+        // late delivery cannot switch the mode back.
+        const auto* encoded = field<std::int64_t>(*timeline_.newest(), local::Posture);
+        PlayerPosture posture;
+        timeline_.set_combat_active(encoded && parse_posture_field(*encoded, posture) &&
+                                    posture.combat_zone >= 0);
       }
     }
     TimelinePose pose;
@@ -77,6 +95,9 @@ class PlayerReplicaTimeline {
   }
 
   void clear() {
+    if (automatic_combat_) {
+      timeline_.set_combat_active(false);
+    }
     timeline_.clear();
     has_epoch_ = false;
     has_revision_ = false;
@@ -107,6 +128,7 @@ class PlayerReplicaTimeline {
   }
 
   ReplicaTimeline<State> timeline_;
+  bool automatic_combat_ = true;
   std::uint8_t epoch_ = 0;
   bool has_epoch_ = false;
   std::uint64_t revision_ = 0;
