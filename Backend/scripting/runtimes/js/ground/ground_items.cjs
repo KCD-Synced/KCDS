@@ -620,7 +620,7 @@ class GroundItems {
     if (landed >= 0) {
       this.landedStacks.splice(landed, 1);
     }
-    this.host.carries.stackGone(stack.id);
+    this.host.carries.stackGone(stack);
     this.host.bridge.send({ op: 'groundItemDestroy', id: stack.id });
   }
 }

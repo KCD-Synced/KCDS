@@ -163,6 +163,12 @@ class Carries {
     // player -> the item their client reported let go of, which its reports may still name for
     // a moment
     this.letGo = new WeakMap();
+    // player -> { item, at }: a ground item they were told to take up went (a script destroyed
+    // it) before their client took it up
+    this.withdrawn = new WeakMap();
+    // player -> the item their client took up after it went, which it is told to let go of and
+    // which is not laid again
+    this.dropping = new WeakMap();
   }
 
   heldItem(player) {
@@ -261,6 +267,20 @@ class Carries {
     if (before === item) {
       return;
     }
+    // The item of a ground item that went while the client took it up: it is let go of at once
+    // and goes, without the events of a carry.
+    if (!item && before && this.dropping.get(player) === before) {
+      this.dropping.delete(player);
+      this.carried.delete(player);
+      return;
+    }
+    if (item && !before && this.wasWithdrawn(player, item)) {
+      this.withdrawn.delete(player);
+      this.carried.set(player, item);
+      this.dropping.set(player, item);
+      this.host.bridge.send({ op: 'carryOrder', id: player.id, kind: CARRY_ORDER.letGo });
+      return;
+    }
     if (item) {
       this.carried.set(player, item);
     } else {
@@ -291,6 +311,11 @@ class Carries {
     }
     this.carried.delete(player);
     this.letGo.set(player, before);
+    if (this.dropping.get(player) === before) {
+      // A ground item that went while it was taken up: it is not laid again.
+      this.dropping.delete(player);
+      return;
+    }
     let prop = null;
     const at = position ? vector(position) : null;
     const where = player.position;
@@ -311,9 +336,20 @@ class Carries {
     }
   }
 
-  // A ground item went.
-  stackGone(id) {
-    this.pending.delete(id);
+  // A ground item went. One a player's client was told to take up and has not reported carrying
+  // went from under it (a script destroyed it): if the client takes it up all the same, the item
+  // goes again from the arms, so that it does not come back into the world when put down.
+  stackGone(stack) {
+    const taking = this.pending.get(stack.id);
+    this.pending.delete(stack.id);
+    if (taking && Date.now() - taking.at < PENDING_MS) {
+      this.withdrawn.set(taking.player, { item: stack.klass.name, at: Date.now() });
+    }
+  }
+
+  wasWithdrawn(player, item) {
+    const withdrawn = this.withdrawn.get(player);
+    return Boolean(withdrawn && withdrawn.item === item && Date.now() - withdrawn.at < PENDING_MS);
   }
 
   canCarry(player) {

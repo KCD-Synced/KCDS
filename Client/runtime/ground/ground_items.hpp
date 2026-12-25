@@ -87,6 +87,12 @@ struct Natives {
   // tools. The game makes every die as an item; hidden, a die thrown in the meantime stayed hidden
   // for the turn, and the board under the dice went with them as their pile's look.
   std::vector<std::uint32_t> (*minigame_pieces)() = nullptr;
+  // Whether a carry action of the local player holds an item (carry::holds): the game's carry
+  // reads its item while it runs, and an item taken out from under it crashed the game. Such an
+  // item is not taken away; a laid stack's is handed to the carry (carry::take_over), which takes
+  // it away once the carry is over.
+  bool (*carry_holds)(void* item) = nullptr;
+  void (*carry_take_over)(void* item) = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);
