@@ -1989,6 +1989,10 @@ bool plays_on_body_running() {
                                                             !order.clip.empty(), order.restore);
 }
 
+bool full_body_clip_running() {
+  return running && running->clip >= 0 && !running->order.upper_body;
+}
+
 bool no_gravity_running() {
   return running && running->order.no_gravity;
 }

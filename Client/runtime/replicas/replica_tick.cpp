@@ -18,6 +18,7 @@
 
 #include "../animation/animation_capture.hpp"
 #include "../animation/animation_props.hpp"
+#include "../animation/feet_lock.hpp"
 #include "../animation/upper_body.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/hand_targets.hpp"
@@ -461,6 +462,7 @@ void retire_remote_players(const Frame& frame) {
     kcds::runtime::player_animation::forget_replica_talking(it->first);
     kcds::runtime::player_animation::forget_replica_face(it->first);
     kcds::runtime::player_animation::forget_replica_speed(it->first);
+    kcds::runtime::animation::feet_lock::forget_replica(it->first);
     kcds::runtime::appearance::outfit::forget(it->first);
     kcds::runtime::appearance::grime::forget(it->first);
     kcds::runtime::knockout::forget_replica(it->first);
@@ -1319,14 +1321,16 @@ void tick_replicas(const Frame& frame, bool& finished) {
             decoded_animation(id, std::get<std::string>(e.fields[local::Animations]));
         // The owner's upper-body request (its field's "U"): the clip moves the upper body
         // only, the legs walk.
-        if (upper_body && layers && (*layers)[kClipLayer].clip >= 0) {
+        const bool layer_clip = layers && (*layers)[kClipLayer].clip >= 0;
+        const bool cuffed_pose = layer_clip && kcds::runtime::player_animation::is_cuff_pose_clip(
+                                                   entity, (*layers)[kClipLayer].clip);
+        if (layer_clip && (upper_body || cuffed_pose)) {
           kcds::runtime::animation::upper_body::keep_legs(entity, kClipLayer);
         }
-        if (layers && (*layers)[kClipLayer].clip >= 0 &&
-            kcds::runtime::player_animation::is_cuff_pose_clip(entity,
-                                                               (*layers)[kClipLayer].clip)) {
-          kcds::runtime::animation::upper_body::keep_legs(entity, kClipLayer);
-        }
+        // Any other clip there moves the whole body, its legs too: the game's feet lock is off
+        // meanwhile (animation/feet_lock.hpp).
+        kcds::runtime::animation::feet_lock::hold_replica(
+            id, layer_clip && !upper_body && !cuffed_pose);
         // The owner's request at a speed of its own or from a start time.
         float mark_speed = 1.0f;
         unsigned mark_layer = 0;

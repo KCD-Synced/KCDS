@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 
+#include "../animation/feet_lock.hpp"
 #include "../core/game_layouts.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -54,44 +55,14 @@ std::unordered_map<std::uint32_t, Playing> playing;
 // animations are used"). A pose animation's turns are additive (joint_turns), so the feet were
 // put back where the body's own animation had them: a baked clip's feet ignored their keys and
 // pointed out as the idle stands (any foot key looked the same). While an
-// animation that turns a leg's joints plays on this client the lock is off; the game's own
-// value comes back once none does.
-constexpr const char* kLockFeet = "ca_LockFeetWithIK";
-using GetCVar = void*(__fastcall*)(void* console, const char* name);
-using CVarGetInt = int(__fastcall*)(void* cvar);
-using CVarSetInt = void(__fastcall*)(void* cvar, int value);
-constexpr std::size_t kConsoleGetCVar = 23;
-constexpr std::size_t kCVarGetInt = 2;
-constexpr std::size_t kCVarSetInt = 7;
-// The lock's value before this client turned it off; nothing while it is the game's own.
-std::optional<int> feet_lock_before;
-
-void* feet_lock_cvar() {
-  void* console = game_client::console_slot ? *game_client::console_slot : nullptr;
-  return console ? game_client::slot<GetCVar>(console, kConsoleGetCVar)(console, kLockFeet)
-                 : nullptr;
-}
-
+// animation that turns a leg's joints plays on this client the lock is off
+// (animation/feet_lock.hpp); the game's own value comes back once nothing holds it off.
 void keep_feet_free() {
   const bool wanted = std::any_of(playing.begin(), playing.end(), [](const auto& entry) {
     return entry.second.legs && entry.second.animation;
   });
-  if (wanted == feet_lock_before.has_value()) {
-    return;
-  }
-  void* cvar = feet_lock_cvar();
-  if (!cvar) {
-    return;
-  }
-  if (wanted) {
-    feet_lock_before = game_client::slot<CVarGetInt>(cvar, kCVarGetInt)(cvar);
-    game_client::slot<CVarSetInt>(cvar, kCVarSetInt)(cvar, 0);
-  } else {
-    game_client::slot<CVarSetInt>(cvar, kCVarSetInt)(cvar, *feet_lock_before);
-    feet_lock_before.reset();
-  }
-  game_client::log("POSE feet lock %s (%s=%d)", wanted ? "off for the legs' keys" : "back",
-                   kLockFeet, game_client::slot<CVarGetInt>(cvar, kCVarGetInt)(cvar));
+  kcds::runtime::animation::feet_lock::hold(kcds::runtime::animation::feet_lock::kPoseAnimations,
+                                            wanted);
 }
 
 // Whether an animation's keys turn a leg's joints (the thighs, knees, feet or toes).

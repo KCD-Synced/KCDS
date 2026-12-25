@@ -175,6 +175,10 @@ bool upper_body_running();
 // only puts tags (a walk style, a carried item) or props on it, or one put back after it ended.
 bool plays_on_body_running();
 
+// Whether the running request plays a clip on kScriptClipLayer on the whole body (a clip without
+// upperBody): its legs too, so the game's feet lock is held off meanwhile (feet_lock.hpp).
+bool full_body_clip_running();
+
 // Whether the running request keeps the body without gravity (playAnimation gravity: false).
 bool no_gravity_running();
 
