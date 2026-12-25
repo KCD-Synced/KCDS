@@ -50,6 +50,23 @@ std::wstring game_folder() {
   return kcds::runtime::game_folder::root().wstring();
 }
 
+// Formats a path for log output without code-page conversion exceptions.
+std::string log_path(const std::filesystem::path& path) {
+  const std::wstring wide = path.wstring();
+  if (wide.empty()) {
+    return {};
+  }
+  const int needed =
+      WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) {
+    return "<unprintable path>";
+  }
+  std::string utf8(std::size_t(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), int(wide.size()), utf8.data(), needed, nullptr,
+                      nullptr);
+  return utf8;
+}
+
 // The studio's level made from the player's own klaster level (studio_level.hpp), read from its
 // level.pak on disk only where needed; nullopt when that pak is missing or does not read.
 std::optional<std::vector<std::uint8_t>> level_from_game_files() {
@@ -90,7 +107,7 @@ void write_level_stub() {
   std::filesystem::create_directories(folder, error);
   if (error) {
     game_client::log("STUDIO level stub folder could not be created (%s): %s",
-                     folder.string().c_str(), error.message().c_str());
+                     log_path(folder).c_str(), error.message().c_str());
     return;
   }
   const std::filesystem::path stub = folder / L"level.pak";
@@ -104,7 +121,7 @@ void write_level_stub() {
   if (!out.good()) {
     const DWORD winerr = GetLastError();
     game_client::log("STUDIO level stub could not be written (%s): winerr=%lu",
-                     stub.string().c_str(), winerr);
+                     log_path(stub).c_str(), winerr);
     return;
   }
   game_client::log("STUDIO level stub written (no game data)");
@@ -146,7 +163,7 @@ bool provide_level() {
       const std::filesystem::path base = kcds::runtime::game_folder::root();
       const std::string expected =
           base.empty() ? std::string("<unknown>")
-                       : (base / L"Data" / L"Levels" / L"klaster" / L"level.pak").string();
+                       : log_path(base / L"Data" / L"Levels" / L"klaster" / L"level.pak");
       game_client::log("STUDIO level could not be made: %s is missing or does not read",
                        expected.c_str());
       return false;

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -36,6 +37,12 @@ std::string lower(std::string text) {
     c = char(std::tolower(static_cast<unsigned char>(c)));
   }
   return text;
+}
+
+bool is_pak_path(const fs::path& path) {
+  const std::wstring ext = path.extension().wstring();
+  return ext.size() == 4 && ext[0] == L'.' && std::towlower(ext[1]) == L'p' &&
+         std::towlower(ext[2]) == L'a' && std::towlower(ext[3]) == L'k';
 }
 
 bool ends_with(const std::string& text, const char* end) {
@@ -102,7 +109,7 @@ void read_packs() {
     return;
   }
   for (const auto& entry : fs::directory_iterator(data, error)) {
-    if (lower(entry.path().extension().string()) != ".pak") {
+    if (!is_pak_path(entry.path())) {
       continue;
     }
     for (const std::string& name : pack_names(entry.path())) {
