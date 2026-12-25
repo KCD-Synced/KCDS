@@ -314,6 +314,22 @@ bool set_physics_profile(void* actor, PhysicsProfile profile) {
   return true;
 }
 
+// The script binding GetPhysicalizationProfile reads it from the same controller, its vtable slot
+// 25 with the same request.
+constexpr std::size_t kGetPhysicsProfile = 25;
+
+int physics_profile(void* actor) {
+  void* controller =
+      actor ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + kActorPhysicsController)
+            : nullptr;
+  if (!controller) {
+    return -1;
+  }
+  using GetProfile = char(__fastcall*)(void*, int);
+  return static_cast<unsigned char>(
+      slot<GetProfile>(controller, kGetPhysicsProfile)(controller, kSetPhysicsProfileRequest));
+}
+
 // The pose of a ragdoll, synchronized from its owner: the owner's ragdoll and the
 // replica's were simulated apart, so the replica lay in another pose than its owner (live video:
 // face down for the owner, sitting on the rider's client). While the owner is a ragdoll (an

@@ -33,6 +33,7 @@
 #include "../buffs/replica_buffs.hpp"
 #include "../carts/placed_carts.hpp"
 #include "../carry/body_carry.hpp"
+#include "../carry/carried_slave.hpp"
 #include "../carry/carry_items.hpp"
 #include "../combat/clinch_relay.hpp"
 #include "../combat/combat_identity.hpp"
@@ -930,6 +931,23 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
       // The carry moves the body; its owner's pose is laid out on it again once it is down.
       applied_ragdoll_poses.erase(id);
+      // The carry's slave animation poses the body only on a living one
+      // (carry/carried_slave.hpp, animate_carried_body): the corpse carry holding it, this
+      // game's own or a carrier replica's, says how far the carry is.
+      {
+        kcds::runtime::carry::CorpseCarryState carry;
+        bool found_carry = kcds::runtime::carry::corpse_carry_state(local_actor, carry) &&
+                           carry.entity == it->second.engine_id;
+        for (auto other = remotes.begin(); !found_carry && other != remotes.end(); ++other) {
+          found_carry = other->second.actor &&
+                        kcds::runtime::carry::corpse_carry_state(other->second.actor, carry) &&
+                        carry.entity == it->second.engine_id;
+        }
+        if (found_carry && kcds::runtime::carry::animate_carried_body(
+                               carry.state, physics_profile(it->second.actor))) {
+          set_physics_profile(it->second.actor, PhysicsProfile::Alive);
+        }
+      }
       const std::uint32_t carried = kcds::runtime::carry::carried_entity(local_actor);
       static std::uint32_t logged_carried = 0;
       if (carried == it->second.engine_id && logged_carried != id) {

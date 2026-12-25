@@ -153,6 +153,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES knockout/faint_test.cpp knockout/faint.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.fall_knockout TARGET test_fall_knockout
     SOURCES knockout/fall_knockout_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.carried_slave TARGET test_runtime_carried_slave
+    SOURCES carry/carried_slave_test.cpp)
   kcd2s_add_test(NAME runtime.npc_health TARGET test_runtime_npc_health
     SOURCES npcs/npc_health_test.cpp npcs/npc_health.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.replica_contact TARGET test_runtime_replica_contact
@@ -719,6 +721,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            ground/ground_install.cpp hud/notices_install.cpp
                                            campaign/campaign_scripts.cpp
                                            carry/body_carry_install.cpp
+                                           carry/carried_slave_hook.cpp
                                            replicas/replica_guards_install.cpp
                                            ranged/aim_install.cpp
                                            pickpocket/pickpocket_install.cpp
