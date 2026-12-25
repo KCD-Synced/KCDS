@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -816,24 +817,34 @@ void poll_keybind_keys() {
 // player input. The game's own actions on those keys stay off with the map.
 void poll_player_map_keys(bool held, bool keys_open) {
   std::map<std::string, bool> now;
+  // The keys whose action is held off now: their physical state is still tracked, but it reaches
+  // no hint, and a press or hold already begun on them is dropped without firing.
+  std::set<std::string> blocked;
   if (held) {
     const bool open = keys_open && !kcds::runtime::input::controls_disabled();
     for (const char* key : kPlayerMapKeys) {
       const Control* control = control_for(key);
+      if (!open || !control || kcds::runtime::input::action_disabled(control->action)) {
+        blocked.insert(key);
+      }
       bool down = false;
-      if (open && control && !kcds::runtime::input::action_disabled(control->action)) {
-        for (const std::string& input : kcds::runtime::keybinds::screen::game_inputs(key)) {
-          const int virtual_key = kcds::runtime::keybinds::virtual_key_of(input);
-          down = down || (virtual_key != 0 && (GetAsyncKeyState(virtual_key) & 0x8000) != 0);
-        }
+      for (const std::string& input : kcds::runtime::keybinds::screen::game_inputs(key)) {
+        const int virtual_key = kcds::runtime::keybinds::virtual_key_of(input);
+        down = down || (virtual_key != 0 && (GetAsyncKeyState(virtual_key) & 0x8000) != 0);
       }
       now[key] = down;
+    }
+  }
+  for (const std::string& key : blocked) {
+    presses.erase(key);
+    if (holds.erase(key) != 0) {
+      set_ring(key, 0);
     }
   }
   const bool was_active = player_map_keys.active();
   for (const HeldKeyEdge& edge : player_map_keys.poll(held, now)) {
     const Control* control = control_for(edge.key);
-    if (control) {
+    if (control && blocked.count(edge.key) == 0) {
       if (log_line && edge.down) {
         log_line("ACTION HINT %s read from the keyboard: the player action map is off",
                  edge.key.c_str());

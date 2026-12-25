@@ -353,20 +353,30 @@ void show(std::uint32_t best, const std::vector<menu::Slot>& slots) {
   const std::vector<ShownSlot> before = shown_slots.empty() ? remembered_slots : shown_slots;
   remembered_slots.clear();
   const bool had_choice = wheel_taken;
-  // A hint that goes, or that changes its key or mode, is taken away first (with any hold on it).
+  std::vector<ShownSlot> next_slots;
+  bool choice = false;
+  for (const menu::Slot& slot : slots) {
+    next_slots.push_back(ShownSlot{slot, mark_from(before, slot)});
+    choice = choice || slot.ids.size() > 1;
+  }
+  // A hint that goes, or that changes its key, mode or (for a hold) the interaction it fires, is
+  // taken away first (with any hold on it), so a hold in progress does not carry over.
   for (std::size_t k = 0; k < shown_slots.size(); ++k) {
-    const bool kept = k < slots.size() && slots[k].key == shown_slots[k].slot.key &&
-                      slots[k].hold == shown_slots[k].slot.hold;
+    bool kept = k < next_slots.size() && next_slots[k].slot.key == shown_slots[k].slot.key &&
+                next_slots[k].slot.hold == shown_slots[k].slot.hold;
+    if (kept && next_slots[k].slot.hold) {
+      const ShownSlot& old_slot = shown_slots[k];
+      const ShownSlot& new_slot = next_slots[k];
+      const bool old_has = old_slot.marked < old_slot.slot.ids.size();
+      const bool new_has = new_slot.marked < new_slot.slot.ids.size();
+      kept = old_has && new_has &&
+             old_slot.slot.ids[old_slot.marked] == new_slot.slot.ids[new_slot.marked];
+    }
     if (!kept) {
       action_hints::clear_engine_hint(kInteractionHints[k]);
     }
   }
-  shown_slots.clear();
-  bool choice = false;
-  for (const menu::Slot& slot : slots) {
-    shown_slots.push_back(ShownSlot{slot, mark_from(before, slot)});
-    choice = choice || slot.ids.size() > 1;
-  }
+  shown_slots = std::move(next_slots);
   for (std::size_t k = 0; k < shown_slots.size(); ++k) {
     put_slot(k);
   }

@@ -1125,6 +1125,8 @@ struct Talking {
   std::string style;
   int clip = -1;
   void* skeleton = nullptr;
+  // The body the skeleton belongs to, to check that it is still the body's skeleton.
+  void* body = nullptr;
   // A replica's loop that did not start on a body with the clip (its layer still blending out a
   // moment ago) is tried again from then on.
   std::chrono::steady_clock::time_point retry_at{};
@@ -1718,10 +1720,11 @@ std::optional<AnimationReason> watch_body(std::uint32_t body, void* controller) 
   }
   release_action(request);
   // A loop goes on pass after pass, and after the game cut it short; it reports only a refusal.
-  if (request.order.loop && *reason != AnimationReason::Refused) {
-    if (take_next_pass(request) || queue_action(request)) {
+  if (request.order.loop) {
+    if (*reason != AnimationReason::Refused && (take_next_pass(request) || queue_action(request))) {
       return std::nullopt;
     }
+    // A refused loop is over and its caller stops watching: its tags and entry go with it.
     clear_global_tags(request);
     bodies.erase(found);
     return AnimationReason::Refused;
@@ -2239,7 +2242,7 @@ void keep_replica_talking(std::uint32_t holder, void* body, const std::string& s
                 style.c_str(), clip ? clip : "(none)", started ? "loops" : "not started", id,
                 kTalkLayer, was_retry ? " on a retry" : "");
   }
-  Talking entry{style, started ? id : -1, skeleton};
+  Talking entry{style, started ? id : -1, skeleton, body};
   // A body without the clip (id -1) is not tried again; a failed start is, a moment later.
   entry.retry = !started && id >= 0;
   entry.retry_at = std::chrono::steady_clock::now() + kTalkRetry;
@@ -2252,8 +2255,10 @@ void forget_replica_talking(std::uint32_t holder) {
     return;
   }
   const Talking& entry = found->second;
-  void* skeleton = entry.clip >= 0 ? entry.skeleton : nullptr;
-  const void* animation = skeleton ? newest_clip(skeleton, kTalkLayer) : nullptr;
+  // Blended out only while the body still has the skeleton the loop started on.
+  void* skeleton = entry.clip >= 0 && entry.skeleton ? skeleton_of(entry.body, nullptr) : nullptr;
+  const void* animation =
+      skeleton == entry.skeleton && skeleton ? newest_clip(skeleton, kTalkLayer) : nullptr;
   if (animation && field<int>(animation, kAnimationClip) == entry.clip) {
     slot<StopLayer>(skeleton, kStopLayerSlot)(skeleton, kTalkLayer, kClipBlendOut);
   }

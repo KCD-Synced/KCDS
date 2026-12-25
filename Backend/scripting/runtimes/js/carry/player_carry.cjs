@@ -274,6 +274,11 @@ class Carries {
       this.carried.delete(player);
       return;
     }
+    // A ground item of this kind the player was told to take up after the withdrawn one is the
+    // one they carry now, so the withdrawn mark is stale.
+    if (item && !before && this.withdrawn.has(player) && this.takenStack(player, item)) {
+      this.withdrawn.delete(player);
+    }
     if (item && !before && this.wasWithdrawn(player, item)) {
       this.withdrawn.delete(player);
       this.carried.set(player, item);
