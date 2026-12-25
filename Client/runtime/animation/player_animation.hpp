@@ -274,8 +274,8 @@ void pause_talking(bool paused);
 // layer.
 void keep_replica_talking(std::uint32_t holder, void* body, const std::string& style);
 
-// The replica is gone.
-void forget_replica_talking(std::uint32_t holder);
+// The replica is gone. With body_live false its body is already freed and is not touched.
+void forget_replica_talking(std::uint32_t holder, bool body_live = true);
 
 // The local request's speed mark for the field "animationProps": the speed it plays at
 // now, its layer and how far through its clip that layer is ("0.50:0:0.42"); "" while it plays as

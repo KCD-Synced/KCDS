@@ -2249,14 +2249,16 @@ void keep_replica_talking(std::uint32_t holder, void* body, const std::string& s
   replica_talking[holder] = entry;
 }
 
-void forget_replica_talking(std::uint32_t holder) {
+void forget_replica_talking(std::uint32_t holder, bool body_live) {
   const auto found = replica_talking.find(holder);
   if (found == replica_talking.end()) {
     return;
   }
   const Talking& entry = found->second;
-  // Blended out only while the body still has the skeleton the loop started on.
-  void* skeleton = entry.clip >= 0 && entry.skeleton ? skeleton_of(entry.body, nullptr) : nullptr;
+  // Blended out only while the body is still there and has the skeleton the loop started on.
+  void* skeleton = body_live && entry.clip >= 0 && entry.skeleton && entry.body
+                       ? skeleton_of(entry.body, nullptr)
+                       : nullptr;
   const void* animation =
       skeleton == entry.skeleton && skeleton ? newest_clip(skeleton, kTalkLayer) : nullptr;
   if (animation && field<int>(animation, kAnimationClip) == entry.clip) {

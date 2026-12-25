@@ -232,6 +232,25 @@ test('a ground item taken up after another one went is carried, not let go', asy
   assert.equal(host.carries.pending.size, 0);
 });
 
+test('an expired take-up of one ground item is not mistaken for a later one that went', async () => {
+  const { host, report, orders } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const spawn = () =>
+    GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, { carryable: true });
+  const first = spawn();
+  assert.equal(p.holdItem(first), true);
+  // The order for the first one ran out without the client confirming it.
+  host.carries.pending.get(first.id).at -= 6000;
+  const second = spawn();
+  assert.equal(p.holdItem(second), true);
+  second.destroy();
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The one the client carries is gone: it is told to let go, and the first one stays.
+  assert.deepEqual(orders().at(-1), { op: 'carryOrder', id: 7, kind: 3 });
+  assert.equal(host.groundItems.stacks.has(first.id), true);
+});
+
 test('a put-down lays a carryable ground item where the item fell', async () => {
   const { host, report, chat } = await fixture();
   const { GroundItem } = host.makeAPI();

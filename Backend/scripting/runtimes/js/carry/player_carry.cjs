@@ -383,9 +383,15 @@ class Carries {
 
   // The ground item the player was told to take up, if it is of the item they carry now.
   takenStack(player, item) {
+    const now = Date.now();
     for (const [id, taking] of this.pending) {
       const stack = this.host.groundItems.stacks.get(id);
-      if (taking.player === player && stack && stack.klass.name === item) {
+      if (
+        taking.player === player &&
+        now - taking.at < PENDING_MS &&
+        stack &&
+        stack.klass.name === item
+      ) {
         return stack;
       }
     }
