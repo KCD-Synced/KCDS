@@ -70,3 +70,38 @@ KCD2S_TEST(character_stats, the_player_screen_list_follows_the_panel_unless_it_h
   KCD2S_CHECK(!rows_for(settings, true).active);
   KCD2S_CHECK(rows_for(settings, false).active);
 }
+
+KCD2S_TEST(character_stats, an_icon_is_an_img_address_inside_the_game_files) {
+  KCD2S_CHECK(icon_address("img://Libs/UI/Textures/Books/Unique/kcds_needs_thirst_ui.dds"));
+  KCD2S_CHECK(icon_address("imgps://Libs/UI/Textures/Icons/RPG/skill_drinking_icon.dds"));
+  KCD2S_CHECK(!icon_address(""));
+  KCD2S_CHECK(!icon_address("icons/thirst.dds"));
+  KCD2S_CHECK(!icon_address("img://Libs/../../secret.dds"));
+  KCD2S_CHECK(!icon_address("img://Libs\\UI\\x.dds"));
+  KCD2S_CHECK(!icon_address(std::string("img://") + std::string(kMostIconBytes, 'a')));
+}
+
+KCD2S_TEST(character_stats, the_game_icon_of_each_panel_clip) {
+  KCD2S_CHECK_EQ(game_icon(12),
+                 std::string("img://Libs/UI/Textures/Icons/RPG/character_speech_icon.dds"));
+  KCD2S_CHECK_EQ(game_icon(1),
+                 std::string("img://Libs/UI/Textures/Icons/RPG/character_health_icon.dds"));
+  KCD2S_CHECK_EQ(game_icon(2),
+                 std::string("img://Libs/UI/Textures/Icons/RPG/character_rest_icon.dds"));
+  KCD2S_CHECK(game_icon(0).empty());
+  KCD2S_CHECK(game_icon(13).empty());
+}
+
+KCD2S_TEST(character_stats, a_clip_url_names_its_picture_escaped_or_not) {
+  // As the movie reports a clip's _url (seen in game: '_' as %5F).
+  const char game_url[] = "img://Libs/UI/Textures/Icons/RPG/character%5Fspeech%5Ficon.dds";
+  KCD2S_CHECK(same_picture(game_url, "img://Libs/UI/Textures/Icons/RPG/character_speech_icon.dds"));
+  KCD2S_CHECK(same_picture(game_url, "img://libs/ui/textures/icons/rpg/character_speech_icon.dds"));
+  KCD2S_CHECK(
+      !same_picture(game_url, "img://Libs/UI/Textures/Icons/RPG/character_health_icon.dds"));
+  KCD2S_CHECK(same_picture("img://a/b_c.dds", "img://a/b_c.dds"));
+  KCD2S_CHECK(!same_picture("", "img://a.dds"));
+  // A lone or broken escape stays as it is.
+  KCD2S_CHECK(same_picture("img://a%zz.dds", "img://a%zz.dds"));
+  KCD2S_CHECK(same_picture("img://a%5", "img://a%5"));
+}

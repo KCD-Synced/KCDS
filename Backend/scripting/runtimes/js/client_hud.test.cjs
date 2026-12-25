@@ -372,6 +372,60 @@ test('character stats go to the game client, checked, and the game panel comes b
   assert.equal(facade.characterStats(), null);
 });
 
+test('a character stat row takes an icon: a shipped .dds goes as its mounted img:// address', () => {
+  const sent = [];
+  const shipped = [];
+  const hud = new ResourceHud({
+    send: (message) => sent.push(message),
+    emit: () => {},
+    shipImage: (resource, path) => {
+      shipped.push([resource, path]);
+      return 'kcds_needs_icons_thirst';
+    },
+  });
+  hud.receiveHost({ ready: true });
+  const facade = hud.facade('needs');
+  facade.setCharacterStats({
+    set: [
+      { stat: 'speech', label: 'Thirst', value: 40, icon: 'icons/thirst.dds' },
+      {
+        stat: 'charisma',
+        label: 'Drink',
+        value: 3,
+        icon: 'img://Libs/UI/Textures/Icons/RPG/skill_drinking_icon.dds',
+      },
+      { stat: 'noi', label: 'Toilet', value: 75 },
+    ],
+  });
+  assert.deepEqual(shipped, [['needs', 'icons/thirst.dds']]);
+  assert.deepEqual(sent.at(-1).rows.set, [
+    {
+      stat: 'speech',
+      label: 'Thirst',
+      value: 40,
+      icon: 'img://Libs/UI/Textures/Books/Unique/kcds_needs_icons_thirst_ui.dds',
+    },
+    {
+      stat: 'charisma',
+      label: 'Drink',
+      value: 3,
+      icon: 'img://Libs/UI/Textures/Icons/RPG/skill_drinking_icon.dds',
+    },
+    { stat: 'noi', label: 'Toilet', value: 75 },
+  ]);
+  // The script reads back what it set.
+  assert.equal(facade.characterStats().set[0].icon, 'icons/thirst.dds');
+
+  const row = { stat: 'speech', label: 'x', value: 1 };
+  assert.throws(() => facade.setCharacterStats({ set: [{ ...row, icon: 5 }] }), TypeError);
+  assert.throws(() => facade.setCharacterStats({ set: [{ ...row, icon: 'x.png' }] }), TypeError);
+  assert.throws(() => facade.setCharacterStats({ set: [{ ...row, icon: '../x.dds' }] }), TypeError);
+  assert.throws(
+    () => facade.setCharacterStats({ list: { set: [{ ...row, icon: 'icons/thirst.dds' }] } }),
+    TypeError,
+  );
+});
+
 test('the shooting contest table goes to the movie in its own order, empty seats filled', () => {
   const { facade, sent } = setup();
   facade.showShootingContest({
