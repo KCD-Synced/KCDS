@@ -1168,4 +1168,21 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
     target_link_libraries(kcd2s-game-client PRIVATE kcds::launcher_sentry)
     kcds_ship_crash_handler(kcd2s-game-client)
   endif()
+  if(KCD2S_BUILD_TESTS)
+    kcd2s_add_test(NAME runtime.resource_audio TARGET test_runtime_resource_audio
+      SOURCES audio/tests/resource_audio_test.cpp audio/resource_audio.cpp audio/audio_install.cpp
+              audio/voice_files.cpp
+      LIBS kcd2s::integration kcd2s_runtime_minhook)
+    target_include_directories(test_runtime_resource_audio PRIVATE ${KCD2S_MINHOOK_DIR}/include)
+    kcd2s_add_test(NAME runtime.web_view_lifetime TARGET test_runtime_web_view_lifetime
+      SOURCES ../ui/web/tests/view_lifetime_test.cpp
+      LIBS kcds::cef kcds::loader_abi d3d11 dxgi d2d1 user32 gdi32 advapi32 ole32 shell32 shlwapi)
+    target_include_directories(test_runtime_web_view_lifetime PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../ui/web")
+    add_dependencies(test_runtime_web_view_lifetime kcds-web-helper)
+    kcds_ship_cef(test_runtime_web_view_lifetime)
+    add_custom_command(TARGET test_runtime_web_view_lifetime POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:kcds-web-helper>"
+              "$<TARGET_FILE_DIR:test_runtime_web_view_lifetime>")
+  endif()
 endif()

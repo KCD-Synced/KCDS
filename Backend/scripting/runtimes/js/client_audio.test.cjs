@@ -74,6 +74,29 @@ test('client Audio: loopAt keeps a sound at a point under a number, stopLoop end
   assert.throws(() => api.stopLoop(0), /loopAt answered/);
 });
 
+test('client Audio: loopAt posts a matching stop when the start is not confirmed', () => {
+  for (const answer of [false, undefined]) {
+    const asked = [];
+    const posted = [];
+    const api = new ResourceAudio({
+      sync: {
+        call(request) {
+          asked.push(request);
+          return answer;
+        },
+        post(request) {
+          posted.push(request);
+        },
+      },
+    }).facade();
+    assert.equal(api.loopAt('a_l_village_amb01', { x: 1, y: 2, z: 3 }), 0);
+    assert.deepEqual(asked, [
+      { op: 'audioLoopAt', trigger: 'a_l_village_amb01', x: 1, y: 2, z: 3, loop: 1 },
+    ]);
+    assert.deepEqual(posted, [{ op: 'audioLoopStop', loop: 1 }]);
+  }
+});
+
 test("the server's sound plays from the body, or at the point where this game has none", () => {
   const asked = [];
   let bodyHere = true;

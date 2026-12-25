@@ -1,8 +1,11 @@
 #include "resource_audio.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -39,7 +42,11 @@ constexpr std::size_t kProxyExecute = 6;
 constexpr std::size_t kProxyStopAll = 8;
 constexpr std::size_t kProxyPosition = 13;
 constexpr char kProxyName[] = "KCDS resource sound";
-// Requests waiting at once; a script waits about one frame for its answer.
+// Use the runtime's byte limit before passing a name to the game.
+constexpr std::size_t kMaxNameBytes = 256;
+// The runtime numbers its loops with exact integers.
+constexpr double kMaxLoopId = 9007199254740991.0;
+// Requests waiting at once, including replies the runtime has yet to collect.
 constexpr std::size_t kMaxQueued = 256;
 // Coordinates a sound may be played at (the world's own range).
 constexpr double kMaxCoordinate = 16384.0;
@@ -65,22 +72,41 @@ using ProxyPosition = void(__fastcall*)(void* proxy, const float* matrix);
 using ProxyStopAll = void(__fastcall*)(void* proxy);
 using EmptyCallback = void*(__fastcall*)();
 
+// A caller that timed out has no loop number to stop the sound with.
+using Clock = std::chrono::steady_clock;
+constexpr auto kReplyTimeout = std::chrono::seconds(1);
+
 struct Request {
   std::int64_t id = 0;
+  bool posted = false;
   sdk::Value body;
+  Clock::time_point deadline = Clock::now() + kReplyTimeout;
+};
+
+enum class Delivery { pending, claimed, failed };
+
+struct Loop {
+  void* proxy = nullptr;
+  Clock::time_point deadline;
+  std::atomic<Delivery> delivery{Delivery::pending};
 };
 
 struct Reply {
   std::int64_t id = 0;
+  bool posted = false;
   bool value = false;
+  std::shared_ptr<Loop> started;
+  Clock::time_point deadline;
 };
 
 Natives natives;
 std::mutex queue_mutex;
 std::vector<Request> requests;
 std::vector<Reply> replies;
+std::size_t outstanding = 0;  // queued, being answered or waiting for the pump
 // The resources' kept sounds by their number (engine thread).
-std::map<std::int64_t, void*> loops;
+std::map<std::int64_t, std::shared_ptr<Loop>> loops;
+void* watched_entity = nullptr;
 // This frame's entity system and local player entity.
 void* frame_entities = nullptr;
 void* frame_local = nullptr;
@@ -96,7 +122,14 @@ const sdk::Value* field(const sdk::Value& message, const char* name) {
 
 std::string text(const sdk::Value& message, const char* name) {
   const sdk::Value* value = field(message, name);
-  return value && value->tag() == sdk::Tag::Str ? value->as_str() : std::string{};
+  if (!value || value->tag() != sdk::Tag::Str) {
+    return {};
+  }
+  const auto& text = value->as_str();
+  if (text.size() > kMaxNameBytes || text.find('\0') != std::string::npos) {
+    return {};
+  }
+  return text;
 }
 
 bool number(const sdk::Value& message, const char* name, double& out) {
@@ -143,7 +176,11 @@ bool play_at(std::uint32_t trigger, const sdk::Value& request) {
     return false;
   }
   void* audio = sounds::audio_system();
-  void* proxy = audio ? slot_of<FreeProxy>(audio, kFreeProxy)(audio) : nullptr;
+  void* callback = reinterpret_cast<EmptyCallback>(natives.empty_callback)();
+  if (!audio || !callback) {
+    return false;
+  }
+  void* proxy = slot_of<FreeProxy>(audio, kFreeProxy)(audio);
   if (!proxy) {
     return false;
   }
@@ -152,7 +189,6 @@ bool play_at(std::uint32_t trigger, const sdk::Value& request) {
                             0.0f, float(y), 0.0f, 0.0f,     1.0f, float(z)};
   slot_of<ProxyInitialize>(proxy, kProxyInitialize)(proxy, kProxyName, false);
   slot_of<ProxyPosition>(proxy, kProxyPosition)(proxy, matrix);
-  void* callback = reinterpret_cast<EmptyCallback>(natives.empty_callback)();
   slot_of<ProxyExecute>(proxy, kProxyExecute)(proxy, trigger, 0, callback);
   slot_of<ProxyRelease>(proxy, kProxyRelease)(proxy);
   return true;
@@ -177,23 +213,24 @@ bool play_file(void* component, const sdk::Value& request) {
   const std::uint32_t switch_id = named(kSwitchId, kFilePurposeSwitch);
   std::uint32_t state = 0;
   const bool known =
-      switch_id != 0 && !file.empty() && !purpose.empty() && natives.empty_callback &&
+      audio && switch_id != 0 && !file.empty() && !purpose.empty() && natives.empty_callback &&
       slot_of<StateId>(audio, kSwitchStateId)(audio, switch_id, purpose.c_str(), &state);
-  if (!known) {
+  void* callback = known ? reinterpret_cast<EmptyCallback>(natives.empty_callback)() : nullptr;
+  if (!callback) {
     return false;
   }
   slot_of<SetSwitchState>(component, kSetSwitchState)(component, switch_id, state,
                                                       kDefaultAuxObject);
-  void* callback = reinterpret_cast<EmptyCallback>(natives.empty_callback)();
   slot_of<PlayFile>(component, kPlayFile)(component, file.c_str(), 0.0f, kDefaultAuxObject,
                                           callback);
   return true;
 }
 
 // Audio.loopAt and stopLoop: a kept sound under the runtime's number.
-bool answer_loop(const std::string& op, const sdk::Value& request) {
+bool answer_loop(const std::string& op, const sdk::Value& request, Reply& reply) {
   double number_given = 0;
-  if (!number(request, "loop", number_given) || number_given < 1) {
+  if (!number(request, "loop", number_given) || number_given < 1 || number_given > kMaxLoopId ||
+      std::trunc(number_given) != number_given) {
     return false;
   }
   const std::int64_t id = std::int64_t(number_given);
@@ -202,7 +239,7 @@ bool answer_loop(const std::string& op, const sdk::Value& request) {
     if (kept == loops.end()) {
       return false;
     }
-    stop_loop(kept->second);
+    stop_loop(kept->second->proxy);
     loops.erase(kept);
     return true;
   }
@@ -210,27 +247,31 @@ bool answer_loop(const std::string& op, const sdk::Value& request) {
   double y = 0;
   double z = 0;
   const bool placed = number(request, "x", x) && number(request, "y", y) && number(request, "z", z);
-  if (!placed || kept != loops.end() || loops.size() >= kMaxLoops ||
-      std::fabs(x) > kMaxCoordinate || std::fabs(y) > kMaxCoordinate ||
+  if (Clock::now() >= reply.deadline || !placed || kept != loops.end() ||
+      loops.size() >= kMaxLoops || std::fabs(x) > kMaxCoordinate || std::fabs(y) > kMaxCoordinate ||
       std::fabs(z) > kMaxCoordinate) {
     return false;
   }
   const float position[3] = {float(x), float(y), float(z)};
-  void* loop = start_loop(text(request, "trigger").c_str(), position);
-  if (!loop) {
+  auto loop = std::make_shared<Loop>();
+  loop->deadline = reply.deadline;
+  loops.emplace(id, loop);
+  loop->proxy = start_loop(text(request, "trigger").c_str(), position);
+  if (!loop->proxy) {
+    loops.erase(id);
     return false;
   }
-  loops[id] = loop;
+  reply.started = loop;
   return true;
 }
 
-bool answer(const sdk::Value& request) {
+bool answer(const sdk::Value& request, Reply& reply) {
   const std::string op = kcd2s::integration::script_operation(request);
   if (!sounds::audio_system()) {
     return false;
   }
   if (op == "audioLoopAt" || op == "audioLoopStop") {
-    return answer_loop(op, request);
+    return answer_loop(op, request, reply);
   }
   if (op == "audioHasTrigger") {
     return sounds::trigger_id(text(request, "trigger").c_str()) != 0;
@@ -291,7 +332,6 @@ bool answer(const sdk::Value& request) {
 // The hooks of the spoken files (voice_files.hpp) go on through the local player's component;
 // test kits log every file played.
 void watch_files(void* local_entity) {
-  static void* watched_entity = nullptr;
   if (!local_entity || local_entity == watched_entity) {
     return;
   }
@@ -312,9 +352,16 @@ void place_proxy(void* proxy, const float position[3]) {
 }  // namespace
 
 void* start_loop(const char* trigger, const float position[3]) {
+  if (!trigger || !*trigger || !position) {
+    return nullptr;
+  }
   const std::uint32_t id = sounds::trigger_id(trigger);
   void* audio = sounds::audio_system();
   if (id == 0 || !audio || !natives.empty_callback) {
+    return nullptr;
+  }
+  void* callback = reinterpret_cast<EmptyCallback>(natives.empty_callback)();
+  if (!callback) {
     return nullptr;
   }
   void* proxy = slot_of<FreeProxy>(audio, kFreeProxy)(audio);
@@ -323,7 +370,6 @@ void* start_loop(const char* trigger, const float position[3]) {
   }
   slot_of<ProxyInitialize>(proxy, kProxyInitialize)(proxy, kProxyName, false);
   place_proxy(proxy, position);
-  void* callback = reinterpret_cast<EmptyCallback>(natives.empty_callback)();
   slot_of<ProxyExecute>(proxy, kProxyExecute)(proxy, id, 0, callback);
   return proxy;
 }
@@ -343,10 +389,20 @@ void stop_loop(void* loop) {
 }
 
 void stop_resource_loops() {
+  {
+    std::lock_guard<std::mutex> lock(queue_mutex);
+    requests.clear();
+    replies.clear();
+    outstanding = 0;
+  }
   for (const auto& [id, loop] : loops) {
-    stop_loop(loop);
+    stop_loop(loop->proxy);
   }
   loops.clear();
+  watched_entity = nullptr;
+  frame_entities = nullptr;
+  frame_local = nullptr;
+  voices::reset();
 }
 
 void install(const Natives& given) {
@@ -366,9 +422,13 @@ bool handle_runtime_message(const sdk::Value& message) {
   if (kcd2s::integration::script_operation(*request).rfind("audio", 0) != 0) {
     return false;  // another module's synchronous request
   }
+  const sdk::Value* posted_field = field(message, "posted");
+  const bool posted =
+      posted_field && posted_field->tag() == sdk::Tag::Bool && posted_field->as_bool();
   std::lock_guard<std::mutex> lock(queue_mutex);
-  if (requests.size() < kMaxQueued) {
-    requests.push_back(Request{id->as_int(), *request});
+  if (outstanding < kMaxQueued) {
+    requests.push_back(Request{id->as_int(), posted, *request});
+    ++outstanding;
   }
   return true;
 }
@@ -377,14 +437,30 @@ void frame(void* entity_system, void* local_entity) {
   frame_entities = entity_system;
   frame_local = local_entity;
   watch_files(local_entity);
+  // Only the engine thread may stop a proxy. A failed reply can arrive after
+  // a reset or number reuse, so it marks the exact loop that it started.
+  const auto now = Clock::now();
+  for (auto it = loops.begin(); it != loops.end();) {
+    const auto delivery = it->second->delivery.load();
+    if (delivery == Delivery::failed ||
+        (delivery == Delivery::pending && now >= it->second->deadline)) {
+      stop_loop(it->second->proxy);
+      it = loops.erase(it);
+    } else {
+      ++it;
+    }
+  }
   std::vector<Request> taken;
   {
     std::lock_guard<std::mutex> lock(queue_mutex);
     taken.swap(requests);
   }
   std::vector<Reply> answered;
+  answered.reserve(taken.size());
   for (const Request& request : taken) {
-    answered.push_back(Reply{request.id, answer(request.body)});
+    Reply reply{request.id, request.posted, false, nullptr, request.deadline};
+    reply.value = answer(request.body, reply);
+    answered.push_back(std::move(reply));
   }
   std::lock_guard<std::mutex> lock(queue_mutex);
   for (const Reply& reply : answered) {
@@ -397,11 +473,26 @@ void pump(const RuntimeSender& send) {
   {
     std::lock_guard<std::mutex> lock(queue_mutex);
     taken.swap(replies);
+    outstanding -= taken.size();
   }
   for (const Reply& reply : taken) {
-    send(sdk::Value(sdk::Value::Map{{"op", sdk::Value(std::string("syncReply"))},
-                                    {"id", sdk::Value(reply.id)},
-                                    {"value", sdk::Value(reply.value)}}));
+    if (reply.posted) {
+      if (reply.started) {
+        reply.started->delivery.store(Delivery::claimed);
+      }
+      continue;
+    }
+    if (reply.started) {
+      reply.started->delivery.store(Delivery::claimed);
+    }
+    const bool expired = reply.started && Clock::now() >= reply.deadline;
+    const bool sent =
+        send(sdk::Value(sdk::Value::Map{{"op", sdk::Value(std::string("syncReply"))},
+                                        {"id", sdk::Value(reply.id)},
+                                        {"value", sdk::Value(reply.value && !expired)}}));
+    if (reply.started && (expired || !sent)) {
+      reply.started->delivery.store(Delivery::failed);
+    }
   }
 }
 

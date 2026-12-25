@@ -3,6 +3,9 @@
 
 #include "audio_install.hpp"
 
+#include <charconv>
+
+#include "../branding/runtime_branding.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
 #include "../props/placed_props.hpp"
@@ -11,7 +14,33 @@
 
 namespace kcds::game_client {
 
+namespace {
+
+// The engine allocates the pool once, after reading the startup configuration.
+// Match the development launcher's budget and preserve a larger configured pool.
+bool audio_pool_setting(std::string& name, std::string& value) {
+  constexpr unsigned pool_kib = 256 * 1024;
+  name = "s_FmodPrimaryPoolSize";
+  const auto current = kcds::runtime::branding::cvar_value(name.c_str());
+  unsigned configured = 0;
+  std::from_chars(current.data(), current.data() + current.size(), configured);
+  if (configured >= pool_kib) {
+    return false;
+  }
+  value = std::to_string(pool_kib);
+  return true;
+}
+
+// Register before the startup hooks run. The adapter thread can start too late.
+const bool pool_registered =
+    kcds::runtime::branding::add_startup_setting_source(audio_pool_setting);
+
+}  // namespace
+
 void install_audio() {
+  if (!pool_registered) {
+    log("AUDIO could not register the startup pool setting");
+  }
   // The audio system itself is the stations' (crafting/sounds.hpp); a free proxy's trigger takes
   // the empty callback infos (SAudioCallBackInfos::GetEmptyObject), as the whistle's.
   kcds::runtime::audio::Natives natives;

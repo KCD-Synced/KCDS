@@ -2,7 +2,9 @@
 
 #include <Windows.h>
 
+#include <atomic>
 #include <cstddef>
+#include <mutex>
 #include <unordered_map>
 #include <utility>
 
@@ -44,12 +46,13 @@ SetSwitchState original_set_switch_state = nullptr;
 bool tried = false;
 bool hooked = false;
 bool trace = false;
-void* local_component = nullptr;
+std::atomic<void*> local_component{nullptr};
 Logger log_line = nullptr;
 std::uint32_t purpose_switch = 0;
 EmptyCallback empty_callback = nullptr;
 
 // The purpose state last set on each component's default audio object.
+std::mutex files_mutex;
 std::unordered_map<void*, std::uint32_t> purposes;
 std::vector<Played> played;
 
@@ -70,6 +73,7 @@ std::size_t copy_file(const char* file, char* out) {
 void __fastcall on_set_switch_state(void* component, std::uint32_t switch_id, std::uint32_t state,
                                     std::uint32_t aux_object) {
   if (purpose_switch != 0 && switch_id == purpose_switch && aux_object == kDefaultAuxObject) {
+    std::lock_guard<std::mutex> lock(files_mutex);
     if (purposes.size() >= kMaxPurposes) {
       purposes.clear();
     }
@@ -82,17 +86,20 @@ void __fastcall on_play_file(void* component, const char* file, float start,
                              std::uint32_t aux_object, void* callback) {
   char buffer[kMaxFile] = {};
   const std::size_t length = file ? copy_file(file, buffer) : 0;
-  if (length > 0 && aux_object == kDefaultAuxObject && played.size() < kMaxPlayed) {
-    Played entry;
-    entry.component = component;
-    entry.file.assign(buffer, length);
-    const auto purpose = purposes.find(component);
-    entry.purpose = purpose == purposes.end() ? 0 : purpose->second;
-    entry.at = GetTickCount64();
-    played.push_back(std::move(entry));
+  if (length > 0 && aux_object == kDefaultAuxObject) {
+    std::lock_guard<std::mutex> lock(files_mutex);
+    if (played.size() < kMaxPlayed) {
+      Played entry;
+      entry.component = component;
+      entry.file.assign(buffer, length);
+      const auto purpose = purposes.find(component);
+      entry.purpose = purpose == purposes.end() ? 0 : purpose->second;
+      entry.at = GetTickCount64();
+      played.push_back(std::move(entry));
+    }
   }
   if (trace && log_line) {
-    const bool local = component && component == local_component;
+    const bool local = component && component == local_component.load();
     log_line("AUDIO play file %s%s", length > 0 ? std::string(buffer, length).c_str() : "(none)",
              local ? " (local player)" : "");
   }
@@ -138,15 +145,27 @@ void watch(void* component, void* local, Logger logger) {
   }
 }
 
+void reset() {
+  std::lock_guard<std::mutex> lock(files_mutex);
+  purposes.clear();
+  played.clear();
+  local_component.store(nullptr);
+}
+
 std::vector<Played> take_played() {
+  std::lock_guard<std::mutex> lock(files_mutex);
   return std::exchange(played, {});
 }
 
 bool play(void* component, const std::string& file, std::uint32_t purpose) {
-  if (!hooked || !component || file.empty() || purpose_switch == 0 || !empty_callback) {
+  if (!hooked || !component || file.empty() || file.size() > kMaxFile ||
+      file.find('\0') != std::string::npos || purpose_switch == 0 || !empty_callback) {
     return false;
   }
   void* callback = empty_callback();
+  if (!callback) {
+    return false;
+  }
   if (purpose != 0) {
     original_set_switch_state(component, purpose_switch, purpose, kDefaultAuxObject);
   }
