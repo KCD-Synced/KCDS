@@ -1050,6 +1050,63 @@ test('Export for server writes a resource whose scripts make the work on the ser
   assert.equal(closed[0][1].x, footprint.minX);
 });
 
+test('Export for server: the client asks the game again for the plants it did not take', () => {
+  const vm = require('node:vm');
+  const { editor } = setup();
+  const written = {};
+  editor.api.exportFiles = (folder, files) => {
+    for (const file of files) {
+      written[file.name] = file.append ? written[file.name] + file.text : file.text;
+    }
+    return 'C:/exports/' + folder;
+  };
+  editor.open();
+  editor.choose('objects/natural/trees/oak/oak_a.cgf');
+  editor.pressWorld(VIEW_X, VIEW_Y + 300);
+  editor.exportForServer();
+  // The game knows no plant kinds while its level still loads: the first questions get nothing.
+  let asked = 0;
+  const timers = [];
+  const kcds = {
+    world: {
+      Prop: { spawn() {} },
+      LevelEdit: { apply() {} },
+      Area: { create() {} },
+      Vfx: { spawn() {} },
+      Light: { spawn() {} },
+      Terrain: { flatten() {}, raise() {}, paint() {}, hideGrass() {}, blockNavmesh() {} },
+      Vegetation: {
+        plantMany: (list) => {
+          asked += 1;
+          return list.map(() => (asked >= 3 ? {} : null));
+        },
+      },
+      Collision: { addBox() {} },
+    },
+    characters: { Npc: { create() {} } },
+    math: { Vector3: Vector3 },
+    core: { Events: { on: (name, handler) => (listeners[name] = handler) } },
+  };
+  const listeners = {};
+  const lines = [];
+  vm.runInNewContext(written['client.js'], {
+    kcds,
+    console: { info: (text) => lines.push(text), warn() {} },
+    setTimeout: (callback) => timers.push(callback),
+    require: (path) => (path === './work.json' ? JSON.parse(written['work.json']) : null),
+  });
+  listeners.playerReady();
+  assert.equal(asked, 1);
+  assert.ok(lines.some((line) => line.includes('(1 failed)')));
+  // Asked again a moment later, and again, until the game takes them; then no more.
+  timers.shift()();
+  assert.equal(asked, 2);
+  timers.shift()();
+  assert.equal(asked, 3);
+  assert.ok(lines.some((line) => line.includes('1 of 1 plants planted again')));
+  assert.equal(timers.length, 0);
+});
+
 test('an exported server lets players appear in the spawn areas, on a custom map under the camera', () => {
   const vm = require('node:vm');
   const { editor, world } = setup();

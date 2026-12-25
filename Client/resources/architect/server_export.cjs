@@ -312,7 +312,11 @@ function steps() {
           scale: plant.scale ?? 1,
         })),
       );
-      return planted.filter((handle) => !handle).length;
+      // The plants the game did not take are asked again (replant): while the level is still
+      // loading it knows no plant kinds yet, and a work's every plant failed.
+      const missed = part.filter((_, index) => !planted[index]);
+      plantsAgain.push(...missed);
+      return missed.length;
     });
   }
   for (const shape of WORK.shapes) {
@@ -352,6 +356,42 @@ function steps() {
   return list;
 }
 
+// The plants asked again every REPLANT_MS, at most REPLANT_TIMES times, until the game takes them.
+const REPLANT_MS = 3000;
+const REPLANT_TIMES = 20;
+const plantsAgain = [];
+function replant(times) {
+  if (plantsAgain.length === 0 || times > REPLANT_TIMES) {
+    return;
+  }
+  setTimeout(() => {
+    const asked = plantsAgain.splice(0);
+    for (let first = 0; first < asked.length; first += PLANTS_AT_ONCE) {
+      const part = asked.slice(first, first + PLANTS_AT_ONCE);
+      let planted = [];
+      try {
+        planted = Vegetation.plantMany(
+          part.map((plant) => ({
+            kind: plant.name,
+            position: point(plant.at),
+            turn: plant.turn,
+            scale: plant.scale ?? 1,
+          })),
+        );
+      } catch {
+        // asked again next time
+      }
+      plantsAgain.push(...part.filter((_, index) => !planted[index]));
+    }
+    if (plantsAgain.length < asked.length) {
+      console.info(
+        \`architect_\${WORK.map}: \${asked.length - plantsAgain.length} of \${asked.length} plants planted again\`,
+      );
+    }
+    replant(times + 1);
+  }, REPLANT_MS);
+}
+
 function build() {
   if (built) {
     return;
@@ -375,6 +415,7 @@ function build() {
       return;
     }
     console.info(\`architect_\${WORK.map}: the ground, plants, collision and sounds made (\${failed} failed)\`);
+    replant(1);
   };
   slice();
 }
