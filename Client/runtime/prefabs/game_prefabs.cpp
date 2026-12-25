@@ -6,6 +6,7 @@
 #include <string>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -69,6 +70,10 @@ constexpr std::size_t kBrushEntryFlags = 16;
 // (ERF_CASTSHADOWMAPS: the house casts its shadow as in the level).
 constexpr std::uint32_t kSaturatedFlags = 0xFFFFFFFFu;
 constexpr std::uint32_t kBrushFlags = 0x8;
+// Of the template's own flags such a brush keeps ERF_RAIN_OCCLUDER (bit 29): the game's rain stops
+// at the brushes that have it, and a placed house without it let the rain in through its roof.
+// The template's whole value (a house's 0x29ec699098) hides the brush in this game.
+constexpr std::uint32_t kKeptTemplateFlags = 1u << 29;
 
 // The manager's runtime prefabs by entity id: a map at + 8, found (the spawner's
 // call at + 66), which returns the map's head when there is none; a node keeps the runtime prefab
@@ -189,8 +194,8 @@ const char* rtti_name(void* object) {
   return reinterpret_cast<const char*>(base + descriptor + 16);
 }
 
-// Gives the built template's brushes read as ffffffff proper flags (once: the template stays
-// built); the number fixed.
+// Gives the built template's brushes read as ffffffff proper flags, and those it gives no flags
+// their shadow (once: the template stays built); the number fixed.
 // The EntityGuid of the template's entity `index` in the prefab placed as `name`: the same in
 // every player's game (the name is the server's prop and the nested prefab's place in it), so a
 // door it holds is the same door everywhere (doors/doors.hpp keys doors by EntityGuid). Never 0.
@@ -216,14 +221,51 @@ void name_entities(std::uint8_t* built, const std::string& name) {
   }
 }
 
-int fix_saturated_flags(std::uint8_t* built) {
+// The RndFlags of the template's brushes, in their order (0 for a brush without the attribute).
+std::vector<std::uint64_t> template_brush_flags(void* objects) {
+  std::vector<std::uint64_t> flags;
+  if (!objects) {
+    return flags;
+  }
+  const int count = kcds::game_client::slot<XmlChildCount>(objects, kXmlChildCount)(objects);
+  const auto get_child = kcds::game_client::slot<XmlGetChild>(objects, kXmlGetChild);
+  for (int index = 0; index < count; ++index) {
+    void* child = nullptr;
+    get_child(objects, &child, index);
+    if (!child) {
+      continue;
+    }
+    const auto attr = kcds::game_client::slot<XmlGetAttr>(child, kXmlGetAttr);
+    const char* type = attr(child, "Type");
+    if (type && std::strcmp(type, "Brush") == 0) {
+      const char* value = attr(child, "RndFlags");
+      flags.push_back(value && *value ? std::strtoull(value, nullptr, 10) : 0);
+    }
+    kcds::game_client::slot<XmlRelease>(child, kXmlRelease)(child);
+  }
+  return flags;
+}
+
+int fix_saturated_flags(std::uint8_t* built, void* objects) {
   auto* begin = *reinterpret_cast<std::uint8_t**>(built + kTemplateBrushes);
   auto* end = *reinterpret_cast<std::uint8_t**>(built + kTemplateBrushesEnd);
+  const std::size_t count = begin && end ? std::size_t(end - begin) / kBrushEntrySize : 0;
+  const std::vector<std::uint64_t> wanted = template_brush_flags(objects);
+  // The template's own flags line up with its brushes only when there are as many.
+  const bool matched = wanted.size() == count;
   int fixed = 0;
-  for (std::uint8_t* brush = begin; brush && brush < end; brush += kBrushEntrySize) {
+  std::size_t index = 0;
+  for (std::uint8_t* brush = begin; brush && brush < end; brush += kBrushEntrySize, ++index) {
     auto* flags = reinterpret_cast<std::uint32_t*>(brush + kBrushEntryFlags);
     if (*flags == kSaturatedFlags) {
-      *flags = kBrushFlags;
+      *flags = kBrushFlags |
+               (matched ? static_cast<std::uint32_t>(wanted[index]) & kKeptTemplateFlags : 0u);
+      ++fixed;
+    } else if (matched && wanted[index] == 0 && (*flags & kBrushFlags) == 0) {
+      // A brush the template gives no RndFlags (a house's walls, house_1s_4r_c.cgf) was built
+      // casting no shadow, and the sun shone through its walls onto the floor inside: it casts
+      // one, as such a brush does in the game's levels.
+      *flags |= kBrushFlags;
       ++fixed;
     }
   }
@@ -708,12 +750,12 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
     }
     return false;
   }
-  const int fixed = fix_saturated_flags(built);
-  name_entities(built, name);
   // The links among its entities (a city house's AreaUnion and its rooms), before they start.
   std::uint8_t* found_template = find_template(registry(), &guid);
   void* objects =
       found_template ? *reinterpret_cast<void**>(found_template + kTemplateObjects) : nullptr;
+  const int fixed = fix_saturated_flags(built, objects);
+  name_entities(built, name);
   const int linked = links::add(built, objects);
   interiors::add(name, objects, position, rotation);
   entity::remove(name);
