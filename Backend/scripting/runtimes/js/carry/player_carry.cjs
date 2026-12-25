@@ -194,6 +194,7 @@ class Carries {
     if (!this.canCarry(player)) {
       return false;
     }
+    this.clearExpiredPending(player);
     this.host.bridge.send({
       op: 'carryOrder',
       id: player.id,
@@ -230,6 +231,7 @@ class Carries {
     if (ask && !this.host.emit('playerCarryingItem', player, name, stack)) {
       return false;
     }
+    this.clearExpiredPending(player);
     this.pending.set(stack.id, { player, at: Date.now() });
     this.host.bridge.send({
       op: 'carryOrder',
@@ -238,6 +240,16 @@ class Carries {
       stack: stack.id,
     });
     return true;
+  }
+
+  // Clears reservations for `player` whose time ran out, so a newer carry order supersedes them.
+  clearExpiredPending(player) {
+    const now = Date.now();
+    for (const [id, taking] of this.pending) {
+      if (taking.player === player && now - taking.at >= PENDING_MS) {
+        this.pending.delete(id);
+      }
+    }
   }
 
   // Player.dropHeldItem.

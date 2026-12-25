@@ -251,6 +251,42 @@ test('an expired take-up of one ground item is not mistaken for a later one that
   assert.equal(host.groundItems.stacks.has(first.id), true);
 });
 
+test('an expired take-up is superseded by a later take-up of the same item', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const spawn = () =>
+    GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, { carryable: true });
+  const first = spawn();
+  assert.equal(p.holdItem(first), true);
+  host.carries.pending.get(first.id).at -= 6000;
+  const second = spawn();
+  assert.equal(p.holdItem(second), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The newer order is the one confirmed: it is consumed and the first one stays.
+  assert.equal(host.groundItems.stacks.has(first.id), true);
+  assert.equal(host.groundItems.stacks.has(second.id), false);
+  assert.equal(host.carries.pending.size, 0);
+  assert.equal(p.heldItem, 'waterBucket');
+});
+
+test('an expired take-up is superseded by a named holdItem', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const first = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(first), true);
+  host.carries.pending.get(first.id).at -= 6000;
+  assert.equal(p.holdItem('waterBucket'), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The new item was made by name: the first ground item is not consumed for it.
+  assert.equal(host.groundItems.stacks.has(first.id), true);
+  assert.equal(host.carries.pending.size, 0);
+  assert.equal(p.heldItem, 'waterBucket');
+});
+
 test('a late confirmation of a take-up still consumes the ground item', async () => {
   const { host, report } = await fixture();
   const { GroundItem } = host.makeAPI();
