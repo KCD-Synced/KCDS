@@ -251,6 +251,24 @@ test('an expired take-up of one ground item is not mistaken for a later one that
   assert.equal(host.groundItems.stacks.has(first.id), true);
 });
 
+test('a late confirmation of a take-up still consumes the ground item', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const first = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(first), true);
+  // The client confirms the carry after the order ran out.
+  host.carries.pending.get(first.id).at -= 6000;
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(first.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  // Only the item put down is in the world: the original was not left behind.
+  assert.equal(GroundItem.all().length, 1);
+});
+
 test('a put-down lays a carryable ground item where the item fell', async () => {
   const { host, report, chat } = await fixture();
   const { GroundItem } = host.makeAPI();

@@ -276,7 +276,12 @@ class Carries {
     }
     // A ground item of this kind the player was told to take up after the withdrawn one is the
     // one they carry now, so the withdrawn mark is stale.
-    if (item && !before && this.withdrawn.has(player) && this.takenStack(player, item)) {
+    if (
+      item &&
+      !before &&
+      this.withdrawn.has(player) &&
+      this.takenStack(player, item, { activeOnly: true })
+    ) {
       this.withdrawn.delete(player);
     }
     if (item && !before && this.wasWithdrawn(player, item)) {
@@ -381,14 +386,16 @@ class Carries {
     return this.host.groundItems.stacks.get(item.id) === item;
   }
 
-  // The ground item the player was told to take up, if it is of the item they carry now.
-  takenStack(player, item) {
+  // The ground item the player was told to take up, if it is of the item they carry now. A
+  // reservation past its time still names the item a late confirmation takes up, so it only is
+  // skipped when `activeOnly` is set.
+  takenStack(player, item, { activeOnly = false } = {}) {
     const now = Date.now();
     for (const [id, taking] of this.pending) {
       const stack = this.host.groundItems.stacks.get(id);
       if (
         taking.player === player &&
-        now - taking.at < PENDING_MS &&
+        (!activeOnly || now - taking.at < PENDING_MS) &&
         stack &&
         stack.klass.name === item
       ) {
