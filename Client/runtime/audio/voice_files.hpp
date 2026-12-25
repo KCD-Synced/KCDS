@@ -37,6 +37,9 @@ struct Played {
   std::uint64_t at = 0;
 };
 
+// Forget the world's component pointers and pending lines. The class hooks stay installed.
+void reset();
+
 // The files played since the last call.
 std::vector<Played> take_played();
 

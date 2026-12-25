@@ -8,7 +8,7 @@
 #include <windows.h>
 
 #include <d2d1_1.h>
-#include <d3d11_1.h>
+#include <d3d11_4.h>
 #include <d3d11on12.h>
 #include <d3d12.h>
 #include <dxgi1_2.h>
@@ -57,22 +57,25 @@ namespace protocol = kcds::web::protocol;
 
 // ---- shared state ---------------------------------------------------------------------------
 
+struct FrameTextures;
+std::uint64_t next_generation = 0;  // under state_mutex, unique across reused view numbers
+
 // The latest frame of a view, written by the CEF frame thread and read by the present thread:
 // textures the game's device opens (frame_slots.hpp: the newest of three), or, when Chromium and
 // the game draw on different adapters (laptops with two GPUs), the pixels themselves.
 struct ViewFrame {
-  // NT handles of the view's three frame textures, null before the first frame.
-  HANDLE shared_handles[frame_slots::kSlots] = {};
+  // A draw snapshot keeps the handles open across resizes and view destruction.
+  std::shared_ptr<FrameTextures> textures;
   frame_slots::Slots slots;
   // BGRA, premultiplied, width * 4 bytes a row; only when the frame cannot be shared on the GPU.
   std::shared_ptr<const std::vector<std::uint8_t>> pixels;
   int width = 0;
   int height = 0;
-  unsigned generation = 0;  // changes whenever the textures are replaced or new pixels arrive
+  std::uint64_t generation = 0;  // changes whenever the textures are replaced or new pixels arrive
 
   // Whether there is a frame to draw: a whole frame in a texture, or pixels.
   bool ready() const {
-    return (shared_handles[0] && slots.newest >= 0) || pixels;
+    return (textures && slots.newest >= 0) || pixels;
   }
 };
 
@@ -163,7 +166,7 @@ struct CefLife {
   }
 };
 std::atomic<bool> started{false};
-LUID game_adapter{};
+std::atomic<LUID> game_adapter{};
 std::atomic<bool> game_adapter_known{false};
 // The game's device could not open a view's texture (another adapter): frames go through memory.
 std::atomic<bool> present_cannot_share{false};
@@ -557,9 +560,19 @@ class IconSchemeFactory : public CefSchemeHandlerFactory, private CefLife {
 // ---- GPU frames (CEF UI thread and the CEF frame thread)
 // -----------------------------------------
 
-// The device opens Chromium's frames on the CEF UI thread and makes textures on the frame thread
-// (a device without D3D11_CREATE_DEVICE_SINGLETHREADED may be used from any thread); its context
-// is used only on the frame thread, so nothing that can wait on the GPU runs on the UI thread.
+// The UI thread submits the copy from the borrowed frame. The worker uses the same
+// immediate context to publish it or read it back, so serialize context calls on both adapters.
+bool protect_context(ID3D11Device* device) {
+  ComPtr<ID3D11DeviceContext> context;
+  device->GetImmediateContext(&context);
+  ComPtr<ID3D11Multithread> protection;
+  if (FAILED(context.As(&protection))) {
+    return false;
+  }
+  protection->SetMultithreadProtected(TRUE);
+  return true;
+}
+
 ComPtr<ID3D11Device1> cef_device;
 ComPtr<ID3D11DeviceContext> cef_context;
 
@@ -569,6 +582,22 @@ struct CefTexture {
   HANDLE handle = nullptr;
 };
 
+struct FrameTextures {
+  FrameTextures() = default;
+  FrameTextures(const FrameTextures&) = delete;
+  FrameTextures& operator=(const FrameTextures&) = delete;
+
+  CefTexture slots[frame_slots::kSlots];
+
+  ~FrameTextures() {
+    for (auto& slot : slots) {
+      if (slot.handle) {
+        CloseHandle(slot.handle);
+      }
+    }
+  }
+};
+
 bool ensure_cef_device() {
   if (cef_device) {
     return true;
@@ -576,12 +605,13 @@ bool ensure_cef_device() {
   ComPtr<IDXGIFactory1> factory;
   ComPtr<IDXGIAdapter1> chosen;
   if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) && game_adapter_known.load()) {
+    const LUID game = game_adapter.load();
     ComPtr<IDXGIAdapter1> adapter;
-    for (UINT index = 0; factory->EnumAdapters1(index, &adapter) != DXGI_ERROR_NOT_FOUND; ++index) {
+    for (UINT index = 0; SUCCEEDED(factory->EnumAdapters1(index, &adapter)); ++index) {
       DXGI_ADAPTER_DESC1 description;
-      adapter->GetDesc1(&description);
-      if (description.AdapterLuid.LowPart == game_adapter.LowPart &&
-          description.AdapterLuid.HighPart == game_adapter.HighPart) {
+      if (SUCCEEDED(adapter->GetDesc1(&description)) &&
+          description.AdapterLuid.LowPart == game.LowPart &&
+          description.AdapterLuid.HighPart == game.HighPart) {
         chosen = adapter;
         break;
       }
@@ -593,7 +623,7 @@ bool ensure_cef_device() {
       D3D11CreateDevice(chosen.Get(), chosen ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE,
                         nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
                         &device, &level, &cef_context);
-  if (FAILED(result) || FAILED(device.As(&cef_device))) {
+  if (FAILED(result) || !protect_context(device.Get()) || FAILED(device.As(&cef_device))) {
     note("WEB no D3D11 device for view frames (0x%08lx)", static_cast<unsigned long>(result));
     return false;
   }
@@ -604,7 +634,6 @@ bool ensure_cef_device() {
 // A frame texture the game's device opens through its NT handle. No keyed mutex: the frame
 // thread and the present thread keep out of each other's textures (frame_slots.hpp).
 bool make_texture(CefTexture& target, int width, int height) {
-  target = CefTexture{};
   D3D11_TEXTURE2D_DESC description{};
   description.Width = static_cast<UINT>(width);
   description.Height = static_cast<UINT>(height);
@@ -636,13 +665,13 @@ ComPtr<ID3D11Device1> device_opening(HANDLE handle, ComPtr<ID3D11Texture2D>& ope
     return nullptr;
   }
   ComPtr<IDXGIAdapter1> adapter;
-  for (UINT index = 0; factory->EnumAdapters1(index, &adapter) != DXGI_ERROR_NOT_FOUND; ++index) {
+  for (UINT index = 0; SUCCEEDED(factory->EnumAdapters1(index, &adapter)); ++index) {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11Device1> device1;
     HRESULT result = D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
                                        D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                                        D3D11_SDK_VERSION, &device, nullptr, nullptr);
-    if (FAILED(result) || FAILED(device.As(&device1))) {
+    if (FAILED(result) || !protect_context(device.Get()) || FAILED(device.As(&device1))) {
       continue;
     }
     if (SUCCEEDED(device1->OpenSharedResource1(handle, IID_PPV_ARGS(&opened)))) {
@@ -717,10 +746,7 @@ const char* severity_name(cef_log_severity_t level) {
   }
 }
 
-// The CEF frame thread, one for all views: it copies the frames Chromium painted into the views'
-// textures for the game. Everything there can wait on the GPU (a copy's submission, a busy GPU's
-// queue), so none of it runs on the CEF UI thread, which carries the mouse and the keys to the
-// pages. Gives it work for a view (defined after ViewClient).
+// The frame thread publishes the owned copies and handles GPU completion and readback.
 class ViewClient;
 void frame_work(CefRefPtr<ViewClient> client);
 
@@ -782,6 +808,30 @@ int view_frame_rate() {
   return std::clamp(rate, 60, 240);
 }
 
+bool post_to_cef(std::function<void()> work);
+
+// Always leave the creation callback before closing. A windowless close can destroy
+// the platform delegate that the caller of OnAfterCreated still needs.
+void post_close(CefRefPtr<CefBrowser> browser) {
+  if (!post_to_cef([browser]() {
+        if (browser->IsValid()) {
+          if (auto host = browser->GetHost()) {
+            host->CloseBrowser(true);
+          }
+        }
+      })) {
+    note("WEB could not post browser close");
+  }
+}
+
+// Called with state_mutex held, only for the current view.
+void erase_view(int id) {
+  views.erase(id);
+  if (input_view == id) {
+    input_view = 0;
+  }
+}
+
 class ViewClient : public CefClient,
                    public CefRenderHandler,
                    public CefLifeSpanHandler,
@@ -790,7 +840,7 @@ class ViewClient : public CefClient,
                    public CefRequestHandler,
                    private CefLife {
  public:
-  explicit ViewClient(int id) : id_(id) {
+  explicit ViewClient(const std::shared_ptr<View>& view) : id_(view->id), view_(view) {
   }
 
   CefRefPtr<CefRenderHandler> GetRenderHandler() override {
@@ -811,37 +861,45 @@ class ViewClient : public CefClient,
 
   // -- life span
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
-    std::shared_ptr<View> view;
+    bool attached = false;
+    bool painting = false;
+    bool focus = false;
     {
       std::lock_guard<std::mutex> lock(state_mutex);
-      view = find_view(id_);
-      if (view) {
+      if (auto view = current_view()) {
         view->browser = browser;
+        attached = true;
+        painting = view->options.visible || view->offscreen;
+        focus = view->options.focus;
         queue_event(*view, "webViewOpened", JsonObject().field("url", view->url));
         queue_event(*view, "webViewOrigin",
                     JsonObject().field("origin", view->origin).field("url", view->url));
       }
     }
-    if (!view) {
-      browser->GetHost()->CloseBrowser(true);  // destroyed before CEF finished creating it
+    if (!attached) {
+      post_close(browser);
       return;
     }
-    apply_visibility(*view);
-    // A focus asked for while CEF was still creating the browser (focus right after
-    // open) is given now.
-    if (view->options.focus) {
-      browser->GetHost()->SetFocus(true);
+    if (auto host = browser->GetHost()) {
+      host->WasHidden(!painting);
+      if (focus && browser->IsValid()) {
+        host->SetFocus(true);
+      }
     }
   }
 
-  ~ViewClient() override {
-    for (int slot = 0; slot < frame_slots::kSlots; ++slot) {
-      if (textures_[slot].handle) {
-        CloseHandle(textures_[slot].handle);
+  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
+    (void)browser;
+    std::shared_ptr<View> view;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      view = current_view();
+      if (view) {
+        erase_view(id_);
       }
-      if (retired_handles_[slot]) {
-        CloseHandle(retired_handles_[slot]);
-      }
+    }
+    if (view) {
+      view->browser = nullptr;
     }
   }
 
@@ -864,10 +922,10 @@ class ViewClient : public CefClient,
     (void)browser_settings;
     (void)extra_info;
     (void)no_javascript_access;
-    queue_event(id_, "webViewPopup",
-                JsonObject()
-                    .field("url", target_url.ToString())
-                    .field("openerUrl", frame ? frame->GetURL().ToString() : std::string()));
+    view_event("webViewPopup",
+               JsonObject()
+                   .field("url", target_url.ToString())
+                   .field("openerUrl", frame ? frame->GetURL().ToString() : std::string()));
     return true;  // windowless views host no popups
   }
 
@@ -881,7 +939,7 @@ class ViewClient : public CefClient,
     std::string origin = origin_of(url);
     bool main = frame->IsMain();
     std::lock_guard<std::mutex> lock(state_mutex);
-    auto view = find_view(id_);
+    auto view = current_view();
     if (!view) {
       return true;
     }
@@ -905,14 +963,14 @@ class ViewClient : public CefClient,
     (void)transition_type;
     if (frame->IsMain()) {
       std::lock_guard<std::mutex> lock(state_mutex);
-      if (auto view = find_view(id_)) {
+      if (auto view = current_view()) {
         view->document_ready = false;
         view->load_started = std::chrono::steady_clock::now();
         view->load_overdue = false;
       }
     }
-    queue_event(
-        id_, "webViewLoading",
+    view_event(
+        "webViewLoading",
         JsonObject().field("url", frame->GetURL().ToString()).flag("isMainFrame", frame->IsMain()));
   }
 
@@ -922,22 +980,21 @@ class ViewClient : public CefClient,
     std::string url = frame->GetURL().ToString();
     if (http_status_code >= 400) {
       // A file the resource does not ship is a real 404: report it like a failed load.
-      queue_event(id_, "webViewFailed",
-                  JsonObject()
-                      .field("url", url)
-                      .field("description", "ERR_HTTP_RESPONSE_CODE_FAILURE")
-                      .field("errorCode", -379)
-                      .flag("isMainFrame", frame->IsMain()));
+      view_event("webViewFailed", JsonObject()
+                                      .field("url", url)
+                                      .field("description", "ERR_HTTP_RESPONSE_CODE_FAILURE")
+                                      .field("errorCode", -379)
+                                      .flag("isMainFrame", frame->IsMain()));
       return;
     }
     if (frame->IsMain()) {
       {
         std::lock_guard<std::mutex> lock(state_mutex);
-        if (auto view = find_view(id_)) {
+        if (auto view = current_view()) {
           view->document_ready = true;
         }
       }
-      queue_event(id_, "webViewReady", JsonObject().field("url", url));
+      view_event("webViewReady", JsonObject().field("url", url));
     }
   }
 
@@ -947,12 +1004,11 @@ class ViewClient : public CefClient,
     if (error_code == ERR_ABORTED) {
       return;  // a refused or replaced navigation, already reported by webViewNavigated
     }
-    queue_event(id_, "webViewFailed",
-                JsonObject()
-                    .field("url", failed_url.ToString())
-                    .field("description", error_text.ToString())
-                    .field("errorCode", static_cast<int>(error_code))
-                    .flag("isMainFrame", frame->IsMain()));
+    view_event("webViewFailed", JsonObject()
+                                    .field("url", failed_url.ToString())
+                                    .field("description", error_text.ToString())
+                                    .field("errorCode", static_cast<int>(error_code))
+                                    .flag("isMainFrame", frame->IsMain()));
   }
 
   // -- display
@@ -961,12 +1017,11 @@ class ViewClient : public CefClient,
     (void)browser;
     std::string text = message.ToString();
     note("WEB view %d console: %s (%s:%d)", id_, text.c_str(), source.ToString().c_str(), line);
-    queue_event(id_, "webViewConsole",
-                JsonObject()
-                    .field("message", text)
-                    .field("source", source.ToString())
-                    .field("line", line)
-                    .field("severity", severity_name(level)));
+    view_event("webViewConsole", JsonObject()
+                                     .field("message", text)
+                                     .field("source", source.ToString())
+                                     .field("line", line)
+                                     .field("severity", severity_name(level)));
     return true;
   }
 
@@ -976,19 +1031,19 @@ class ViewClient : public CefClient,
     (void)custom_cursor_info;
     {
       std::lock_guard<std::mutex> lock(state_mutex);
-      auto view = find_view(id_);
+      auto view = current_view();
       if (view) {
         view->cursor = cursor;
       }
     }
-    queue_event(id_, "webViewCursor",
-                JsonObject().field("cursor", cursor_name(type)).field("cursorType", type));
+    view_event("webViewCursor",
+               JsonObject().field("cursor", cursor_name(type)).field("cursorType", type));
     return true;
   }
 
   bool OnTooltip(CefRefPtr<CefBrowser> browser, CefString& text) override {
     (void)browser;
-    queue_event(id_, "webViewTooltip", JsonObject().field("text", text.ToString()));
+    view_event("webViewTooltip", JsonObject().field("text", text.ToString()));
     return true;
   }
 
@@ -1001,7 +1056,7 @@ class ViewClient : public CefClient,
     std::string name = message->GetName().ToString();
     CefRefPtr<CefListValue> values = message->GetArgumentList();
     std::lock_guard<std::mutex> lock(state_mutex);
-    auto view = find_view(id_);
+    auto view = current_view();
     if (!view) {
       return true;
     }
@@ -1047,7 +1102,7 @@ class ViewClient : public CefClient,
   void GetViewRect(CefRefPtr<CefBrowser> browser, CefRect& rect) override {
     (void)browser;
     std::lock_guard<std::mutex> lock(state_mutex);
-    auto view = find_view(id_);
+    auto view = current_view();
     int width = 0;
     int height = 0;
     if (view) {
@@ -1076,11 +1131,15 @@ class ViewClient : public CefClient,
                           const CefAcceleratedPaintInfo& info) override {
     (void)browser;
     (void)dirty_rects;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      if (stopping.load() || !current_view()) {
+        return;
+      }
+    }
     if (!info.shared_texture_handle || !ensure_cef_device()) {
       return;
     }
-    // CEF's handle is valid only during this callback: the texture is opened here (a device call,
-    // which does not wait on the GPU) and the frame thread copies it.
     ComPtr<ID3D11Texture2D> source;
     if (type == PET_POPUP) {
       if (popup_shown() && SUCCEEDED(cef_device->OpenSharedResource1(info.shared_texture_handle,
@@ -1095,7 +1154,7 @@ class ViewClient : public CefClient,
     input_painted(id_);
     const bool opened = SUCCEEDED(
         cef_device->OpenSharedResource1(info.shared_texture_handle, IID_PPV_ARGS(&source)));
-    if (opened && !present_cannot_share.load()) {
+    if (opened && !memory_frames_ && !present_cannot_share.load()) {
       hand_over(source, Handed::view);
       return;
     }
@@ -1127,11 +1186,17 @@ class ViewClient : public CefClient,
     {
       std::lock_guard<std::mutex> lock(handed_mutex_);
       popup_visible_ = show;
+      if (!show) {
+        popup_pending_ = false;
+        handed_popup_.Reset();
+      }
     }
     if (!show) {
       frame_work(this);
       // The next view frame no longer carries the popup.
-      browser->GetHost()->Invalidate(PET_VIEW);
+      if (auto host = browser->GetHost()) {
+        host->Invalidate(PET_VIEW);
+      }
     }
   }
 
@@ -1141,34 +1206,37 @@ class ViewClient : public CefClient,
     popup_rect_ = rect;
   }
 
-  // The frame thread's turn for this view: copies what the UI thread handed over and publishes the
+  // The frame thread takes the latest copy from the UI thread and publishes the
   // newest frame. True while it has more to do (a write still on the GPU, a frame waiting for a
   // free texture), so the thread looks again shortly.
   bool frame_turn() {
-    ComPtr<ID3D11Texture2D> view;
-    ComPtr<ID3D11Texture2D> popup;
-    ComPtr<ID3D11Texture2D> memory;
-    bool popup_visible = false;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      if (!current_view()) {
+        return false;
+      }
+    }
+    bool read_back = false;
     {
       std::lock_guard<std::mutex> lock(handed_mutex_);
-      view.Swap(handed_view_);
-      popup.Swap(handed_popup_);
-      memory.Swap(handed_memory_);
-      popup_visible = popup_visible_;
+      if (view_pending_) {
+        latest_.Swap(handed_view_);
+        view_pending_ = false;
+        read_back = handed_as_memory_;
+        latest_waiting_ = !read_back;
+      }
+      if (!popup_visible_) {
+        popup_.Reset();
+      } else if (popup_pending_) {
+        popup_.Swap(handed_popup_);
+        popup_pending_ = false;
+        latest_waiting_ = latest_ && !handed_as_memory_;
+      }
       popup_rect_now_ = popup_rect_;
     }
-    if (!popup_visible && popup_) {
-      popup_.Reset();
-    }
-    if (memory) {
-      read_back_frame(memory);
-    }
-    if (popup && popup_visible && keep_popup(popup)) {
-      // The view's kept frame goes out again with the popup on it.
-      latest_waiting_ = latest_ != nullptr;
-    }
-    if (view) {
-      keep_latest(view);
+    if (read_back) {
+      read_back_frame(latest_);
+      return false;
     }
     finish_writes();
     if (latest_waiting_) {
@@ -1181,28 +1249,69 @@ class ViewClient : public CefClient,
     return latest_waiting_ || writing;
   }
 
-  // Shows, hides or keeps painting the view (CEF UI thread, state_mutex not held).
+  // Take a visibility snapshot before calling the host on the UI thread.
   static void apply_visibility(const View& view) {
-    if (view.browser) {
-      bool painting = view.options.visible || view.offscreen;
-      view.browser->GetHost()->WasHidden(!painting);
+    bool painting;
+    {
+      std::lock_guard<std::mutex> lock(state_mutex);
+      painting = view.options.visible || view.offscreen;
     }
+    view.browser->GetHost()->WasHidden(!painting);
   }
 
  private:
+  // A new view can take the same number before the old browser closes (state_mutex held).
+  std::shared_ptr<View> current_view() const {
+    auto view = view_.lock();
+    return view && find_view(id_) == view ? view : nullptr;
+  }
+
+  void view_event(const char* event, JsonObject payload) {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (auto view = current_view()) {
+      queue_event(*view, event, std::move(payload));
+    }
+  }
+
   enum class Handed { view, popup, memory };
 
-  // A frame Chromium painted, opened on the UI thread, for the frame thread (the newest replaces
-  // one not yet taken).
+  // The pool can reuse the source as soon as the paint callback returns. Submit the
+  // copy here. Swap our own two buffers with the worker, reusing an untaken one.
   void hand_over(const ComPtr<ID3D11Texture2D>& source, Handed kind) {
+    ComPtr<ID3D11Device> device;
+    source->GetDevice(&device);
+    D3D11_TEXTURE2D_DESC description;
+    source->GetDesc(&description);
     {
       std::lock_guard<std::mutex> lock(handed_mutex_);
-      if (kind == Handed::view) {
-        handed_view_ = source;
-      } else if (kind == Handed::popup) {
-        handed_popup_ = source;
+      auto& copy = kind == Handed::popup ? handed_popup_ : handed_view_;
+      D3D11_TEXTURE2D_DESC kept{};
+      ComPtr<ID3D11Device> previous;
+      if (copy) {
+        copy->GetDesc(&kept);
+        copy->GetDevice(&previous);
+      }
+      if (device != previous || kept.Width != description.Width ||
+          kept.Height != description.Height || kept.Format != description.Format) {
+        description.MiscFlags = 0;
+        description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        description.CPUAccessFlags = 0;
+        description.Usage = D3D11_USAGE_DEFAULT;
+        ComPtr<ID3D11Texture2D> replacement;
+        if (FAILED(device->CreateTexture2D(&description, nullptr, &replacement))) {
+          return;
+        }
+        copy.Swap(replacement);
+      }
+      ComPtr<ID3D11DeviceContext> context;
+      device->GetImmediateContext(&context);
+      context->CopyResource(copy.Get(), source.Get());
+      context->Flush();
+      if (kind == Handed::popup) {
+        popup_pending_ = true;
       } else {
-        handed_memory_ = source;
+        handed_as_memory_ = kind == Handed::memory;
+        view_pending_ = true;
       }
     }
     frame_work(this);
@@ -1213,57 +1322,39 @@ class ViewClient : public CefClient,
     return popup_visible_;
   }
 
-  // The view's three frame textures, made anew for a new size (frame thread). The game is told
-  // through a new generation; it may still hold the previous ones for a frame, so their handles are
-  // closed when the ones after them are replaced.
+  // Publish a complete set or keep the last working set. A draw can outlive any
+  // number of resizes, including failed allocations.
   bool fit_textures(int width, int height) {
-    if (textures_[0].texture && width == textures_width_ && height == textures_height_) {
+    if (textures_ && width == textures_width_ && height == textures_height_) {
       return true;
     }
-    HANDLE previous[frame_slots::kSlots] = {};
+    auto replacement = std::make_shared<FrameTextures>();
+    D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
     for (int slot = 0; slot < frame_slots::kSlots; ++slot) {
-      previous[slot] = textures_[slot].handle;
-      textures_[slot] = CefTexture{};
-      writing_[slot] = false;
-    }
-    bool made = true;
-    for (int slot = 0; slot < frame_slots::kSlots && made; ++slot) {
-      made = make_texture(textures_[slot], width, height);
-      D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
-      made =
-          made && (queries_[slot] || SUCCEEDED(cef_device->CreateQuery(&query, &queries_[slot])));
-    }
-    for (int slot = 0; slot < frame_slots::kSlots; ++slot) {
-      if (retired_handles_[slot]) {
-        CloseHandle(retired_handles_[slot]);
+      if (!make_texture(replacement->slots[slot], width, height) ||
+          (!queries_[slot] && FAILED(cef_device->CreateQuery(&query, &queries_[slot])))) {
+        note("WEB view %d: no %dx%d frame textures", id_, width, height);
+        return false;
       }
-      retired_handles_[slot] = previous[slot];
     }
-    if (!made) {
-      note("WEB view %d: no %dx%d frame textures", id_, width, height);
-      for (CefTexture& texture : textures_) {
-        if (texture.handle) {
-          CloseHandle(texture.handle);
-        }
-        texture = CefTexture{};
-      }
+    std::lock_guard<std::mutex> lock(state_mutex);
+    auto view = current_view();
+    if (!view) {
       return false;
     }
+    textures_.swap(replacement);
     textures_width_ = width;
     textures_height_ = height;
-    std::lock_guard<std::mutex> lock(state_mutex);
-    auto view = find_view(id_);
-    if (view) {
-      for (int slot = 0; slot < frame_slots::kSlots; ++slot) {
-        view->frame.shared_handles[slot] = textures_[slot].handle;
-      }
-      view->frame.slots = frame_slots::Slots{};
-      view->frame.pixels.reset();
-      view->frame.width = width;
-      view->frame.height = height;
-      view->frame.generation++;
-      generation_ = view->frame.generation;
+    for (bool& writing : writing_) {
+      writing = false;
     }
+    view->frame.textures = textures_;
+    view->frame.slots = frame_slots::Slots{};
+    view->frame.pixels.reset();
+    view->frame.width = width;
+    view->frame.height = height;
+    view->frame.generation = ++next_generation;
+    generation_ = view->frame.generation;
     return true;
   }
 
@@ -1276,11 +1367,15 @@ class ViewClient : public CefClient,
       if (!writing_[slot]) {
         continue;
       }
-      if (cef_context->GetData(queries_[slot].Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) !=
-          S_OK) {
+      const HRESULT result =
+          cef_context->GetData(queries_[slot].Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+      if (result == S_FALSE) {
         continue;
       }
       writing_[slot] = false;
+      if (FAILED(result)) {
+        continue;
+      }
       if (finished < 0 || write_order_[slot] > finished_order) {
         finished = slot;
         finished_order = write_order_[slot];
@@ -1290,37 +1385,10 @@ class ViewClient : public CefClient,
       return;
     }
     std::lock_guard<std::mutex> lock(state_mutex);
-    auto view = find_view(id_);
+    auto view = current_view();
     if (view && view->frame.generation == generation_) {
       frame_slots::written(view->frame.slots, finished);
     }
-  }
-
-  // The view's last frame, kept on the CEF device: CEF's texture is valid only during the paint
-  // callback, and a frame the game held at that moment was lost until the page painted again (a
-  // key typed into a page showed only at the next paint, Alt+Tab).
-  bool keep_latest(const ComPtr<ID3D11Texture2D>& source) {
-    D3D11_TEXTURE2D_DESC description;
-    source->GetDesc(&description);
-    D3D11_TEXTURE2D_DESC kept{};
-    if (latest_) {
-      latest_->GetDesc(&kept);
-    }
-    if (!latest_ || kept.Width != description.Width || kept.Height != description.Height ||
-        kept.Format != description.Format) {
-      description.MiscFlags = 0;
-      description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-      description.CPUAccessFlags = 0;
-      description.Usage = D3D11_USAGE_DEFAULT;
-      latest_.Reset();
-      if (FAILED(cef_device->CreateTexture2D(&description, nullptr, &latest_))) {
-        note("WEB view %d: no %ux%u frame copy", id_, description.Width, description.Height);
-        return false;
-      }
-    }
-    cef_context->CopyResource(latest_.Get(), source.Get());
-    latest_waiting_ = true;
-    return true;
   }
 
   // Copies the kept frame (with the popup) into a free frame texture (frame thread): one that is
@@ -1340,7 +1408,7 @@ class ViewClient : public CefClient,
     int slot = -1;
     {
       std::lock_guard<std::mutex> lock(state_mutex);
-      auto view = find_view(id_);
+      auto view = current_view();
       if (!view) {
         latest_waiting_ = false;
         return;
@@ -1350,35 +1418,13 @@ class ViewClient : public CefClient,
     if (slot < 0) {
       return;
     }
-    cef_context->CopyResource(textures_[slot].texture.Get(), latest_.Get());
+    cef_context->CopyResource(textures_->slots[slot].texture.Get(), latest_.Get());
     paste_popup(slot);
     cef_context->End(queries_[slot].Get());
     cef_context->Flush();
     writing_[slot] = true;
     write_order_[slot] = ++writes_;
     latest_waiting_ = false;
-  }
-
-  // A popup's frame (frame thread): kept for the view's later frames. False when it could not be.
-  bool keep_popup(const ComPtr<ID3D11Texture2D>& source) {
-    D3D11_TEXTURE2D_DESC description;
-    source->GetDesc(&description);
-    D3D11_TEXTURE2D_DESC kept{};
-    if (popup_) {
-      popup_->GetDesc(&kept);
-    }
-    if (!popup_ || kept.Width != description.Width || kept.Height != description.Height) {
-      description.MiscFlags = 0;
-      description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-      description.CPUAccessFlags = 0;
-      description.Usage = D3D11_USAGE_DEFAULT;
-      popup_.Reset();
-      if (FAILED(cef_device->CreateTexture2D(&description, nullptr, &popup_))) {
-        return false;
-      }
-    }
-    cef_context->CopyResource(popup_.Get(), source.Get());
-    return true;
   }
 
   // Copies the kept popup into frame texture `slot`, clipped to it (frame thread).
@@ -1403,8 +1449,9 @@ class ViewClient : public CefClient,
     box.bottom = static_cast<UINT>(bottom - rect.y);
     box.front = 0;
     box.back = 1;
-    cef_context->CopySubresourceRegion(textures_[slot].texture.Get(), 0, static_cast<UINT>(left),
-                                       static_cast<UINT>(top), 0, popup_.Get(), 0, &box);
+    cef_context->CopySubresourceRegion(textures_->slots[slot].texture.Get(), 0,
+                                       static_cast<UINT>(left), static_cast<UINT>(top), 0,
+                                       popup_.Get(), 0, &box);
   }
 
   // The frame through memory (frame thread): read back on the device that opened it (the CEF
@@ -1436,16 +1483,15 @@ class ViewClient : public CefClient,
     }
     context->Unmap(staging_.Get(), 0);
     std::lock_guard<std::mutex> lock(state_mutex);
-    auto view = find_view(id_);
+    auto view = current_view();
     if (view) {
-      for (HANDLE& handle : view->frame.shared_handles) {
-        handle = nullptr;
-      }
+      view->frame.textures.reset();
+      textures_.reset();
       view->frame.slots = frame_slots::Slots{};
       view->frame.pixels = std::move(pixels);
       view->frame.width = width;
       view->frame.height = height;
-      view->frame.generation++;
+      view->frame.generation = ++next_generation;
     }
   }
 
@@ -1476,20 +1522,22 @@ class ViewClient : public CefClient,
   }
 
   int id_;
+  std::weak_ptr<View> view_;
   // What the UI thread hands the frame thread, and the popup's state the UI thread sets.
   std::mutex handed_mutex_;
   ComPtr<ID3D11Texture2D> handed_view_;
   ComPtr<ID3D11Texture2D> handed_popup_;
-  ComPtr<ID3D11Texture2D> handed_memory_;
+  bool view_pending_ = false;
+  bool popup_pending_ = false;
+  bool handed_as_memory_ = false;
   bool popup_visible_ = false;
   CefRect popup_rect_;
   // Frame thread only from here on: the frame textures and their size, the generation they were
   // announced with, the writes still on the GPU (their queries, and in which order they went).
-  CefTexture textures_[frame_slots::kSlots];
-  HANDLE retired_handles_[frame_slots::kSlots] = {};
+  std::shared_ptr<FrameTextures> textures_;
   int textures_width_ = 0;
   int textures_height_ = 0;
-  unsigned generation_ = 0;
+  std::uint64_t generation_ = 0;
   ComPtr<ID3D11Query> queries_[frame_slots::kSlots];
   bool writing_[frame_slots::kSlots] = {};
   std::uint64_t write_order_[frame_slots::kSlots] = {};
@@ -1571,10 +1619,19 @@ void frame_loop() {
 
 void frame_work(CefRefPtr<ViewClient> client) {
   FrameThread& shared = frame_thread();
-  static std::once_flag started;
-  std::call_once(started, [&shared]() { shared.worker = std::thread(frame_loop); });
   {
     std::lock_guard<std::mutex> lock(shared.mutex);
+    if (stopping.load()) {
+      return;
+    }
+    if (!shared.worker.joinable()) {
+      shared.worker = std::thread(frame_loop);
+    }
+    for (const auto& queued : shared.handed) {
+      if (queued.get() == client.get()) {
+        return;
+      }
+    }
     shared.handed.push_back(std::move(client));
   }
   shared.wake.notify_one();
@@ -1752,8 +1809,8 @@ class FunctionTask : public CefTask, private CefLife {
   IMPLEMENT_REFCOUNTING(FunctionTask);
 };
 
-void post_to_cef(std::function<void()> work) {
-  CefPostTask(TID_UI, new FunctionTask(std::move(work)));
+bool post_to_cef(std::function<void()> work) {
+  return CefPostTask(TID_UI, new FunctionTask(std::move(work)));
 }
 
 // A file's answer is awaited until its deadline; a check runs every kTimeOutCheckMs while files
@@ -1814,7 +1871,29 @@ void time_out_file_later(int request_id) {
   schedule_time_out_check();
 }
 
-void create_browser_task(int id, std::string url) {
+void creation_failed(const std::shared_ptr<View>& view) {
+  std::lock_guard<std::mutex> lock(state_mutex);
+  if (find_view(view->id) == view) {
+    queue_event(*view, "webViewFailed",
+                JsonObject()
+                    .field("url", view->url)
+                    .field("description", "ERR_FAILED")
+                    .field("errorCode", -2)
+                    .flag("isMainFrame", true));
+    erase_view(view->id);
+  }
+}
+
+void create_browser_task(const std::shared_ptr<View>& view) {
+  const int id = view->id;
+  std::string url;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    if (stopping.load() || find_view(id) != view) {
+      return;
+    }
+    url = view->url;
+  }
   CefWindowInfo window_info;
   window_info.SetAsWindowless(nullptr);
   window_info.shared_texture_enabled = true;
@@ -1822,29 +1901,33 @@ void create_browser_task(int id, std::string url) {
   browser_settings.windowless_frame_rate = view_frame_rate();
   note("WEB view %d paints up to %d frames a second", id, browser_settings.windowless_frame_rate);
   browser_settings.background_color = CefColorSetARGB(0, 0, 0, 0);
-  CefBrowserHost::CreateBrowser(window_info, new ViewClient(id), url, browser_settings, nullptr,
-                                nullptr);
+  if (!CefBrowserHost::CreateBrowser(window_info, new ViewClient(view), url, browser_settings,
+                                     nullptr, nullptr)) {
+    creation_failed(view);
+  }
 }
 
-// Runs action on the CEF UI thread for a view whose browser exists. CEF may call back into the
-// handlers (which take state_mutex), so the action runs without the lock.
-void run_on_view(int view_id, std::function<void(View&)> action) {
-  std::shared_ptr<View> view;
+// Bind queued work to this instance. Calls into the browser may reenter the handlers.
+void with_browser(int id, std::function<void(View&)> action) {
+  std::weak_ptr<View> weak;
   {
     std::lock_guard<std::mutex> lock(state_mutex);
-    view = find_view(view_id);
+    weak = find_view(id);
   }
-  if (view && view->browser) {
-    action(*view);
+  if (!weak.expired()) {
+    post_to_cef([weak, action = std::move(action)]() {
+      auto view = weak.lock();
+      {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        if (!view || find_view(view->id) != view || !view->browser) {
+          return;
+        }
+      }
+      if (view->browser->IsValid() && view->browser->GetHost()) {
+        action(*view);
+      }
+    });
   }
-}
-
-void with_browser(int id, std::function<void(View&)> action) {
-  post_to_cef([id, action]() { run_on_view(id, action); });
-}
-
-void close_browser_task(CefRefPtr<CefBrowser> browser) {
-  browser->GetHost()->CloseBrowser(true);
 }
 
 // ---- present thread ---------------------------------------------------------------------------
@@ -1853,28 +1936,27 @@ void close_browser_task(CefRefPtr<CefBrowser> browser) {
 // copy from a frame texture still on the GPU (at most one a view: the frame thread then always
 // has a free texture), checked without waiting.
 struct PresentView {
-  unsigned generation = 0;
-  HANDLE handle = nullptr;
+  std::uint64_t generation = 0;
   ComPtr<ID3D11Texture2D> shared[frame_slots::kSlots];
   ComPtr<ID3D11Texture2D> copy;
   ComPtr<ID2D1Bitmap1> bitmap;
-  unsigned copied = 0;             // the serial of the frame last copied
-  unsigned copied_generation = 0;  // the generation that serial belongs to
-  int reading = -1;                // the frame texture a copy still reads, -1 for none
+  unsigned copied = 0;                  // the serial of the frame last copied
+  std::uint64_t copied_generation = 0;  // the generation that serial belongs to
+  int reading = -1;                     // the frame texture a copy still reads, -1 for none
   ComPtr<ID3D11Query> read_query;
   std::chrono::steady_clock::time_point read_since;
 };
 
-// A copy whose end the game's context never reports in this long is taken as finished: the
-// game's context may not be flushed for a while, and the frame thread must get the texture back.
-constexpr auto kReadGiveUp = std::chrono::milliseconds(100);
+// Ask for submission again if the game's queue has not progressed. Only the
+// query can tell us when the frame thread may overwrite a slot.
+constexpr auto kReadFlushDelay = std::chrono::milliseconds(100);
 
-// Copies from frame textures that ended (or whose view stopped being drawn), given back to the
+// Copies from frame textures that ended, given back to the
 // frame thread at the next paint, under the state lock: the view, the texture, its generation.
 struct ReadDone {
   int id = 0;
   int slot = -1;
-  unsigned generation = 0;
+  std::uint64_t generation = 0;
 };
 std::vector<ReadDone> reads_done;
 
@@ -1889,7 +1971,7 @@ std::map<int, PresentView> present_views;
 struct WorldTexture {
   ComPtr<ID3D12Resource> resource;
   ComPtr<ID3D11Resource> lent;
-  unsigned generation = 0;
+  std::uint64_t generation = 0;
   // The page with its pointer drawn over it (compose_pointer), and whether the last copy had it.
   ComPtr<ID3D11Texture2D> composed;
   ComPtr<ID2D1Bitmap1> composed_target;
@@ -1921,7 +2003,7 @@ bool ensure_present_device(ID2D1DeviceContext* canvas) {
     return false;
   }
   if (device.Get() == present_device_key) {
-    return true;
+    return present_device != nullptr;
   }
   present_views.clear();
   world_textures.clear();
@@ -1938,9 +2020,10 @@ bool ensure_present_device(ID2D1DeviceContext* canvas) {
   ComPtr<IDXGIAdapter> adapter;
   if (SUCCEEDED(device.As(&dxgi_device)) && SUCCEEDED(dxgi_device->GetAdapter(&adapter))) {
     DXGI_ADAPTER_DESC description;
-    adapter->GetDesc(&description);
-    game_adapter = description.AdapterLuid;
-    game_adapter_known.store(true);
+    if (SUCCEEDED(adapter->GetDesc(&description))) {
+      game_adapter.store(description.AdapterLuid);
+      game_adapter_known.store(true);
+    }
   }
   return present_device != nullptr;
 }
@@ -1971,7 +2054,6 @@ bool show_memory_frame(ID2D1DeviceContext* canvas, PresentView& target, const Vi
     }
   }
   target.generation = frame.generation;
-  target.handle = nullptr;
   return true;
 }
 
@@ -1996,12 +2078,12 @@ bool open_present_view(ID2D1DeviceContext* canvas, PresentView& target, const Vi
   // still on the GPU belonged to the textures being replaced, which the frame thread no longer
   // writes.
   const unsigned copied = target.copied;
-  const unsigned copied_generation = target.copied_generation;
+  const std::uint64_t copied_generation = target.copied_generation;
   target = PresentView{};
   target.copied = copied;
   target.copied_generation = copied_generation;
   for (int slot = 0; slot < frame_slots::kSlots; ++slot) {
-    if (FAILED(present_device->OpenSharedResource1(frame.shared_handles[slot],
+    if (FAILED(present_device->OpenSharedResource1(frame.textures->slots[slot].handle,
                                                    IID_PPV_ARGS(&target.shared[slot])))) {
       return false;
     }
@@ -2023,7 +2105,6 @@ bool open_present_view(ID2D1DeviceContext* canvas, PresentView& target, const Vi
     return false;
   }
   target.generation = frame.generation;
-  target.handle = frame.shared_handles[0];
   return true;
 }
 
@@ -2318,8 +2399,10 @@ bool prepare_unload() {
   // Every graphics object of the client goes now: one let go while the DLL itself is unloaded
   // (a static's destructor) waits for the driver's threads under the loader lock, and the game
   // hung there. The game's frames do not reach the client's code while it is being unloaded.
-  release_graphics();
   const int left = live_cef_objects.load();
+  if (left == 0) {
+    release_graphics();
+  }
   note("WEB ready to be unloaded: %d CEF objects of this client left", left);
   return left == 0;
 }
@@ -2332,23 +2415,26 @@ bool create_view(int id, const std::string& owner, const std::string& url,
   if (!ready() || id <= 0 || !allowed_url(url)) {
     return false;
   }
+  auto view = std::make_shared<View>();
+  view->id = id;
+  view->owner = owner;
+  view->url = url;
+  view->origin = origin_of(url);
+  view->options = options;
   {
     std::lock_guard<std::mutex> lock(state_mutex);
-    if (views.count(id) != 0) {
+    if (stopping.load() || views.count(id) != 0) {
       return false;
     }
-    auto view = std::make_shared<View>();
-    view->id = id;
-    view->owner = owner;
-    view->url = url;
-    view->origin = origin_of(url);
-    view->options = options;
     views[id] = view;
     if (options.focus && options.visible) {
       input_view = id;
     }
   }
-  post_to_cef([id, url]() { create_browser_task(id, url); });
+  if (!post_to_cef([view]() { create_browser_task(view); })) {
+    creation_failed(view);
+    return false;
+  }
   return true;
 }
 
@@ -2361,13 +2447,10 @@ bool destroy_view(int id) {
       return false;
     }
     browser = view->browser;
-    views.erase(id);
-    if (input_view == id) {
-      input_view = 0;
-    }
+    erase_view(id);
   }
   if (browser) {
-    post_to_cef([browser]() { close_browser_task(browser); });
+    post_close(browser);
   }
   return true;
 }
@@ -2443,7 +2526,11 @@ bool load_url(int id, const std::string& url) {
       queue_event(*view, "webViewOrigin", JsonObject().field("origin", origin).field("url", url));
     }
   }
-  with_browser(id, [url](View& view) { view.browser->GetMainFrame()->LoadURL(url); });
+  with_browser(id, [url](View& view) {
+    if (auto frame = view.browser->GetMainFrame()) {
+      frame->LoadURL(url);
+    }
+  });
   return true;
 }
 
@@ -2528,8 +2615,9 @@ bool emit(int id, const std::string& event_name, const std::string& payload_json
                        ",{detail:" + (payload_json.empty() ? std::string("null") : payload_json) +
                        "}));";
   with_browser(id, [script](View& view) {
-    CefRefPtr<CefFrame> frame = view.browser->GetMainFrame();
-    frame->ExecuteJavaScript(script, frame->GetURL(), 0);
+    if (auto frame = view.browser->GetMainFrame()) {
+      frame->ExecuteJavaScript(script, frame->GetURL(), 0);
+    }
   });
   return true;
 }
@@ -3443,11 +3531,14 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
     if (target.reading < 0) {
       continue;
     }
-    const bool ended = !target.read_query ||
-                       present_context->GetData(target.read_query.Get(), nullptr, 0,
-                                                D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK ||
-                       now - target.read_since > kReadGiveUp;
-    if (ended) {
+    const UINT flags =
+        now - target.read_since > kReadFlushDelay ? 0 : D3D11_ASYNC_GETDATA_DONOTFLUSH;
+    const HRESULT result = present_context->GetData(target.read_query.Get(), nullptr, 0, flags);
+    if (FAILED(result)) {
+      // The slot cannot be returned safely. Retire this generation through readback.
+      stop_sharing(entry.first);
+      target.reading = -1;
+    } else if (result == S_OK) {
       reads_done.push_back({entry.first, target.reading, target.copied_generation});
       target.reading = -1;
     }
@@ -3493,7 +3584,7 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
         return;
       }
       PresentView& target = present_views[view.id];
-      if (target.reading >= 0) {
+      if (target.reading >= 0 && target.copied_generation == view.frame.generation) {
         return;
       }
       if (target.copied_generation != view.frame.generation) {
@@ -3576,18 +3667,15 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
       drawn.push_back(item);
     }
   }
-  // Views that are gone release their textures; a copy one still had gives its texture back at
-  // the next paint.
+  // A hidden view can still have a copy in flight. Keep polling until it finishes.
   for (auto it = present_views.begin(); it != present_views.end();) {
     bool alive = std::any_of(drawn.begin(), drawn.end(),
                              [&](const Drawn& item) { return item.id == it->first; });
-    if (alive) {
+    if (alive || it->second.reading >= 0) {
       ++it;
       continue;
     }
-    if (it->second.reading >= 0) {
-      reads_done.push_back({it->first, it->second.reading, it->second.copied_generation});
-    }
+    repaint_asked.erase(it->first);
     it = present_views.erase(it);
   }
   for (auto it = world_textures.begin(); it != world_textures.end();) {
@@ -3610,8 +3698,7 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
         continue;
       }
     } else {
-      if (target.generation != item.frame.generation ||
-          target.handle != item.frame.shared_handles[0]) {
+      if (target.generation != item.frame.generation) {
         if (!open_present_view(canvas, target, item.frame)) {
           if (item.read >= 0) {
             reads_done.push_back({item.id, item.read, item.frame.generation});
@@ -3623,14 +3710,17 @@ void paint(ID2D1DeviceContext* canvas, float width, float height) {
       // Only a new frame is copied, from the texture start_read marked; the frame thread keeps
       // out of it until the copy ends on the GPU.
       if (item.read >= 0) {
-        present_context->CopyResource(target.copy.Get(), target.shared[item.read].Get());
         if (!target.read_query) {
           D3D11_QUERY_DESC query{D3D11_QUERY_EVENT, 0};
-          present_device->CreateQuery(&query, &target.read_query);
+          if (FAILED(present_device->CreateQuery(&query, &target.read_query))) {
+            reads_done.push_back({item.id, item.read, item.frame.generation});
+            target.copied = 0;
+            stop_sharing(item.id);
+            continue;
+          }
         }
-        if (target.read_query) {
-          present_context->End(target.read_query.Get());
-        }
+        present_context->CopyResource(target.copy.Get(), target.shared[item.read].Get());
+        present_context->End(target.read_query.Get());
         target.reading = item.read;
         target.read_since = now;
       }
