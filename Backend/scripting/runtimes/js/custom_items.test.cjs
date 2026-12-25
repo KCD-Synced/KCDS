@@ -295,6 +295,49 @@ test('Items.register takes an icon the resource ships to clients', async () => {
     '',
     false,
   ]);
+  // A row of the type with a name or a description of its own is shown as a view type, which
+  // keeps the type's icon (it showed the visual's).
+  host.updatePlayer({
+    id: 7,
+    ready: true,
+    position: { x: 0, y: 0, z: 0 },
+    rotation: { w: 1, x: 0, y: 0, z: 0 },
+  });
+  const p = host.players.get(7);
+  const { Inventory } = host.api;
+  Inventory.set(p, {
+    items: [
+      {
+        id: 'named',
+        item: 'village:letter',
+        amount: 1,
+        metadata: { custom: { name: 'Bowl 11/50' } },
+      },
+      { id: 'described', item: 'village:letter', amount: 1 },
+      { id: 'plain', item: 'bsmt_woodExotic', amount: 1 },
+    ],
+  });
+  Inventory.editCustom(p, { id: 'described', description: 'Half full.' });
+  Inventory.editCustom(p, { id: 'plain', name: "Anna's timber" });
+  const shown = new Map(
+    output
+      .filter((e) => e.op === 'inventoryShow')
+      .at(-1)
+      .rows.map((r) => [r[0], r[1]]),
+  );
+  const types = new Map(
+    output.filter((e) => e.op === 'itemTypes').flatMap((e) => e.types.map((t) => [t[0], t])),
+  );
+  for (const id of ['named', 'described']) {
+    assert.notEqual(shown.get(id), row[0], `${id} is shown as a view type`);
+    assert.deepEqual(
+      types.get(shown.get(id)).slice(10, 12),
+      ['kcds_village_icons_letter', 'village/icons/Letter.dds'],
+      `${id} keeps the type's icon`,
+    );
+  }
+  assert.deepEqual(types.get(shown.get('plain')).slice(10, 12), ['', ''], "a game class's view");
+  host.playerInventories.flush();
   await host.shutdown();
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -326,6 +369,25 @@ test('Items.register model gives a type a prop mesh on the ground, in shops and 
   assert.equal(said[0], 'objects/manmade/common_furniture/bucket/bucket_a_a.cgf');
   assert.notEqual(said[1], '', "Items.model of a type without one is its visual's");
   assert.deepEqual(said.slice(2), ['TypeError', 'TypeError', 'TypeError']);
+  // A renamed bucket keeps its mesh.
+  host.updatePlayer({
+    id: 7,
+    ready: true,
+    position: { x: 0, y: 0, z: 0 },
+    rotation: { w: 1, x: 0, y: 0, z: 0 },
+  });
+  const p = host.players.get(7);
+  host.api.Inventory.set(p, {
+    items: [{ id: 'b', item: 'village:bucket', amount: 1, metadata: { custom: { name: 'Mine' } } }],
+  });
+  const shownAs = output.filter((e) => e.op === 'inventoryShow').at(-1).rows[0][1];
+  assert.notEqual(shownAs, bucket[0]);
+  const view = output
+    .filter((e) => e.op === 'itemTypes')
+    .flatMap((e) => e.types)
+    .find((t) => t[0] === shownAs);
+  assert.equal(view[12], 'objects/manmade/common_furniture/bucket/bucket_a_a.cgf');
+  host.playerInventories.flush();
   await host.shutdown();
 });
 
