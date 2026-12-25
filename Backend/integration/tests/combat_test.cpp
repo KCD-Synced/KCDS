@@ -270,7 +270,7 @@ KCD2S_TEST(combat, failed_immediate_flush_retries_on_the_worker_without_requeuin
   KCD2S_CHECK(events.size() == 1 && events.front().contact);
 }
 
-KCD2S_TEST(combat, the_opponent_flushes_each_input_and_contact_while_the_watcher_gets_one_batch) {
+KCD2S_TEST(combat, the_opponent_flushes_urgent_combat_once_before_snapshots) {
   Pair p;
   p.add_observer();
   KCD2S_CHECK(p.a->send_combat_action_to_viewers(p.ae, p.be, {CombatAction::Attack, 1, 1}));
@@ -291,8 +291,39 @@ KCD2S_TEST(combat, the_opponent_flushes_each_input_and_contact_while_the_watcher
     }
     return counts;
   };
-  KCD2S_CHECK(message_counts(*p.bl.second) == std::vector<std::uint64_t>({1, 1}));
+  KCD2S_CHECK(message_counts(*p.bl.second) == std::vector<std::uint64_t>({2}));
   KCD2S_CHECK(message_counts(*p.cl.second) == std::vector<std::uint64_t>({2}));
+}
+
+KCD2S_TEST(combat, many_urgent_inputs_in_one_tick_flush_at_most_twice_to_the_opponent) {
+  Pair p;
+  constexpr std::size_t kInputs = 20;
+  for (std::size_t i = 0; i < kInputs; ++i) {
+    const CombatActionData input = (i % 2 == 0) ? CombatActionData{CombatAction::Block, 1, 1}
+                                                : CombatActionData{CombatAction::Dodge, 1, 0};
+    KCD2S_CHECK(p.a->send_combat_action(p.ae, p.be, input));
+  }
+  p.a->tick(p.now);
+  p.server->tick(p.now);
+  std::size_t combat_datagrams = 0;
+  std::uint64_t combat_messages = 0;
+  transport::Datagram bytes;
+  while (p.bl.second->recv(bytes)) {
+    wire::Packet packet;
+    KCD2S_CHECK(wire::read_packet(bytes, packet));
+    bool has_combat = false;
+    for (const auto& block : packet.channels) {
+      if (block.channel == kCombatChannel) {
+        has_combat = true;
+        combat_messages += core::BitReader(block.bytes).read_bits(16);
+      }
+    }
+    if (has_combat) {
+      ++combat_datagrams;
+    }
+  }
+  KCD2S_CHECK(combat_datagrams <= 2);
+  KCD2S_CHECK_EQ(combat_messages, std::uint64_t(kInputs));
 }
 
 KCD2S_TEST(combat, losing_a_mouse_delta_does_not_hold_the_next_block) {

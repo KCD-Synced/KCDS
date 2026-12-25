@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <unordered_set>
 
 #include "kcd2s/core/bits.hpp"
 #include "kcd2s/core/seq.hpp"
@@ -29,6 +30,38 @@ constexpr core::TypeId kHorseType = core::type_id("NetworkHorse");
 
 bool is_character(core::TypeId type) {
   return type == kPlayerType || type == kNpcType || type == kHorseType;
+}
+
+// Per-tick set of opponent peers to flush once at the end of Phase 1c, preventing many urgent
+// combat messages arriving in one datagram from issuing one sendto call per message.
+thread_local std::vector<PeerId>* g_urgent_combat_flushes = nullptr;
+thread_local std::unordered_set<PeerId>* g_urgent_combat_flush_seen = nullptr;
+
+struct UrgentCombatFlushScope {
+  std::vector<PeerId> list;
+  std::unordered_set<PeerId> seen;
+  std::vector<PeerId>* prev_list;
+  std::unordered_set<PeerId>* prev_seen;
+
+  UrgentCombatFlushScope()
+      : prev_list(g_urgent_combat_flushes), prev_seen(g_urgent_combat_flush_seen) {
+    g_urgent_combat_flushes = &list;
+    g_urgent_combat_flush_seen = &seen;
+  }
+  ~UrgentCombatFlushScope() {
+    g_urgent_combat_flushes = prev_list;
+    g_urgent_combat_flush_seen = prev_seen;
+  }
+};
+
+void schedule_urgent_combat_flush(PeerId peer, transport::Connection& conn, double now) {
+  if (!g_urgent_combat_flushes || !g_urgent_combat_flush_seen) {
+    conn.flush(now);
+    return;
+  }
+  if (g_urgent_combat_flush_seen->insert(peer).second) {
+    g_urgent_combat_flushes->push_back(peer);
+  }
 }
 
 // Pending records cover at most 256 recent snapshots. Numeric std::map order reverses their
@@ -2209,8 +2242,8 @@ void Server::relay_input_to_viewers(PeerId pid, Client& c, const MeleeEvent& e) 
     if (observer.viewer == e.target && copy.target_epoch == e.target_epoch) {
       record_combat_timing("server_relay", e);
       if (urgent_combat(e)) {
-        // The sender's receive time is this tick's clock. Only the locked opponent flushes.
-        observer.conn->flush(c.conn->last_recv_time());
+        // Only the locked opponent flushes ahead of snapshot building, once per tick.
+        schedule_urgent_combat_flush(observer_id, *observer.conn, c.conn->last_recv_time());
       }
     }
   }
@@ -5098,7 +5131,7 @@ void Server::handle_message(PeerId pid, Client& c, transport::DeliveredMessage& 
     victim->second.conn->queue(*channel, msg.bytes);
     record_combat_timing("server_relay", e);
     if (urgent_combat(e)) {
-      victim->second.conn->flush(now);
+      schedule_urgent_combat_flush(victim->first, *victim->second.conn, now);
     }
     // Only the victim owner commits a contact. Other interested clients may run
     // a noncommitting native preview, fenced to this exact attack generation.
@@ -5254,9 +5287,16 @@ void Server::tick(double now) {
 
   // Phase 1c (serial): the rest in arrival order: acks confirm the constructs the client
   // received, the rest goes to the inboxes, relays and handlers. Owner input is kept.
+  UrgentCombatFlushScope urgent_flushes;
   for (std::size_t i = 0; i < ids.size(); ++i) {
     for (std::size_t m = handled[i]; m < received[i].size(); ++m) {
       handle_message(ids[i], *clients[i], received[i][m], now, owner_input[i]);
+    }
+  }
+  // Flush each opponent that received urgent combat traffic once before snapshot building.
+  for (PeerId peer : urgent_flushes.list) {
+    if (auto it = clients_.find(peer); it != clients_.end()) {
+      it->second.conn->flush(now);
     }
   }
 
