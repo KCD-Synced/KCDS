@@ -9,6 +9,7 @@
 
 #include "../props/prop_entity.hpp"
 #include "MinHook.h"
+#include "alchemy_table.hpp"
 
 namespace kcds::runtime::smart_objects {
 namespace {
@@ -199,6 +200,19 @@ bool mend_brush_flags(void* instance) {
   return mended;
 }
 
+// The entities an instance was built of.
+std::vector<void*> entities_of(void* instance) {
+  const auto* ids = read<const std::uint32_t*>(instance, kInstanceEntities);
+  const std::size_t count = count_of(instance, kInstanceEntities, sizeof(std::uint32_t));
+  std::vector<void*> entities;
+  for (std::size_t i = 0; ids && i < count && i < 1024; ++i) {
+    if (void* entity = props::entity::by_id(ids[i])) {
+      entities.push_back(entity);
+    }
+  }
+  return entities;
+}
+
 // The RTTI name of an object's class ("" when it has none).
 const char* rtti_name(void* object) {
   void** vtable = *static_cast<void***>(object);
@@ -307,6 +321,9 @@ void place(const SmartObjectOrder& order) {
   }
   if (entity) {
     placed[order.id] = Placed{anchor, anchor_id};
+  }
+  if (instance && alchemy_table::complete(entities_of(instance)) && log_line) {
+    log_line("SMARTOBJECT %u an alchemy table's missing parts were added", order.id);
   }
   // Without its furniture: its brushes (the bed, the bench) hidden and without physics, so the
   // interaction serves a model of the script's own.

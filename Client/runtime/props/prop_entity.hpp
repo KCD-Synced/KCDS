@@ -135,9 +135,10 @@ float world_scale(void* entity);
 // GetFilePath.
 std::string mesh_file(void* entity, std::size_t max_length);
 
-// The entity's slot 0 shows that static mesh (.cgf) in place of the one it showed, as
-// LoadGeometry does; false when the game could not load it.
-bool show_mesh(void* entity, const std::string& model);
+// A slot of the entity (0, the one its helpers are looked up in, when left out) shows that static
+// mesh (.cgf) in place of the one it showed, as LoadGeometry does; false when the game could not
+// load it.
+bool show_mesh(void* entity, const std::string& model, int mesh_slot = 0);
 
 // Draws the entity with that material in place of its mesh's own (the material manager's
 // LoadMaterial, the entity's slot 84 SetMaterial); its physics stays as it was built.
@@ -234,6 +235,14 @@ bool is_of_class(void* entity, const char* class_name);
 
 // Calls `visit` with every entity the entity system holds, through the same iterator.
 void each_entity(const std::function<void(void* entity)>& visit);
+
+// Writes those values into the Properties table of an entity's script, for a script that reads them
+// again as it is used; false when it has none.
+bool set_script_properties(void* entity, const std::vector<ScriptProperty>& properties);
+
+// Links an entity to another under that name ("" for a link without one), as a level's EntityLinks
+// do (CEntity slot 119, AddEntityLink); false when it is linked so already.
+bool link(void* from, void* to, const char* name);
 
 // Sets a boolean field of the entity's script table (IScriptTable SetValueAny, as the script
 // binding writes a value); false when the entity has no script.
