@@ -275,10 +275,11 @@ inline bool reference_text(core::FieldId field, const std::string& value) {
       return integration::parse_grime_field(value, decoded);
     }
     case AnimationProps: {
-      std::string style, animation, props;
+      std::string style, spoken, fragment, tags, animation, props;
       std::optional<integration::ShippedClip> clip;
       std::vector<integration::AnimationProp> decoded;
-      return integration::split_talking_field(value, style, animation) &&
+      return integration::split_talking_field(value, style, spoken) &&
+             integration::split_face_field(spoken, fragment, tags, animation) &&
              integration::split_animation_field(animation, clip, props) &&
              integration::parse_animation_props_field(props, decoded);
     }

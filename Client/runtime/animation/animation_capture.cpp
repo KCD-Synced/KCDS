@@ -355,6 +355,9 @@ std::int64_t __fastcall hooked_clear_animation(void* skeleton, unsigned layer) {
     return 0;
   auto result = original_clear_animation(skeleton, layer);
   capture_stop(skeleton, layer);
+  // A replica's reaction cleared a layer its owner drives: the owner's held pose there comes
+  // back when the window closes (combat/reaction_return.hpp).
+  note_reaction_stop(skeleton, layer);
   return result;
 }
 char __fastcall hooked_stop_animation(void* skeleton, unsigned layer, float blend) {
@@ -365,8 +368,10 @@ char __fastcall hooked_stop_animation(void* skeleton, unsigned layer, float blen
   if (managed_layer(skeleton, layer))
     return 1;
   auto result = original_stop_animation(skeleton, layer, blend);
-  if (result)
+  if (result) {
     capture_stop(skeleton, layer);
+    note_reaction_stop(skeleton, layer);
+  }
   return result;
 }
 void __fastcall hooked_motion_param(void* skeleton, int id, float value) {

@@ -220,6 +220,7 @@ void pump_web_views() {
   kcds::runtime::inventory::pump_uses(send);
   kcds::runtime::hud::monologue::pump(session, send);
   kcds::runtime::hud::xp_notices_session(session);
+  kcds::runtime::action_hints::npc_name_range_session(session);
   kcds::runtime::hud::story_cutscenes::pump(session, send);
   kcds::runtime::hud::pump(session, send, gate.in_world && hud_natives_found.load(),
                            game_in_dialogue.load());

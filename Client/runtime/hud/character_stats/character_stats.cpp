@@ -254,6 +254,51 @@ void arrange(void* element, const StatRows& set) {
   }
 }
 
+// Whether a resource's icon was put on the panel since it last showed only the game's: the game's
+// icons are then loaded back where a row lost its own (the movie loads them only when it starts).
+bool icons_changed = false;
+
+// The rows' icons on the panel the game just filled, its own element (screen + 72) and not a copy
+// found by the element's name: a stat set with an icon gets that picture, every other row the
+// game's own back where it shows another. A clip whose _url already names the picture is left
+// alone, so a refresh does not reload it (and the row's icon does not blink).
+void place_icons(void* element, const StatRows& set) {
+  if (!element) {
+    return;
+  }
+  bool any = false;
+  if (set.active) {
+    for (const StatRow& row : set.shown) {
+      any = any || !row.icon.empty();
+    }
+  }
+  if (!any && !icons_changed) {
+    return;
+  }
+  int loaded = 0;
+  for (const auto& column : kColumns) {
+    for (const StatClip& clip : column) {
+      const StatRow* own = set.active ? shown_for(set, clip.stat) : nullptr;
+      const std::string picture = own && !own->icon.empty() ? own->icon : game_icon(clip.clip);
+      const std::string icon = clip_name(clip.clip) + ".icon";
+      std::string url;
+      if (picture.empty() || !native_ui::element_clip_url(element, icon, url) ||
+          same_picture(url, picture)) {
+        continue;
+      }
+      if (native_ui::load_into_element_clip(element, icon, picture)) {
+        ++loaded;
+      }
+    }
+  }
+  icons_changed = any;
+  static int logged = 0;
+  if (log_line && loaded > 0 && logged < 10) {
+    ++logged;
+    log_line("HUD character stats: %d row icon(s) loaded on the panel", loaded);
+  }
+}
+
 char __fastcall hooked_call_screen(void* screen, const char* const* name) {
   const char result = original_call_screen(screen, name);
   if (screen && name && *name && std::strcmp(*name, kPanelCall) == 0) {
@@ -262,7 +307,9 @@ char __fastcall hooked_call_screen(void* screen, const char* const* name) {
       std::lock_guard<std::mutex> lock(rows_mutex);
       set = wanted.panel;
     }
-    arrange(field<void*>(screen, kScreenElement), set);
+    void* element = field<void*>(screen, kScreenElement);
+    arrange(element, set);
+    place_icons(element, set);
   }
   return result;
 }
@@ -289,6 +336,10 @@ std::vector<StatRow> rows_of(const sdk::Value* list) {
       row.value = fitted_value(static_cast<double>(value->as_int()));
     } else if (value && value->tag() == sdk::Tag::Double) {
       row.value = fitted_value(value->as_double());
+    }
+    const sdk::Value* icon = kcd2s::integration::script_field(entry, "icon");
+    if (icon && icon->tag() == sdk::Tag::Str && icon_address(icon->as_str())) {
+      row.icon = icon->as_str();
     }
     rows.push_back(std::move(row));
   }

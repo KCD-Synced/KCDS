@@ -344,6 +344,46 @@ bool place_player_rope(const PlayerLeadRope& wanted, Rope& rope, double now) {
                        wanted.rope.length, rope, now);
 }
 
+// The tethers (Horse.setTether, Npc.setTether), by body, as this frame's replicas gave them.
+std::vector<BodyTether> wanted_tethers;
+std::unordered_map<std::uint32_t, Rope> tether_ropes;
+
+// Places a tether for this frame; false when the body or its joint is not there.
+bool place_tether(const BodyTether& wanted, Rope& rope, double now) {
+  void* body = placed_body_entity(wanted.body);
+  Vec head;
+  if (!body) {
+    return false;
+  }
+  const std::string tied =
+      wanted.tether.at.empty() ? std::string() : entity::body_joint_name(body, wanted.tether.at);
+  if (!(!tied.empty() && joint_at(body, tied.c_str(), head)) && !head_of(body, rope, head)) {
+    return false;
+  }
+  const Vec point = {wanted.tether.x, wanted.tether.y, wanted.tether.z};
+  return place_between("kcds_tether_" + std::to_string(wanted.body), head, point,
+                       wanted.tether.length, rope, now);
+}
+
+void tick_tethers(double now) {
+  for (auto it = tether_ropes.begin(); it != tether_ropes.end();) {
+    const bool still = std::any_of(wanted_tethers.begin(), wanted_tethers.end(),
+                                   [&](const BodyTether& w) { return w.body == it->first; });
+    if (!still || mesh_changed) {
+      remove_rope(it->second);
+      it = tether_ropes.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  for (const BodyTether& wanted : wanted_tethers) {
+    Rope& rope = tether_ropes[wanted.body];
+    if (!place_tether(wanted, rope, now)) {
+      remove_rope(rope);
+    }
+  }
+}
+
 void tick_player_ropes(double now) {
   for (auto it = player_ropes.begin(); it != player_ropes.end();) {
     const bool still = std::any_of(wanted_player_ropes.begin(), wanted_player_ropes.end(),
@@ -368,8 +408,13 @@ void set_player_lead_ropes(std::vector<PlayerLeadRope> ropes) {
   wanted_player_ropes = std::move(ropes);
 }
 
+void set_body_tethers(std::vector<BodyTether> tethers) {
+  wanted_tethers = std::move(tethers);
+}
+
 void tick_lead_ropes(double now) {
   tick_player_ropes(now);
+  tick_tethers(now);
   if (mesh_changed) {
     // The pieces of a mesh that was not straight go; place_rope makes them of the next.
     mesh_changed = false;
@@ -408,6 +453,11 @@ void clear_lead_ropes() {
   }
   player_ropes.clear();
   wanted_player_ropes.clear();
+  for (auto& [id, rope] : tether_ropes) {
+    remove_rope(rope);
+  }
+  tether_ropes.clear();
+  wanted_tethers.clear();
 }
 
 }  // namespace kcds::game_client

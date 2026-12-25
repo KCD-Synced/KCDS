@@ -10,6 +10,7 @@ const NEAR_PLANE = 0.01;
 const STAT_MOST = 64;
 const STAT_LABEL_MOST = 64;
 const STAT_VALUE_MOST = 9999;
+const STAT_ICON_MOST = 1024;
 
 function statName(name) {
   return typeof name === 'string' && name.length > 0 && name.length <= STAT_LABEL_MOST;
@@ -30,7 +31,7 @@ function characterStatsOf(rows) {
       throw new TypeError(`Hud.setCharacterStats: unknown key ${key}`);
     }
   }
-  const panel = statRowsOf(rows);
+  const panel = statRowsOf(rows, true);
   if (rows.list === undefined) {
     return panel;
   }
@@ -45,11 +46,23 @@ function characterStatsOf(rows) {
       throw new TypeError(`Hud.setCharacterStats: unknown key list.${key}`);
     }
   }
-  return { ...panel, list: statRowsOf(rows.list) };
+  return { ...panel, list: statRowsOf(rows.list, false) };
 }
 
-// { hide, set } checked and copied.
-function statRowsOf(rows) {
+// A set row's icon: a .dds the resource ships, or an img:// / imgps:// address of the game's files.
+function statIcon(icon) {
+  if (typeof icon !== 'string' || icon.length === 0 || icon.length > STAT_ICON_MOST) {
+    return false;
+  }
+  if (icon.includes('..') || icon.includes('\\')) {
+    return false;
+  }
+  return /^img(ps)?:\/\/./i.test(icon) || /\.dds$/i.test(icon);
+}
+
+// { hide, set } checked and copied; a set row's `icon` only on the panel (`icons`), whose rows have
+// icons (the Player screen's list has none).
+function statRowsOf(rows, icons) {
   const hide = rows.hide ?? [];
   if (!Array.isArray(hide) || hide.length > STAT_MOST || !hide.every(statName)) {
     throw new TypeError(`Hud.setCharacterStats: hide is up to ${STAT_MOST} stat names`);
@@ -76,7 +89,35 @@ function statRowsOf(rows) {
           `Hud.setCharacterStats: a set row's value is a number up to ${STAT_VALUE_MOST}`,
         );
       }
-      return { stat, label, value: Math.trunc(value) };
+      if (row.icon === undefined || row.icon === null) {
+        return { stat, label, value: Math.trunc(value) };
+      }
+      if (!icons) {
+        throw new TypeError("Hud.setCharacterStats: an icon is for the panel's rows, not list's");
+      }
+      if (!statIcon(row.icon)) {
+        throw new TypeError(
+          "Hud.setCharacterStats: a set row's icon is a shipped .dds or an img:// address",
+        );
+      }
+      return { stat, label, value: Math.trunc(value), icon: row.icon };
+    }),
+  };
+}
+
+// The rows as the game client takes them: a set row's shipped .dds icon as the img:// address the
+// game mounts it at (as NativeElement.load does).
+function characterStatsMessage(rows, shipImage) {
+  if (rows === null || !rows.set.some((row) => row.icon !== undefined)) {
+    return rows;
+  }
+  return {
+    ...rows,
+    set: rows.set.map((row) => {
+      if (row.icon === undefined || /^img(ps)?:\/\//i.test(row.icon)) {
+        return row;
+      }
+      return { ...row, icon: `img://Libs/UI/Textures/Books/Unique/${shipImage(row.icon)}_ui.dds` };
     }),
   };
 }
@@ -118,6 +159,13 @@ function project(camera, size, point) {
 //
 // Screen effects (screen_effects.cjs) need no HUD; they go when the level changes, which is
 // when the HUD goes away.
+//
+// Whether the game draws a part of its HUD (isShown, nativeHudShown) comes from the game client,
+// which looks at the HUD movie every frame and tells each change ({ op: 'hudShown', part, shown },
+// every part to a new session): reading it never waits for the game, unlike rect.
+
+// The HUD parts isShown tells of: the whole HUD, the health and stamina frame, the compass.
+const SHOWN_PARTS = Object.freeze(['hud', 'vitals', 'compass']);
 
 // The HUD movie's clips a resource may hide, by the game's own names.
 const ELEMENTS = new Set([
@@ -285,8 +333,11 @@ class ResourceHud {
     screenSize = () => ({ width: 0, height: 0 }),
     emit = () => {},
     ask = () => null,
+    shipImage = null,
   }) {
     this.send = send;
+    // (resource, path): a .dds the resource ships mounted for the game's movies; its name.
+    this.shipImage = shipImage;
     // A synchronous request to the game client (Hud.rect reads the HUD movie).
     this.ask = ask;
     this.emit = emit;
@@ -296,6 +347,8 @@ class ResourceHud {
     this.storyCutscenes = false;
     // The game's own XP notices: off until a resource enables them for the session.
     this.xpNotices = false;
+    // How close a person must be for the HUD to name them (setNpcNameRange): null, the game's.
+    this.npcNameRange = null;
     // The horse inspect screen compares with the player's horse (setHorseCompare).
     this.horseCompare = true;
     // The character panel's rows a resource set (setCharacterStats), null for the game's own.
@@ -316,6 +369,29 @@ class ResourceHud {
     this.aiming = false;
     // The elements last sent to the game client, hidden and shown, as one string (none at first).
     this.published = '|';
+    // part -> whether the game draws it, as the game client last told (none shown at first).
+    this.partsShown = new Map();
+  }
+
+  // { op: 'hudShown', part, shown }: the game client saw a HUD part shown or hidden, raised as
+  // nativeHudShown(part, shown) when it changes what scripts knew.
+  receiveShown({ part, shown }) {
+    if (!SHOWN_PARTS.includes(part) || typeof shown !== 'boolean') {
+      return;
+    }
+    if ((this.partsShown.get(part) === true) === shown) {
+      return;
+    }
+    this.partsShown.set(part, shown);
+    this.emit('nativeHudShown', [part, shown]);
+  }
+
+  // Whether the game draws a HUD part now, as the game client last told (no wait for the game).
+  isShown(part) {
+    if (!SHOWN_PARTS.includes(part)) {
+      throw new TypeError(`Hud.isShown part is one of ${SHOWN_PARTS.join(', ')}`);
+    }
+    return this.partsShown.get(part) === true;
   }
 
   // The elements hidden now: those a resource hides, and while the local player does not aim,
@@ -428,6 +504,7 @@ class ResourceHud {
       this.monologue = false;
       this.storyCutscenes = false;
       this.xpNotices = false;
+      this.npcNameRange = null;
     }
     // A new session compares with the player's horse again, as the game does.
     if (!this.ready && ready && !this.horseCompare) {
@@ -455,6 +532,11 @@ class ResourceHud {
     this.send({ op: 'hudXpNotices', enabled });
   }
 
+  setNpcNameRange(range) {
+    this.npcNameRange = range;
+    this.send({ op: 'hudNpcNameRange', range });
+  }
+
   // { op: 'hudStoryCutsceneSuppressed', cutscene }: a quest's cutscene was kept from playing (its
   // quest went on as if it had played).
   receiveStoryCutsceneSuppressed({ cutscene }) {
@@ -473,9 +555,9 @@ class ResourceHud {
 
   // The inventory's character panel: the game's stats hidden, and a resource's label and value in
   // a stat's place, from the next time the game fills the panel.
-  setCharacterStats(rows) {
+  setCharacterStats(rows, sent = rows) {
     this.characterStats = rows;
-    this.send({ op: 'hudCharacterStats', rows });
+    this.send({ op: 'hudCharacterStats', rows: sent });
   }
 
   // { op: 'hudMonologueSuppressed', textKey, text }: a remark of the local character was kept
@@ -518,6 +600,10 @@ class ResourceHud {
       // Where a part of the game's HUD is on the screen: { x, y, width, height } in pixels, or null.
       rect(part) {
         return hudRect(part, hud.ask);
+      },
+      // Whether the game draws a part of its HUD now: 'hud', 'vitals' or 'compass'.
+      isShown(part) {
+        return hud.isShown(part);
       },
       notifyPerkUse(iconName, name) {
         return hud.call('notifyPerkUse', [text(iconName, 'iconName'), text(name, 'name')]);
@@ -658,6 +744,17 @@ class ResourceHud {
       xpNoticesOn() {
         return hud.xpNotices;
       },
+      // How close (metres) a person the player looks at must be for the HUD's corner to name
+      // them; null for the game's own reach (again for each session). Their prompts stay.
+      setNpcNameRange(range) {
+        if (range !== null && (typeof range !== 'number' || !(range >= 0.5 && range <= 50))) {
+          throw new TypeError('Hud.setNpcNameRange: range must be 0.5 to 50 metres, or null');
+        }
+        hud.setNpcNameRange(range);
+      },
+      npcNameRange() {
+        return hud.npcNameRange;
+      },
       // Whether the horse inspect screen shows the player's own horse beside the one looked at
       // (KCDS addition; on by default, again for each session).
       setHorseCompare(enabled) {
@@ -670,10 +767,17 @@ class ResourceHud {
         return hud.horseCompare;
       },
       // The inventory's character panel (KCDS addition): { hide, set } hides the game's stats
-      // named in hide and shows { stat, label, value } in a stat's place; null brings the game's
-      // own panel back. Again the game's own for each session.
+      // named in hide and shows { stat, label, value, icon } in a stat's place; null brings the
+      // game's own panel back. Again the game's own for each session.
       setCharacterStats(rows) {
-        hud.setCharacterStats(characterStatsOf(rows));
+        const checked = characterStatsOf(rows);
+        const sent = characterStatsMessage(checked, (path) => {
+          if (!hud.shipImage) {
+            throw new Error('Hud.setCharacterStats: shipped icons are not available here');
+          }
+          return hud.shipImage(owner, path);
+        });
+        hud.setCharacterStats(checked, sent);
       },
       characterStats() {
         return hud.characterStats === null ? null : JSON.parse(JSON.stringify(hud.characterStats));
@@ -703,4 +807,4 @@ class ResourceHud {
   }
 }
 
-module.exports = { ResourceHud, project, HUD_ELEMENTS: ELEMENTS };
+module.exports = { ResourceHud, project, HUD_ELEMENTS: ELEMENTS, HUD_SHOWN_PARTS: SHOWN_PARTS };

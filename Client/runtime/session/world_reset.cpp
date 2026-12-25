@@ -5,6 +5,7 @@
 
 #include "../animation/animation_capture.hpp"
 #include "../animation/animation_props.hpp"
+#include "../animation/feet_lock.hpp"
 #include "../animation/no_gravity.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/hand_targets.hpp"
@@ -167,6 +168,8 @@ void reset_world_replicas(void* entity_system) {
   // First person and the mode allowed again.
   kcds::runtime::camera::third_person::reset();
   kcds::runtime::pose_animation::clip_in_place::reset();
+  // The game's feet lock as it was (animation/feet_lock.hpp).
+  kcds::runtime::animation::feet_lock::reset();
   // The cuffs come off; the server cuffs the player again in the next world.
   kcds::runtime::input::cuffs::set_cuffed(false);
   // So does a freeze.

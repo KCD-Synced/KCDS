@@ -53,6 +53,17 @@
       "exampleLua": "-- client: a needs bar just above the game's health and stamina frame\nlocal frame = kcds.ui.Hud.rect(\"vitals\")\nif frame then\n  kcds.ui.Web.open(\"kcds://resources/my_hud/ui/needs.html\", { x = frame.x, y = frame.y - 24, width = frame.width, height = 20 })\nend",
       "exampleCs": "// client: a needs bar just above the game's health and stamina frame\nvar frame = Hud.Rect(\"vitals\");\nif (frame.Type != \"null\")\n{\n    Web.Open(\"kcds://resources/my_hud/ui/needs.html\", new { x = frame[\"x\"], y = frame[\"y\"].AsNumber() - 24, width = frame[\"width\"], height = 20 });\n}"
     },
+    "isShown": {
+      "summary": "Whether the game draws a part of its own HUD now: 'hud' (the whole HUD), 'vitals' (the health and stamina frame at the bottom) or 'compass'. The game hides its parts itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them out; a part hidden by a resource (setHudPart) or the knocked-out view counts as hidden too. The game client looks every frame and tells the changes, so this never waits for the game, unlike rect, and can be read as often as you like; nativeHudShown tells each change. false outside a world.",
+      "params": {
+        "part": "'hud', 'vitals' or 'compass'."
+      },
+      "returns": "boolean",
+      "since": "1.3.3",
+      "example": "// client: a needs bar on the game's health and stamina frame shows only while the frame does\nconst bar = kcds.ui.Web.open('kcds://resources/my_hud/ui/needs.html', { width: 300, height: 20 });\nif (!kcds.ui.Hud.isShown('vitals')) {\n  kcds.ui.Web.hide(bar);\n}",
+      "exampleLua": "-- client: a needs bar on the game's health and stamina frame shows only while the frame does\nlocal bar = kcds.ui.Web.open(\"kcds://resources/my_hud/ui/needs.html\", { width = 300, height = 20 })\nif not kcds.ui.Hud.isShown(\"vitals\") then\n  kcds.ui.Web.hide(bar)\nend",
+      "exampleCs": "// client: a needs bar on the game's health and stamina frame shows only while the frame does\nvar bar = Web.Open(\"kcds://resources/my_hud/ui/needs.html\", new { width = 300, height = 20 });\nif (!Hud.IsShown(\"vitals\"))\n{\n    Web.Hide(bar);\n}"
+    },
     "notifyPerkUse": {
       "summary": "Shows the game's 'perk used' notice.",
       "params": {
@@ -237,6 +248,24 @@
       "exampleLua": "-- client\nkcds.ui.Hud.setXpNotices(true)",
       "exampleCs": "// client\nHud.SetXpNotices(true);"
     },
+    "setNpcNameRange": {
+      "summary": "How close a person (an NPC or another player) the player looks at must be for the HUD to name them in its bottom right corner, so on a roleplay server a name is learnt up close. Further away the corner shows no name, and the prompts (talk, ...) stay at the game's reach. null gives the game's own reach again; a new session starts with it. Npc.nameShown false still hides a name at any distance.",
+      "since": "1.3.3",
+      "params": {
+        "range": "Metres, 0.5 to 50, or null."
+      },
+      "example": "// client\nkcds.ui.Hud.setNpcNameRange(2);",
+      "exampleLua": "-- client\nkcds.ui.Hud.setNpcNameRange(2)",
+      "exampleCs": "// client\nHud.SetNpcNameRange(2);"
+    },
+    "npcNameRange": {
+      "summary": "The distance set by setNpcNameRange, in metres, or null for the game's own reach.",
+      "since": "1.3.3",
+      "returns": "number | null",
+      "example": "// client\nconsole.log(kcds.ui.Hud.npcNameRange());",
+      "exampleLua": "-- client\nprint(kcds.ui.Hud.npcNameRange())",
+      "exampleCs": "// client\nLog.Info(Hud.NpcNameRange());"
+    },
     "xpNoticesOn": {
       "summary": "Whether the game's own XP notices show. False by default.",
       "since": "1.0.5",
@@ -366,14 +395,14 @@
       "exampleCs": "// client\nHud.SetHorseCompare(false);"
     },
     "setCharacterStats": {
-      "summary": "Changes the stats on the character panel of the inventory. The panel shows each stat in a fixed place with its own icon. `hide` takes a stat off the panel, icon and all, and the stats below it in its column move up, and `set` shows your label and whole number in a stat's place instead of the game's. The stat names are 'lvl' (main level), 'health', 'exhaust' (energy), 'hunger' (nourishment), 'charisma', 'rsb' (speed), 'evi' (visibility), 'con' (conspicuousness), 'noi' (noise), 'strength', 'agility', 'vitality' and 'speech'; the client log lists them the first time the panel fills (`HUD character stats: the game's inventory panel rows`). The Player screen's list (Attributes, Derived) follows the same settings: a hidden stat leaves the list and a set one shows your label and number; its stat names are in the log too (`the game's Player screen rows`). `list` gives the list settings of its own instead, `{ hide, set }`, or null for the game's own list, since the game fills both in the same moment when the menu opens. It shows the next time the game fills the panel or the list, which it does each time the screen opens, so call it again when a value changes. null brings the game's own panel back, as each new session does. Throws a TypeError for an unknown key, a name or label that is not text of 1 to 64 characters, or more than 64 entries in a list, and a RangeError for a value past 9999.",
+      "summary": "Changes the stats on the character panel of the inventory. The panel shows each stat in a fixed place with its own icon. `hide` takes a stat off the panel, icon and all, and the stats below it in its column move up, and `set` shows your label and whole number in a stat's place instead of the game's, and with `icon` your picture in the row's icon (a .dds your resource ships, 64 by 64 as the game's stat icons, or an img:// or imgps:// address of the game's files; the game's own icon comes back when a row has none). Icons are for the panel only: the Player screen's list has none. The stat names are 'lvl' (main level), 'health', 'exhaust' (energy), 'hunger' (nourishment), 'charisma', 'rsb' (speed), 'evi' (visibility), 'con' (conspicuousness), 'noi' (noise), 'strength', 'agility', 'vitality' and 'speech'; the client log lists them the first time the panel fills (`HUD character stats: the game's inventory panel rows`). The Player screen's list (Attributes, Derived) follows the same settings: a hidden stat leaves the list and a set one shows your label and number; its stat names are in the log too (`the game's Player screen rows`). `list` gives the list settings of its own instead, `{ hide, set }`, or null for the game's own list, since the game fills both in the same moment when the menu opens. It shows the next time the game fills the panel or the list, which it does each time the screen opens, so call it again when a value changes. null brings the game's own panel back, as each new session does. Throws a TypeError for an unknown key, a name or label that is not text of 1 to 64 characters, an icon that is neither a .dds nor an img:// address or one in `list`, or more than 64 entries in a list, and a RangeError for a value past 9999.",
       "params": {
-        "rows": "{ hide, set, list } or null: hide is a list of stat names, set a list of { stat, label, value }, and the optional list the Player screen's own { hide, set } or null."
+        "rows": "{ hide, set, list } or null: hide is a list of stat names, set a list of { stat, label, value, icon? }, and the optional list the Player screen's own { hide, set } (without icons) or null."
       },
       "since": "1.0.4",
-      "example": "// client\nkcds.ui.Hud.setCharacterStats({\n  hide: ['charisma'],\n  set: [\n    { stat: 'speech', label: 'Thirst', value: 40 },\n    { stat: 'noi', label: 'Toilet', value: 75 },\n  ],\n});",
-      "exampleLua": "-- client\nkcds.ui.Hud.setCharacterStats({\n  hide = { \"charisma\" },\n  set = {\n    { stat = \"speech\", label = \"Thirst\", value = 40 },\n    { stat = \"noi\", label = \"Toilet\", value = 75 },\n  },\n})",
-      "exampleCs": "// client\nHud.SetCharacterStats(new\n{\n    hide = new[] { \"charisma\" },\n    set = new[]\n    {\n        new { stat = \"speech\", label = \"Thirst\", value = 40 },\n        new { stat = \"noi\", label = \"Toilet\", value = 75 },\n    },\n});"
+      "example": "// client\nkcds.ui.Hud.setCharacterStats({\n  hide: ['charisma'],\n  set: [\n    { stat: 'speech', label: 'Thirst', value: 40, icon: 'icons/thirst.dds' },\n    { stat: 'noi', label: 'Toilet', value: 75 },\n  ],\n});",
+      "exampleLua": "-- client\nkcds.ui.Hud.setCharacterStats({\n  hide = { \"charisma\" },\n  set = {\n    { stat = \"speech\", label = \"Thirst\", value = 40, icon = \"icons/thirst.dds\" },\n    { stat = \"noi\", label = \"Toilet\", value = 75 },\n  },\n})",
+      "exampleCs": "// client\nHud.SetCharacterStats(new\n{\n    hide = new[] { \"charisma\" },\n    set = new[]\n    {\n        new { stat = \"speech\", label = \"Thirst\", value = 40, icon = \"icons/thirst.dds\" },\n        new { stat = \"noi\", label = \"Toilet\", value = 75 },\n    },\n});"
     },
     "characterStats": {
       "summary": "What setCharacterStats set, as { hide, set } and `list` when the Player screen's list has its own, or null while the game's own panel shows.",

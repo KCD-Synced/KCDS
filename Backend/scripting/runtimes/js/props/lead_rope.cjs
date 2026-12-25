@@ -60,4 +60,60 @@ function leadRopeField(rope) {
   return `${rope.target}|${rope.from}|${rope.to}|${rope.length.toFixed(2)}`;
 }
 
-module.exports = { leadRopeOf, leadRopeField, LENGTH_MIN, LENGTH_MAX };
+// Horse.setTether and Npc.setTether: a rope from a joint of the body (its head by default) to a
+// point in the world, which every client draws each frame. The NetworkHorse and NetworkNpc field
+// `tether` carries it as "<joint>|<x>|<y>|<z>|<length>" (kcd2s/integration/lead_rope.hpp), the
+// joint "" for the head, "" for none.
+const TETHER_LENGTH_DEFAULT = 2;
+const TETHER_FARTHEST = 100000;
+const TETHER_OPTIONS = new Set(['at', 'length']);
+
+// The tether of setTether's point and options: { at, position, length }. Throws for anything
+// else. `what` names the method in messages ('Horse.setTether').
+function tetherOf(point, options = {}, what = 'setTether') {
+  const coordinate = (v) =>
+    typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= TETHER_FARTHEST;
+  if (
+    point === null ||
+    typeof point !== 'object' ||
+    !['x', 'y', 'z'].every((k) => coordinate(point[k]))
+  ) {
+    throw new TypeError(`${what} point must be a position { x, y, z } or null`);
+  }
+  if (options === null || typeof options !== 'object') {
+    throw new TypeError(`${what} options must be an object`);
+  }
+  for (const key of Object.keys(options)) {
+    if (!TETHER_OPTIONS.has(key)) {
+      throw new TypeError(`unknown ${what} option ${key}`);
+    }
+  }
+  const length = options.length ?? TETHER_LENGTH_DEFAULT;
+  if (typeof length !== 'number' || !(length >= LENGTH_MIN && length <= LENGTH_MAX)) {
+    throw new RangeError(`${what} length is ${LENGTH_MIN} to ${LENGTH_MAX} metres`);
+  }
+  const at = options.at ?? '';
+  if (
+    typeof at !== 'string' ||
+    at.length > JOINT_MAX ||
+    !/^[\x20-\x7e]*$/.test(at) ||
+    at.includes('|')
+  ) {
+    throw new TypeError(`${what} at must be a joint's name`);
+  }
+  return { at, position: { x: point.x, y: point.y, z: point.z }, length };
+}
+
+function tetherField(tether) {
+  const { x, y, z } = tether.position;
+  return [tether.at, x.toFixed(2), y.toFixed(2), z.toFixed(2), tether.length.toFixed(2)].join('|');
+}
+
+module.exports = {
+  leadRopeOf,
+  leadRopeField,
+  tetherOf,
+  tetherField,
+  LENGTH_MIN,
+  LENGTH_MAX,
+};

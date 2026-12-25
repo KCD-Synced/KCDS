@@ -1067,6 +1067,17 @@ sdk::Value clip_op(void* element, const sdk::Value& body) {
     }
     return invoke(target, method, field(body, "args"));
   }
+  if (action == "load") {
+    // loadMovie answers undefined, so the answer is whether the clip was there to load into
+    // (NativeElement.load answered false for every clip when it went as an invoke).
+    const std::string address = text_field(body, "address");
+    if (address.empty() || address.size() > 1024) {
+      return sdk::Value(false);
+    }
+    const sdk::Value args(sdk::Value::Array{sdk::Value(address)});
+    invoke(target, "loadMovie", &args);
+    return sdk::Value(true);
+  }
   if (action == "draw") {
     // Drawing commands run together: the pen position does not last until the next frame.
     const sdk::Value* commands = field(body, "commands");
@@ -3087,8 +3098,65 @@ bool place_element_clip(void* element, const std::string& clip, const ClipPlace&
   return done.tag() == sdk::Tag::Bool && done.as_bool();
 }
 
+bool element_clip_url(void* element, const std::string& clip, std::string& out) {
+  if (!element) {
+    return false;
+  }
+  void* target = movie_clip(element, sdk::Value(sdk::Value::Map{{"clip", sdk::Value(clip)}}));
+  if (!target) {
+    return false;
+  }
+  FlashValue flash;
+  if (!slot<GetValueCall>(target, kGetMemberValue)(target, "_url", &flash)) {
+    out.clear();
+    return true;
+  }
+  const sdk::Value url = from_flash(flash);
+  out = url.tag() == sdk::Tag::Str ? url.as_str() : std::string();
+  return true;
+}
+
+bool load_into_element_clip(void* element, const std::string& clip, const std::string& address) {
+  if (!element) {
+    return false;
+  }
+  void* target = movie_clip(element, sdk::Value(sdk::Value::Map{{"clip", sdk::Value(clip)}}));
+  if (!target) {
+    return false;
+  }
+  const sdk::Value args(sdk::Value::Array{sdk::Value(address)});
+  invoke(target, "loadMovie", &args);
+  return true;
+}
+
 bool world_covered_by_screen() {
   return world_covered.load();
+}
+
+bool look_down(const char* element_name, const std::vector<std::string>& path,
+               std::vector<ClipLook>& out) {
+  out.clear();
+  void* element = natives.element ? element_of(element_name ? element_name : "", 0) : nullptr;
+  if (!element || !slot<bool(__fastcall*)(void*)>(element, kIsVisible)(element)) {
+    return false;
+  }
+  // _root is the element's own clip (not released); each clip below is GetMember's, released by
+  // the ClipRef once the next one is taken.
+  ClipRef clip;
+  clip.take(slot<MovieClip>(element, kMovieClip)(element, "_root", nullptr), false);
+  for (std::size_t depth = 0; clip.get(); ++depth) {
+    DisplayInfo info{};
+    void* current = clip.get();
+    slot<DisplayCall>(current, kGetDisplayInfo)(current, &info);
+    out.push_back(ClipLook{info.visible, static_cast<double>(info.alpha) / 100.0});
+    if (depth == path.size()) {
+      break;
+    }
+    void* child = nullptr;
+    slot<GetObjectCall>(current, kGetMemberObject)(current, path[depth].c_str(), &child);
+    clip.take(child, true);
+  }
+  return true;
 }
 
 }  // namespace kcds::runtime::native_ui

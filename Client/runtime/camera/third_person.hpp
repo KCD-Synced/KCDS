@@ -82,8 +82,9 @@ void set_mode(Mode mode);
 // Whether the view is the third person now.
 bool in_third_person();
 
-// Whether a script animation runs under the player's own camera (see above).
-void set_script_animation(bool running);
+// Whether a script animation runs under the player's own camera (see above), and whether it takes
+// the third person's pitch (camera/script_pitch.hpp: not for a walk style of tags only).
+void set_script_animation(bool running, bool levels_pitch);
 
 // Engine thread, every frame in a world. game_window_foreground: the game's window has the focus;
 // text_input_open: the chat, a focused page or a menu owns the keyboard; game_screen_open: one of

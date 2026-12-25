@@ -18,6 +18,7 @@
 
 #include "../animation/animation_capture.hpp"
 #include "../animation/animation_props.hpp"
+#include "../animation/feet_lock.hpp"
 #include "../animation/upper_body.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/hand_targets.hpp"
@@ -25,6 +26,7 @@
 #include "../camera/third_person.hpp"
 #include "../pose_animation/clip_in_place.hpp"
 #include "../appearance/components.hpp"
+#include "../body_state/body_readings.hpp"
 #include "../appearance/disguise.hpp"
 #include "../appearance/grime.hpp"
 #include "../appearance/head_pieces.hpp"
@@ -33,6 +35,7 @@
 #include "../buffs/replica_buffs.hpp"
 #include "../carts/placed_carts.hpp"
 #include "../carry/body_carry.hpp"
+#include "../carry/carried_slave.hpp"
 #include "../carry/carry_items.hpp"
 #include "../combat/clinch_relay.hpp"
 #include "../combat/combat_identity.hpp"
@@ -315,6 +318,28 @@ void keep_lead_ropes(const MirrorEntities& entities) {
     }
   }
   set_player_lead_ropes(std::move(ropes));
+  // Horses and NPCs tied to a point in the world (Horse.setTether, Npc.setTether); a dead NPC's
+  // rope goes.
+  const auto horse_type = core::type_id("NetworkHorse");
+  const auto npc_type = core::type_id("NetworkNpc");
+  std::vector<BodyTether> tethers;
+  for (const auto& [id, latest] : entities) {
+    std::size_t index = 0;
+    if (latest.type == horse_type) {
+      index = kcd2s::integration::HorseTether;
+    } else if (latest.type == npc_type && latest.fields.size() > kcd2s::integration::NpcAlive &&
+               std::get<bool>(latest.fields[kcd2s::integration::NpcAlive])) {
+      index = kcd2s::integration::NpcTether;
+    }
+    if (index == 0 || latest.fields.size() <= index) {
+      continue;
+    }
+    const auto& field = std::get<std::string>(latest.fields[index]);
+    if (const auto tether = field.empty() ? std::nullopt : kcd2s::integration::tether_of(field)) {
+      tethers.push_back({std::uint32_t(id), *tether});
+    }
+  }
+  set_body_tethers(std::move(tethers));
 }
 
 // The players' pose animations (Player.setPoseAnimation): every frame, on the local
@@ -435,7 +460,9 @@ void retire_remote_players(const Frame& frame) {
     kcds::runtime::crafting::grinding::forget(it->first);
     kcds::runtime::player_animation::forget_replica_clip(it->first);
     kcds::runtime::player_animation::forget_replica_talking(it->first);
+    kcds::runtime::player_animation::forget_replica_face(it->first);
     kcds::runtime::player_animation::forget_replica_speed(it->first);
+    kcds::runtime::animation::feet_lock::forget_replica(it->first);
     kcds::runtime::appearance::outfit::forget(it->first);
     kcds::runtime::appearance::grime::forget(it->first);
     kcds::runtime::knockout::forget_replica(it->first);
@@ -450,7 +477,7 @@ void retire_remote_players(const Frame& frame) {
     ladder_clip_times.erase(it->first);
     ladder_held_clips.erase(it->first);
     ladder_hold_rules.erase(it->first);
-    kcds::runtime::carry::forget(it->first);
+    kcds::runtime::carry::forget(it->first, it->second.actor);
     {
       std::lock_guard<std::mutex> lock(combat_identity_mutex);
       auto soul = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(it->second.actor) + 1640);
@@ -800,8 +827,17 @@ void tick_replicas(const Frame& frame, bool& finished) {
         (latest.fields.size() > local::RagdollPose &&
          valid_ragdoll_pose(std::get<std::string>(latest.fields[local::RagdollPose]))) ||
         (overlay_movement && paired_action(native_action_type(overlay_movement)));
+    // The owner's script expression (Player.setExpression) plays on the replica's own face
+    // through its action controller (keep_replica_face below): the face layer is left to it, as
+    // owned it refused the expression's clips and cleared them as unexpected.
+    std::string owner_face;
+    std::string owner_face_tags;
+    const bool owner_expression = latest.fields.size() > local::AnimationProps &&
+                                  kcd2s::integration::face_of_animation_field(
+                                      std::get<std::string>(latest.fields[local::AnimationProps]),
+                                      owner_face, owner_face_tags);
     bool overlay_owned = false;
-    if (native_overlay_body) {
+    if (native_overlay_body || owner_expression) {
       release_remote_human_overlay(it->second);
     } else {
       overlay_owned = keep_remote_human_overlay(id, it->second, latest);
@@ -908,6 +944,23 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
       // The carry moves the body; its owner's pose is laid out on it again once it is down.
       applied_ragdoll_poses.erase(id);
+      // The carry's slave animation poses the body only on a living one
+      // (carry/carried_slave.hpp, animate_carried_body): the corpse carry holding it, this
+      // game's own or a carrier replica's, says how far the carry is.
+      {
+        kcds::runtime::carry::CorpseCarryState carry;
+        bool found_carry = kcds::runtime::carry::corpse_carry_state(local_actor, carry) &&
+                           carry.entity == it->second.engine_id;
+        for (auto other = remotes.begin(); !found_carry && other != remotes.end(); ++other) {
+          found_carry = other->second.actor &&
+                        kcds::runtime::carry::corpse_carry_state(other->second.actor, carry) &&
+                        carry.entity == it->second.engine_id;
+        }
+        if (found_carry && kcds::runtime::carry::animate_carried_body(
+                               carry.state, physics_profile(it->second.actor))) {
+          set_physics_profile(it->second.actor, PhysicsProfile::Alive);
+        }
+      }
       const std::uint32_t carried = kcds::runtime::carry::carried_entity(local_actor);
       static std::uint32_t logged_carried = 0;
       if (carried == it->second.engine_id && logged_carried != id) {
@@ -1237,6 +1290,13 @@ void tick_replicas(const Frame& frame, bool& finished) {
         if (kcd2s::integration::split_talking_field(field, talking, rest)) {
           field = rest;
         }
+        // The owner's expression (Player.setExpression) after the talking word: the same fragment
+        // and tags on the replica's face; none hands it back to the game.
+        std::string face_fragment;
+        std::string face_tags;
+        if (kcd2s::integration::split_face_field(field, face_fragment, face_tags, rest)) {
+          field = rest;
+        }
         if (!kcd2s::integration::split_animation_field(field, shipped, props_field)) {
           props_field = field;
         }
@@ -1250,6 +1310,9 @@ void tick_replicas(const Frame& frame, bool& finished) {
           talking = "neutral";
         }
         kcds::runtime::player_animation::keep_replica_talking(id, entity, talking);
+        kcds::runtime::player_animation::keep_replica_face(
+            id, kcds::runtime::body_state::action_controller(it->second.actor), face_fragment,
+            face_tags);
         replaying_animation = previous_replay;
         // The owner's script clip layer plays the cuffed pose: it moves only the upper body, the
         // legs walk (animation/upper_body.hpp).
@@ -1258,14 +1321,16 @@ void tick_replicas(const Frame& frame, bool& finished) {
             decoded_animation(id, std::get<std::string>(e.fields[local::Animations]));
         // The owner's upper-body request (its field's "U"): the clip moves the upper body
         // only, the legs walk.
-        if (upper_body && layers && (*layers)[kClipLayer].clip >= 0) {
+        const bool layer_clip = layers && (*layers)[kClipLayer].clip >= 0;
+        const bool cuffed_pose = layer_clip && kcds::runtime::player_animation::is_cuff_pose_clip(
+                                                   entity, (*layers)[kClipLayer].clip);
+        if (layer_clip && (upper_body || cuffed_pose)) {
           kcds::runtime::animation::upper_body::keep_legs(entity, kClipLayer);
         }
-        if (layers && (*layers)[kClipLayer].clip >= 0 &&
-            kcds::runtime::player_animation::is_cuff_pose_clip(entity,
-                                                               (*layers)[kClipLayer].clip)) {
-          kcds::runtime::animation::upper_body::keep_legs(entity, kClipLayer);
-        }
+        // Any other clip there moves the whole body, its legs too: the game's feet lock is off
+        // meanwhile (animation/feet_lock.hpp).
+        kcds::runtime::animation::feet_lock::hold_replica(
+            id, layer_clip && !upper_body && !cuffed_pose);
         // The owner's request at a speed of its own or from a start time.
         float mark_speed = 1.0f;
         unsigned mark_layer = 0;

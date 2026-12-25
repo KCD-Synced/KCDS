@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -30,6 +31,12 @@ namespace kcds::runtime::action_hints {
 namespace {
 
 namespace sdk = kcd2s::sdk;
+
+// Hud.setNpcNameRange: the HUD names a person the player looks at only this close (metres), so
+// a name is learnt up close; 0 for the game's own reach. The prompts stay at the game's reach.
+std::atomic<float> npc_name_range{0.0f};
+const void* npc_name_range_owner = nullptr;
+bool (*person_distance)(unsigned entity, float* metres) = nullptr;
 
 // The game control behind each hint key: the superaction's action and action map that are
 // active while the player walks around (Libs/Config/keybindSuperactions.xml). script_action is
@@ -532,7 +539,14 @@ void show(void* self, const std::vector<void*>& game_hints, unsigned flags) {
   // The listener's third argument is the entity the player looks at: the HUD names it in its
   // corner (the movie's SetActionHints, EntityName). An NPC whose name a script hid is passed as
   // none, so no name is drawn; its prompts stay.
-  const unsigned focused = npcs::health::name_shown_of_entity(flags) ? flags : 0;
+  unsigned focused = npcs::health::name_shown_of_entity(flags) ? flags : 0;
+  // A person further than Hud.setNpcNameRange is passed as none as well.
+  const float range = npc_name_range.load();
+  float metres = 0.0f;
+  if (focused && range > 0.0f && person_distance && person_distance(focused, &metres) &&
+      metres > range) {
+    focused = 0;
+  }
   in_listener = true;
   original_listener(self, &list, focused);
   in_listener = false;
@@ -609,6 +623,7 @@ bool install(const Natives& natives, Logger logger) {
   construct_hint = reinterpret_cast<HintConstructor>(natives.hint_constructor);
   assign_string = natives.string_assign;
   menu_open = natives.menu_open;
+  person_distance = natives.person_distance;
   if (!natives.hud_hints_listener || !construct_hint || !assign_string) {
     return false;
   }
@@ -627,7 +642,23 @@ bool install(const Natives& natives, Logger logger) {
 }
 
 bool handle_runtime_message(const sdk::Value& message) {
-  if (kcd2s::integration::script_operation(message) != "actionHints") {
+  const auto operation = kcd2s::integration::script_operation(message);
+  if (operation == "hudNpcNameRange") {
+    const sdk::Value* range = kcd2s::integration::script_field(message, "range");
+    double metres = 0.0;  // null: the game's reach
+    if (range && range->tag() == sdk::Tag::Double) {
+      metres = range->as_double();
+    } else if (range && range->tag() == sdk::Tag::Int) {
+      metres = static_cast<double>(range->as_int());
+    }
+    npc_name_range.store(metres > 0.0 ? static_cast<float>(metres) : 0.0f);
+    if (log_line) {
+      log_line("ACTIONHINT people named within %.2f m (0: the game's reach)",
+               npc_name_range.load());
+    }
+    return true;
+  }
+  if (operation != "actionHints") {
     return false;
   }
   std::vector<Shown> next;
@@ -995,6 +1026,13 @@ void pump(const void* session, const RuntimeSender& send) {
   sdk::Value::Map message{{"op", sdk::Value(std::string("actionHintsShown"))},
                           {"hints", sdk::Value(std::move(hints))}};
   send(sdk::Value(std::move(message)));
+}
+
+void npc_name_range_session(const void* session) {
+  if (session != npc_name_range_owner) {
+    npc_name_range_owner = session;
+    npc_name_range.store(0.0f);
+  }
 }
 
 }  // namespace kcds::runtime::action_hints

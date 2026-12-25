@@ -61,9 +61,11 @@ struct Natives {
   // Takes an entity's body away, so nothing moves it; false when it has none yet.
   bool (*unphysicalize)(std::uint32_t entity) = nullptr;
   // Gives a laid stack's entity a ground model: `model` in place of its own, or, with `model`
-  // empty, `fallback` only when it shows no mesh; then a rigid body of `mass` kilograms. 0 when
-  // the entity is not there yet, 1 when it got a model, 2 when it kept its own.
-  int (*shape)(std::uint32_t entity, const char* model, const char* fallback, float mass) = nullptr;
+  // empty, `fallback` (drawn with `fallback_material` when one is given) only when it shows no
+  // mesh; then a rigid body of `mass` kilograms. 0 when the entity is not there yet, 1 when it got
+  // a model, 2 when it kept its own.
+  int (*shape)(std::uint32_t entity, const char* model, const char* fallback,
+               const char* fallback_material, float mass) = nullptr;
   // The game framework (IGameFramework): its item system (vtable + 208) finds the item an
   // entity lays (+ 168), as the script bind does.
   void* (*framework)() = nullptr;
@@ -80,6 +82,17 @@ struct Natives {
   // its pickable is let through, for the landing to report. An arrow's own item goes into the
   // world this way when it lands, and refused, it vanished where it hit.
   bool (*lands_as_shot)(const void* item) = nullptr;
+  // The entities a minigame of the local player's plays with now (a dice match's dice and cup):
+  // the level items switch leaves them as the game has them, as it does a crafting station's
+  // tools. The game makes every die as an item; hidden, a die thrown in the meantime stayed hidden
+  // for the turn, and the board under the dice went with them as their pile's look.
+  std::vector<std::uint32_t> (*minigame_pieces)() = nullptr;
+  // Whether a carry action of the local player holds an item (carry::holds): the game's carry
+  // reads its item while it runs, and an item taken out from under it crashed the game. Such an
+  // item is not taken away; a laid stack's is handed to the carry (carry::take_over), which takes
+  // it away once the carry is over.
+  bool (*carry_holds)(void* item) = nullptr;
+  void (*carry_take_over)(void* item) = nullptr;
 };
 
 bool install(const Natives& natives, Logger logger);
@@ -174,8 +187,17 @@ inline constexpr const char* kDefaultGroundModel =
 using GroundModels = std::vector<std::pair<std::array<std::uint8_t, 16>, std::string>>;
 void set_ground_models(const GroundModels& models);
 
+// The catalog's ground models of the classes the game lays with no mesh (a shield, dressed from a
+// clothing): what such a stack lies as in place of the item sack, unless the server set one.
+struct GroundDefault {
+  std::string model;
+  std::string material;  // '' for the mesh's own
+};
+
 // { op: 'groundModels', models: [[class GUID, model], ...] } from the client worker: the
-// server's set (set_ground_models). True when it was this module's message. Any thread.
+// server's set (set_ground_models); { op: 'groundDefaults', first, models: [[class GUID, model,
+// material], ...] }: a part of the catalog's (GroundDefault), the first part starting the set
+// again. True when it was this module's message. Any thread.
 bool handle_runtime_message(const kcd2s::sdk::Value& message);
 
 // Where a stack that was not resting came to rest in this client's world: its game

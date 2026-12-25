@@ -150,6 +150,10 @@ void* cup_rest(float place[3], float turn[4]);
 // The entity id of the other player's die at `index` of the throw in the local player's match
 // (their board's dice in the order of the throw), 0 for none.
 std::uint32_t opponent_die(std::size_t index);
+// The pieces of the local player's match in this game by entity id (both players' dice and the
+// table's cup, dice/dice_pieces.hpp), empty with no match: the level items switch leaves them as
+// the game has them.
+std::vector<std::uint32_t> match_pieces();
 // The skeleton of the server's NPC seated against the local player (null: none), and whether a
 // skeleton is it: its clips blend for the other games as the local player's do.
 void set_seated_npc(void* skeleton);

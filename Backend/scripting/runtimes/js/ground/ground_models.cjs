@@ -9,13 +9,21 @@
 // (DEFAULT_MODEL), and a server can name any model for a class: one of the game's meshes, or a
 // resource's own streamed one. The set goes to every player's game (the reserved client event
 // kcds:groundModels): the whole set when its client scripts start, and again on each change.
+//
+// A shield has no model of its own in the tables (it is dressed from a clothing), so the game laid
+// it with no mesh and every player's game showed the sack. The catalog's model and material for
+// those classes go to each player's game once, when its client scripts start, in parts
+// (kcds:groundDefaults); the server's own models come first.
 
-const { lookupItemClass } = require('../inventory/catalog.cjs');
+const { dressedGroundModels, lookupItemClass } = require('../inventory/catalog.cjs');
 
 // The game's item sack, as each player's game lays a class without a model of its own
 // (Client/runtime/ground/ground_items.hpp kDefaultGroundModel).
 const DEFAULT_MODEL = 'objects/manmade/common_furniture/sacks/sack_items/sack_items.cgf';
 const EVENT = 'kcds:groundModels';
+const DEFAULTS_EVENT = 'kcds:groundDefaults';
+// Classes per kcds:groundDefaults part: a part stays well under a message's size.
+const DEFAULTS_PER_PART = 100;
 const MAX_MODEL_LENGTH = 256;
 const MAX_MODELS = 4096;
 const MODEL_FILE = /\.(cgf|cga)$/i;
@@ -70,7 +78,8 @@ class GroundModels {
     return true;
   }
 
-  // The model a class's stacks lie as: the server's, else its own, else the item sack.
+  // The model a class's stacks lie as: the server's, else its own (a shield's: its clothing's),
+  // else the item sack.
   modelOf(itemClass) {
     return this.models.get(itemClass.id) ?? (itemClass.model || DEFAULT_MODEL);
   }
@@ -79,8 +88,28 @@ class GroundModels {
     return { models: [...this.models.entries()] };
   }
 
-  // A player's client scripts started (again): the whole set, when there is any.
+  // The catalog's models of the classes the game lays with no mesh, as the parts of
+  // kcds:groundDefaults: { first, models: [[GUID, model, material], ...] }.
+  defaultParts() {
+    if (!this.parts) {
+      const all = dressedGroundModels();
+      this.parts = [];
+      for (let start = 0; start < all.length; start += DEFAULTS_PER_PART) {
+        this.parts.push({
+          first: start === 0,
+          models: all.slice(start, start + DEFAULTS_PER_PART),
+        });
+      }
+    }
+    return this.parts;
+  }
+
+  // A player's client scripts started (again): the catalog's models, then the server's set, when
+  // there is any.
   sendTo(player) {
+    for (const part of this.defaultParts()) {
+      this.host.emitToPlayerClient(player.id, DEFAULTS_EVENT, part);
+    }
     if (this.models.size > 0) {
       this.host.emitToPlayerClient(player.id, EVENT, this.payload());
     }

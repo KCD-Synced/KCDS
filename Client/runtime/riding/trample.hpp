@@ -48,11 +48,16 @@ enum class PhysicsProfile : std::uint8_t {
   Sleep = 3,
 };
 bool set_physics_profile(void* actor, PhysicsProfile profile);
+// The actor's physicalization profile, as GetPhysicalizationProfile reads it; -1 without its
+// physics controller.
+int physics_profile(void* actor);
 
-// The ragdoll pose: one articulated part's transform is this many bytes.
+// The ragdoll pose (ragdoll_pose.hpp): one articulated part's transform is this many bytes.
+// `by_part_id`: each part goes with its id, for a receiver whose body may hold its parts in
+// another order (a dead NPC's pose); without, the parts go in order (a player's, every state).
 inline constexpr std::size_t kPartTransformSize = 28;
 void* articulated_physics(void* entity);
-std::string capture_ragdoll_pose(void* entity);
+std::string capture_ragdoll_pose(void* entity, bool by_part_id = false);
 bool valid_ragdoll_pose(const std::string& pose);
 unsigned apply_ragdoll_pose(void* entity, const std::string& pose);
 

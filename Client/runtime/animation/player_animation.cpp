@@ -2,6 +2,7 @@
 
 #include "paired_start.hpp"
 #include "tag_groups.hpp"
+#include "../camera/script_pitch.hpp"
 
 #include <algorithm>
 #include <array>
@@ -323,8 +324,18 @@ constexpr auto kNoClipGrace = std::chrono::milliseconds(150);
 // The face's expression (Player.setExpression): an action of its own on the
 // face's scope, beside the running request, held until the next expression or "".
 std::optional<Running> face;
-// The NPCs' expressions on the bodies simulated here (face_on_body), by their network ids.
+// The NPCs' expressions on the bodies simulated here (face_on_body), by their network ids; the
+// replicas' expressions too (keep_replica_face), by their owners' network ids.
 std::unordered_map<std::uint32_t, Running> body_faces;
+// The expression a replica's owner holds, as its field last named it, and the controller it was
+// queued on (a new body is given it again); `held` false when the body has no such fragment.
+struct ReplicaFace {
+  std::string fragment;
+  std::string tags;
+  void* controller = nullptr;
+  bool held = false;
+};
+std::unordered_map<std::uint32_t, ReplicaFace> replica_faces;
 // While the local body starts a shipped clip: the client's animation sync leaves that start out.
 bool starting_shipped = false;
 
@@ -1769,6 +1780,65 @@ bool face_on_body(std::uint32_t body, void* controller, const std::string& fragm
   return true;
 }
 
+void keep_replica_face(std::uint32_t holder, void* controller, const std::string& fragment,
+                       const std::string& tags) {
+  const auto found = replica_faces.find(holder);
+  if (fragment.empty() || !controller) {
+    if (found != replica_faces.end()) {
+      // The same body: its expression stops and the game's own face comes back. Another body
+      // (or none) took the action's controller with it.
+      if (controller && found->second.controller == controller) {
+        face_on_body(holder, controller, std::string(), std::string());
+      } else {
+        forget_replica_face(holder);
+        return;
+      }
+      if (natives.log) {
+        natives.log("ANIMATION replica %u face stopped", holder);
+      }
+      replica_faces.erase(found);
+    }
+    return;
+  }
+  if (found != replica_faces.end() && found->second.fragment == fragment &&
+      found->second.tags == tags && found->second.controller == controller) {
+    return;
+  }
+  // Not tried again every frame: a body without the fragment keeps its own face until the owner
+  // names another expression or the body changes.
+  const bool held = face_on_body(holder, controller, fragment, tags);
+  if (natives.log) {
+    natives.log("ANIMATION replica %u face %s tags '%s' %s", holder, fragment.c_str(), tags.c_str(),
+                held ? "held" : "refused (no such fragment)");
+  }
+  replica_faces[holder] = ReplicaFace{fragment, tags, controller, held};
+}
+
+void forget_replica_face(std::uint32_t holder) {
+  replica_faces.erase(holder);
+  const auto face_held = body_faces.find(holder);
+  if (face_held != body_faces.end()) {
+    unwatch(face_held->second.action);
+    body_faces.erase(face_held);
+  }
+}
+
+bool replica_face_held(std::uint32_t holder) {
+  const auto found = replica_faces.find(holder);
+  return found != replica_faces.end() && found->second.held;
+}
+
+bool expression(std::string& fragment, std::string& tags) {
+  if (!face) {
+    fragment.clear();
+    tags.clear();
+    return false;
+  }
+  fragment = face->order.fragment;
+  tags = face->order.tags;
+  return true;
+}
+
 void forget_body(std::uint32_t body) {
   const auto face_held = body_faces.find(body);
   if (face_held != body_faces.end()) {
@@ -1815,6 +1885,8 @@ void reset() {
     unwatch(expression.action);
   }
   body_faces.clear();
+  // The replicas' expressions with them: their owners' fields give them again to the new bodies.
+  replica_faces.clear();
   // The NPCs' bodies went with the world.
   for (const auto& [body, request] : bodies) {
     unwatch(request.action);
@@ -1906,6 +1978,19 @@ void forget_replica_speed(std::uint32_t holder) {
 
 bool upper_body_running() {
   return running && running->order.upper_body;
+}
+
+bool plays_on_body_running() {
+  if (!running) {
+    return false;
+  }
+  const AnimationOrder& order = running->order;
+  return kcds::runtime::camera::script_pitch::plays_on_body(!order.fragment.empty(),
+                                                            !order.clip.empty(), order.restore);
+}
+
+bool full_body_clip_running() {
+  return running && running->clip >= 0 && !running->order.upper_body;
 }
 
 bool no_gravity_running() {

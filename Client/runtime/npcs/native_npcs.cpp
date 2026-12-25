@@ -41,8 +41,11 @@
 #include "../replicas/removal_guard.hpp"
 #include "../replicas/remote.hpp"
 #include "../riding/native_horses.hpp"
+#include "../riding/ragdoll_pose.hpp"
+#include "dead_body.hpp"
 #include "../riding/trample.hpp"
 #include "../world/navmesh_holes.hpp"
+#include "../world/navmesh_paths.hpp"
 #include "MinHook.h"
 #include "kcd2s/bridge/sigscan.hpp"
 #include "kcd2s/integration/animation_props.hpp"
@@ -1049,6 +1052,98 @@ bool order_holds_brain(const kcds::runtime::npcs::walk::Order& order) {
          order.kind == "patrol";
 }
 
+// Where the order's walk goes now: the end of the leg walked when KCDS planned its way, else its
+// goal.
+core::Vec3 walk_target(const NativeNpc& npc) {
+  if (npc.route_at < npc.route.size()) {
+    const auto& leg = npc.route[npc.route_at];
+    return core::Vec3{leg.x, leg.y, leg.z};
+  }
+  return npc.walk_goal;
+}
+
+// The body walks on to the next leg of its route, from where it stands. False when the game
+// refused the walk (the route is then left as it was) or no leg is left.
+bool walk_next_leg(core::EntityId id, NativeNpc& npc, void* entity) {
+  namespace walk = kcds::runtime::npcs::walk;
+  if (npc.route_at + 1 >= npc.route.size()) {
+    return false;
+  }
+  const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+  const float from[3] = {tm[3], tm[7], tm[11]};
+  const auto& leg = npc.route[npc.route_at + 1];
+  const float to[3] = {leg.x, leg.y, leg.z};
+  if (!walk::walk_to(entity, id, npc.order.sequence, from, to, npc.order.speed)) {
+    return false;
+  }
+  ++npc.route_at;
+  return true;
+}
+
+// A moveTo's way planned on the navmesh (npc_route.hpp): its legs into npc.route, and
+// npc.route_short when it ends short of the goal (the walk then ends blocked at its end). False
+// when no way leads from where the body stands (it stays, the walk ends blocked); true with the
+// route left empty when the navmesh is not known here (no navmesh, the body off it): the game's
+// movement then plans the whole walk, as before.
+bool plan_route(core::EntityId id, NativeNpc& npc, const float from[3], const float goal[3]) {
+  namespace paths = kcds::runtime::world::navmesh_paths;
+  namespace route = kcds::runtime::npcs::route;
+  npc.route.clear();
+  npc.route_at = 0;
+  npc.route_short = false;
+  const auto search_began = std::chrono::steady_clock::now();
+  const paths::Path path = paths::find(from, goal);
+  const double search_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - search_began)
+          .count();
+  if (path.status == paths::Path::Status::NoNavmesh ||
+      path.status == paths::Path::Status::StartOff) {
+    log("NPC order npc=%u moveTo: no navmesh known under the body (status %d), the game plans it",
+        id, int(path.status));
+    return true;
+  }
+  route::Planned planned;
+  planned.reaches = path.reaches;
+  planned.complete = path.complete;
+  for (std::size_t at = 0; at + 2 < path.points.size(); at += 3) {
+    planned.points.push_back(
+        route::Point{path.points[at], path.points[at + 1], path.points[at + 2]});
+  }
+  const route::Point target{goal[0], goal[1], goal[2]};
+  const float length = route::length_of(planned.points);
+  const float end_gap =
+      planned.points.empty()
+          ? route::ground_distance(route::Point{from[0], from[1], from[2]}, target)
+          : route::ground_distance(planned.points.back(), target);
+  const route::Plan plan = path.status == paths::Path::Status::Found
+                               ? route::plan_of(planned, target, npc.order.radius)
+                               : route::Plan::Stay;
+  if (plan == route::Plan::Stay) {
+    log("NPC order npc=%u moveTo to (%.2f %.2f %.2f) from (%.2f %.2f %.2f): no way leads there "
+        "(status %d, %zu corner(s), %.1f m, ends %.1f m from it, reaches=%d complete=%d, %d "
+        "nodes searched in %.1f ms, flags 0x%02x); stays, reported blocked",
+        id, goal[0], goal[1], goal[2], from[0], from[1], from[2], int(path.status),
+        planned.points.size(), length, end_gap, int(planned.reaches), int(planned.complete),
+        path.iterations, search_ms, unsigned(path.detail));
+    return false;
+  }
+  npc.route = route::legs_of(planned.points);
+  npc.route_at = route::first_leg(npc.route, route::Point{from[0], from[1], from[2]},
+                                  route::handover_for(npc.order.speed));
+  npc.route_short = plan == route::Plan::Short;
+  log("NPC order npc=%u moveTo: way of %zu corner(s), %.1f m, in %zu leg(s), %d nodes searched in "
+      "%.1f ms%s",
+      id, planned.points.size(), length, npc.route.size(), path.iterations, search_ms,
+      npc.route_short ? ", ends short of the goal (blocked there)" : "");
+  if (npc.route_short) {
+    log("NPC order npc=%u moveTo to (%.2f %.2f %.2f): the way ends %.1f m from it (reaches=%d "
+        "complete=%d, flags 0x%02x)",
+        id, goal[0], goal[1], goal[2], end_gap, int(planned.reaches), int(planned.complete),
+        unsigned(path.detail));
+  }
+  return true;
+}
+
 // Carries out the resource's order on the simulator's body (npc.hpp NpcIntent): a moveTo walks
 // it there on the game's navmesh, any other order stops its walk. The orders the body does not
 // carry out yet (patrol, follow, flee, lookAt, attack) are logged.
@@ -1067,6 +1162,9 @@ void apply_npc_intent(core::EntityId id, NativeNpc& npc, void* entity, const std
   npc.gliding = false;
   npc.walk_goal_set = false;
   npc.detouring = false;
+  npc.route.clear();
+  npc.route_at = 0;
+  npc.route_short = false;
   npc.order = walk::Order{};
   npc.following = false;
   npc.caught_up = false;
@@ -1150,7 +1248,19 @@ void apply_npc_intent(core::EntityId id, NativeNpc& npc, void* entity, const std
   npc.detouring = false;
   npc.walk_started_at = -1.0;
   npc.stall_since = -1.0;
-  const bool started = move_body(id, npc, entity, from, destination, order.speed);
+  if (order.kind == "moveTo" && !npc.kinematic && !plan_route(id, npc, from, destination)) {
+    walk::stop(entity);
+    npc.walk_goal_set = false;
+    send_npc_intent_done(id, npc.epoch, order.sequence, integration::kNpcIntentBlocked);
+    return;
+  }
+  float first[3] = {destination[0], destination[1], destination[2]};
+  if (npc.route_at < npc.route.size()) {
+    first[0] = npc.route[npc.route_at].x;
+    first[1] = npc.route[npc.route_at].y;
+    first[2] = npc.route[npc.route_at].z;
+  }
+  const bool started = move_body(id, npc, entity, from, first, order.speed);
   const char* how = npc.kinematic ? "glides" : "walks";
   log("NPC order npc=%u %s to (%.2f %.2f %.2f) speed=%d %s", id, order.kind.c_str(), destination[0],
       destination[1], destination[2], order.speed, started ? how : "refused by the game");
@@ -1691,8 +1801,9 @@ void tick_npc_avoid(const Entities& entities, core::EntityId id, NativeNpc& npc,
   }
   const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
   const float here[3] = {tm[3], tm[7], tm[11]};
-  const float gx = npc.walk_goal.x - here[0];
-  const float gy = npc.walk_goal.y - here[1];
+  const core::Vec3 target = walk_target(npc);
+  const float gx = target.x - here[0];
+  const float gy = target.y - here[1];
   const float left = std::sqrt(gx * gx + gy * gy);
   if (left < 1.0f) {
     return;
@@ -1740,6 +1851,22 @@ void tick_npc_avoid(const Entities& entities, core::EntityId id, NativeNpc& npc,
     }
     return;
   }
+}
+
+// A moveTo walked leg by leg (npc_route.hpp): near the end of its leg the body is given the next,
+// so it walks on without stopping; the last leg's end is reported as the game reports it.
+void tick_npc_route(core::EntityId id, NativeNpc& npc, void* entity) {
+  namespace route = kcds::runtime::npcs::route;
+  if (npc.order.kind != "moveTo" || !npc.walk_goal_set || npc.kinematic || npc.detouring ||
+      !npc.authority || npc.route.empty()) {
+    return;
+  }
+  const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+  if (!route::hand_over(npc.route, npc.route_at, route::Point{tm[3], tm[7], tm[11]},
+                        route::handover_for(npc.order.speed))) {
+    return;
+  }
+  walk_next_leg(id, npc, entity);
 }
 
 // A follow on the simulator's body: twice a second, while the target is farther than `radius`,
@@ -2357,8 +2484,25 @@ void report_finished_walks(void* entity_system, double now) {
       if (void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr) {
         const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
         const float from[3] = {tm[3], tm[7], tm[11]};
-        const float goal[3] = {npc.walk_goal.x, npc.walk_goal.y, npc.walk_goal.z};
+        const core::Vec3 target = walk_target(npc);
+        const float goal[3] = {target.x, target.y, target.z};
         if (walk::walk_to(entity, done.npc, done.sequence, from, goal, npc.order.speed)) {
+          continue;
+        }
+      }
+    }
+    // A leg of a planned route ended at its end: on to the next (tick_npc_route). Only when the
+    // body stands at the end of the leg it walks now: the end of one already handed over does not
+    // skip the next.
+    if (done.status == walk::kWalkReached && npc.order.kind == "moveTo" &&
+        npc.order.sequence == done.sequence && npc.route_at + 1 < npc.route.size()) {
+      if (void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr) {
+        namespace route = kcds::runtime::npcs::route;
+        const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+        const bool at_leg_end =
+            route::ground_distance(route::Point{tm[3], tm[7], tm[11]}, npc.route[npc.route_at]) <=
+            route::handover_for(npc.order.speed) + route::kLegEndSlack;
+        if (!at_leg_end || walk_next_leg(done.npc, npc, entity)) {
           continue;
         }
       }
@@ -2369,9 +2513,16 @@ void report_finished_walks(void* entity_system, double now) {
       npc.fight_walking = false;
       continue;
     }
-    const auto status = done.status == walk::kWalkReached  ? integration::kNpcIntentReached
-                        : done.status == walk::kWalkNoPath ? integration::kNpcIntentFailed
-                                                           : integration::kNpcIntentBlocked;
+    auto status = done.status == walk::kWalkReached  ? integration::kNpcIntentReached
+                  : done.status == walk::kWalkNoPath ? integration::kNpcIntentFailed
+                                                     : integration::kNpcIntentBlocked;
+    // A planned way that ends short of the goal: at its end the walk is blocked, not arrived.
+    if (status == integration::kNpcIntentReached && npc.route_short && npc.order.kind == "moveTo" &&
+        npc.order.sequence == done.sequence) {
+      status = integration::kNpcIntentBlocked;
+      log("NPC walk npc=%u order=%u: at the end of its way, short of the goal: blocked", done.npc,
+          done.sequence);
+    }
     send_npc_intent_done(done.npc, npc.epoch, done.sequence, status);
   }
 }
@@ -2499,8 +2650,38 @@ void keep_npc_dead(core::EntityId id, NativeNpc& npc) {
 // its body lies once it lies still (NPC_POSE), and every replica lays its own ragdoll out that way.
 // Each game's ragdoll falls on its own (a replica's from the ragdoll profile keep_npc_dead gives
 // it), so the bodies lay in different poses, one face down and one on its back (kit).
+// The pose names each part by its id (trample.hpp capture_ragdoll_pose): a replica's ragdoll is
+// made another way than the simulator's (the profile above, the game's own death there), and
+// nothing makes the two hold their parts in the same order; each part is set on the joint it
+// belongs to.
 constexpr double kNpcPoseAfterSeconds = 3.0;
 constexpr double kNpcPoseGiveUpSeconds = 10.0;
+
+// The body laid out as the reported pose (NPC_POSE): placed where the simulator's lay, each
+// ragdoll part on its joint. Waits (returns false, logs nothing) until the body is a ragdoll.
+bool lay_out_reported_pose(core::EntityId id, NativeNpc& npc, void* entity,
+                           const std::string& reported, double now) {
+  float header[7] = {};
+  std::memcpy(header, reported.data(), sizeof(header));
+  const std::string parts = reported.substr(integration::kNpcPoseHeader);
+  if (!valid_ragdoll_pose(parts) || !articulated_physics(entity)) {
+    return false;
+  }
+  set_transform(entity, core::Vec3{header[0], header[1], header[2]},
+                core::Quat{header[3], header[4], header[5], header[6]}, 0);
+  const unsigned laid = apply_ragdoll_pose(entity, parts);
+  if (laid) {
+    npc.pose_applied = reported;
+    npc.pose_check_at = now + kcds::runtime::npcs::dead_body::kCheckAfterSeconds;
+  }
+  log("NPC pose laid out npc=%u parts=%u of %u (%s) authority=%u", id, laid,
+      kcds::runtime::ragdoll_pose::part_count(parts),
+      kcds::runtime::ragdoll_pose::form_of(parts) == kcds::runtime::ragdoll_pose::Form::ById
+          ? "by part id"
+          : "by order",
+      unsigned(npc.authority));
+  return laid != 0;
+}
 
 void lay_npc_body(core::EntityId id, NativeNpc& npc, void* entity, const std::string& reported,
                   double now) {
@@ -2510,12 +2691,31 @@ void lay_npc_body(core::EntityId id, NativeNpc& npc, void* entity, const std::st
   if (npc.died_at < 0) {
     npc.died_at = now;
   }
+  // Being made a ragdoll anew (lay_dead_body_out_again): the pose waits for the new ragdoll.
+  if (npc.ragdoll_next || now < npc.lay_out_at) {
+    return;
+  }
   if (npc.authority) {
+    // Once a pose is reported the simulator's body lies in it too: a body made here after the
+    // death, one this game took over, or one that came back (dead_body.hpp) no longer lies as
+    // the body that sent it did, and capturing it anew would send another fall to everyone.
+    using kcds::runtime::npcs::dead_body::SimulatorPose;
+    const auto step = kcds::runtime::npcs::dead_body::simulator_pose(
+        integration::valid_npc_pose(reported), reported == npc.pose_applied);
+    if (step == SimulatorPose::Keep) {
+      return;
+    }
+    if (step == SimulatorPose::LayOut) {
+      if (lay_out_reported_pose(id, npc, entity, reported, now)) {
+        npc.pose_sent = true;
+      }
+      return;
+    }
     const double lying = now - npc.died_at;
     if (npc.pose_sent || lying < kNpcPoseAfterSeconds || lying > kNpcPoseGiveUpSeconds) {
       return;
     }
-    const std::string parts = capture_ragdoll_pose(entity);
+    const std::string parts = capture_ragdoll_pose(entity, true);
     const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
     if (!valid_ragdoll_pose(parts) || !tm) {
       return;
@@ -2530,25 +2730,115 @@ void lay_npc_body(core::EntityId id, NativeNpc& npc, void* entity, const std::st
       sent = client->peer().send_npc_pose(id, pose);
     }
     npc.pose_sent = sent;
+    if (sent) {
+      // Its body lies so already: the pose coming back from the server is not laid out again.
+      npc.pose_applied = pose;
+    }
     log("NPC pose sent npc=%u bytes=%zu sent=%u", id, pose.size(), unsigned(sent));
     return;
   }
   if (reported == npc.pose_applied || !integration::valid_npc_pose(reported)) {
     return;
   }
-  float header[7] = {};
-  std::memcpy(header, reported.data(), sizeof(header));
-  const std::string parts = reported.substr(integration::kNpcPoseHeader);
-  if (!valid_ragdoll_pose(parts) || !articulated_physics(entity)) {
+  lay_out_reported_pose(id, npc, entity, reported, now);
+}
+
+// A dead NPC's body that came back (dead_body.hpp) is a ragdoll again, on the simulator as on a
+// replica: its new character stands in its default pose. It is given the "alive" profile (the
+// actor stops counting as a ragdoll, which kept the game from making the new character one), and
+// on the next tick "ragdoll". The reported pose is laid out on the new ragdoll (lay_npc_body, the
+// pose laid out last forgotten) a moment after.
+void lay_dead_body_out_again(core::EntityId id, NativeNpc& npc, void* entity, bool hidden,
+                             double now) {
+  namespace dead_body = kcds::runtime::npcs::dead_body;
+  const auto step = dead_body::lay_out_step(
+      npc.ragdoll_next, npc.lay_out_again,
+      dead_body::can_lay_out_again(entity != nullptr, npc.actor != nullptr, hidden));
+  if (step == dead_body::LayOutStep::None) {
     return;
   }
-  set_transform(entity, core::Vec3{header[0], header[1], header[2]},
-                core::Quat{header[3], header[4], header[5], header[6]}, 0);
-  const unsigned laid = apply_ragdoll_pose(entity, parts);
-  if (laid) {
-    npc.pose_applied = reported;
+  const std::uint8_t before = kcds::runtime::body_state::read_physics(npc.actor).profile;
+  npc.pose_applied.clear();
+  npc.pose_check_at = -1;
+  if (step == dead_body::LayOutStep::Unragdoll) {
+    npc.lay_out_again = false;
+    ++npc.lay_out_attempts;
+    const bool asked = set_physics_profile(npc.actor, PhysicsProfile::Alive);
+    npc.ragdoll_next = true;
+    log("NPC dead npc=%u laid out again after its body came back authority=%u attempt=%u: "
+        "alive first, profile %u -> %u (set=%u)",
+        id, unsigned(npc.authority), npc.lay_out_attempts, unsigned(before),
+        unsigned(kcds::runtime::body_state::read_physics(npc.actor).profile), unsigned(asked));
+    return;
   }
-  log("NPC pose laid out npc=%u parts=%u", id, laid);
+  npc.ragdoll_next = false;
+  const bool asked = set_physics_profile(npc.actor, PhysicsProfile::Ragdoll);
+  npc.lay_out_at = now + dead_body::kLayOutDelaySeconds;
+  log("NPC dead npc=%u made a ragdoll again authority=%u attempt=%u: profile %u -> %u (set=%u) "
+      "articulated=%u",
+      id, unsigned(npc.authority), npc.lay_out_attempts, unsigned(before),
+      unsigned(kcds::runtime::body_state::read_physics(npc.actor).profile), unsigned(asked),
+      unsigned(articulated_physics(entity) != nullptr));
+}
+
+// A second after a dead body's pose was laid out: whether its physics parts still lie as laid out
+// and whether its skeleton follows them (each part's joint, by the part's id, against the part
+// placed in the world with the body). A skeleton far from its parts is a body that is not its
+// ragdoll (it stands while its physics lies): it is made a ragdoll again, a few times at most.
+void check_dead_body_pose(core::EntityId id, NativeNpc& npc, void* entity, bool hidden,
+                          double now) {
+  namespace dead_body = kcds::runtime::npcs::dead_body;
+  namespace rp = kcds::runtime::ragdoll_pose;
+  if (npc.pose_check_at < 0 || now < npc.pose_check_at) {
+    return;
+  }
+  npc.pose_check_at = -1;
+  if (!entity || hidden || npc.pose_applied.size() <= integration::kNpcPoseHeader) {
+    return;
+  }
+  const std::string laid = npc.pose_applied.substr(integration::kNpcPoseHeader);
+  const std::string read = capture_ragdoll_pose(entity, true);
+  const float moved = dead_body::largest_part_move(laid, read);
+  const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+  float joints_max = -1.0f;
+  float joints_sum = 0.0f;
+  unsigned joints = 0;
+  const unsigned parts = rp::part_count(read);
+  for (unsigned i = 0; tm && i < parts; ++i) {
+    rp::Part part;
+    if (!rp::part_at(read, i, part)) {
+      break;
+    }
+    float local[3] = {};
+    std::memcpy(local, part.transform, sizeof(local));
+    const float world[3] = {
+        tm[0] * local[0] + tm[1] * local[1] + tm[2] * local[2] + tm[3],
+        tm[4] * local[0] + tm[5] * local[1] + tm[6] * local[2] + tm[7],
+        tm[8] * local[0] + tm[9] * local[1] + tm[10] * local[2] + tm[11],
+    };
+    float joint[3] = {};
+    float turn[4] = {};
+    if (!kcds::runtime::props::entity::joint_pose_by_id(entity, part.key, joint, turn)) {
+      continue;
+    }
+    const float d = std::sqrt((joint[0] - world[0]) * (joint[0] - world[0]) +
+                              (joint[1] - world[1]) * (joint[1] - world[1]) +
+                              (joint[2] - world[2]) * (joint[2] - world[2]));
+    joints_max = d > joints_max ? d : joints_max;
+    joints_sum += d;
+    ++joints;
+  }
+  const bool again = dead_body::lay_out_once_more(joints_max, npc.lay_out_attempts);
+  log("NPC dead pose check npc=%u authority=%u profile=%u parts=%u moved=%.2f m; skeleton "
+      "joints=%u from their parts max=%.2f m mean=%.2f m -> %s",
+      id, unsigned(npc.authority),
+      unsigned(kcds::runtime::body_state::read_physics(npc.actor).profile), parts, moved, joints,
+      joints_max, joints ? joints_sum / float(joints) : -1.0f,
+      again ? "not its ragdoll, made one again"
+            : (joints_max > dead_body::kSkeletonFollowsMetres ? "not its ragdoll, left" : "lies"));
+  if (again) {
+    npc.lay_out_again = true;
+  }
 }
 
 // The living NPCs with a body here, for npc_bodies().
@@ -2843,7 +3133,13 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       }
     }
     const auto visibility = sync_body_visibility(id, npc, entity, screen_open, now);
+    void* const skeleton_before = npc.skeleton;
     refresh_skeleton(id, npc, entity);
+    if (kcds::runtime::npcs::dead_body::came_back(npc.killed, skeleton_before, npc.skeleton,
+                                                  visibility.restored_visible)) {
+      npc.lay_out_again = true;
+      npc.lay_out_attempts = 0;
+    }
     if (visibility.restored_visible) {
       reset_restored_body_animation(id, npc);
     }
@@ -2878,10 +3174,12 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         kcds::runtime::appearance::outfit::apply(id, npc.actor, entity, outfit);
       }
       keep_npc_dead(id, npc);
+      lay_dead_body_out_again(id, npc, entity, visibility.body_hidden, now);
       if (e.fields.size() > integration::NpcRagdollPose) {
         lay_npc_body(id, npc, entity, std::get<std::string>(e.fields[integration::NpcRagdollPose]),
                      now);
       }
+      check_dead_body_pose(id, npc, entity, visibility.body_hidden, now);
       continue;
     }
     kcds::runtime::npcs::health::show_health(npc.soul, health);
@@ -3054,6 +3352,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       if (entity && alive) {
         tick_npc_follow(entities, id, npc, entity, now);
         tick_npc_avoid(entities, id, npc, entity, now);
+        tick_npc_route(id, npc, entity);
         tick_npc_stall(id, npc, entity, now);
         tick_npc_glide(id, npc, entity, now);
         if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
@@ -3131,15 +3430,18 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         // The game lets go of the seat and takes it again between the parts of what the NPC
         // does on it, and the head rises as it gestures: both held for kSeatGraceSeconds, or the
         // replica stood up and sat down again every few seconds.
-        const bool holds_now = kcds::runtime::seats::holds_seat(npc.engine_id);
+        // An animal is never seated: the smart objects it uses (a dog's lying place, its
+        // marking spot) are no seats, its head is always lower than a sitting person's, and a
+        // seated replica's physics is switched off (seats/seat_collisions.hpp).
+        const bool holds_now = !animal && kcds::runtime::seats::holds_seat(npc.engine_id);
         if (holds_now) {
           npc.seat_held_at = now;
         }
         const bool uses_seat =
             holds_now || (npc.seat_held_at > 0 && now - npc.seat_held_at < kSeatGraceSeconds);
-        const bool seated_at_dice =
-            (kcds::runtime::dice::seated_npc(npc.skeleton) && kcds::runtime::dice::at_table()) ||
-            uses_seat;
+        const bool seated_at_dice = (!animal && kcds::runtime::dice::seated_npc(npc.skeleton) &&
+                                     kcds::runtime::dice::at_table()) ||
+                                    uses_seat;
         // Sitting on it, not standing at it (a workbench): the head is low above the feet when it
         // sits down, and it stays sitting while it keeps the seat.
         const bool sitting = uses_seat && (npc.sitting_sent || head_low(entity, here));
@@ -3253,13 +3555,14 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     // A seated NPC's replica does not stand on its chair: its capsule pushed it 45 cm up, and the
     // follow below pulled it down again, every few frames.
     if (state_valid) {
-      const bool seated = (state.motion_flags & integration::kBodySeated) != 0;
+      // An animal's replica takes neither (see the simulator's side above).
+      const bool seated = !animal && (state.motion_flags & integration::kBodySeated) != 0;
       kcds::runtime::seats::collisions::keep(id, npc.engine_id, seated, false);
       // The simulator's body sits on a seat of the level (a bench, a chair): the replica holds the
       // game's "sitting" stance, as the seat holds it on the simulator's body. Without it the
       // replica's own locomotion stood its legs up in front of the bench while its upper body
       // played the sitting clips.
-      const bool sitting = (state.motion_flags & integration::kBodySitting) != 0;
+      const bool sitting = !animal && (state.motion_flags & integration::kBodySitting) != 0;
       if (sitting != npc.sitting_held && npc.actor) {
         void* controller = kcds::runtime::body_state::action_controller(npc.actor);
         if (kcds::runtime::player_animation::hold_global_tag(controller, "sitting", sitting)) {

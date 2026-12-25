@@ -13,6 +13,7 @@
 #include "MinHook.h"
 #include "kcd2s/bridge/sigscan.hpp"
 #include "../props/prop_entity.hpp"
+#include "dice_pieces.hpp"
 
 namespace kcds::runtime::dice {
 namespace {
@@ -1489,6 +1490,21 @@ std::uint32_t opponent_die(std::size_t index) {
 
 bool own_turn_now() {
   return current && current->minigame && own_state(*current);
+}
+
+std::vector<std::uint32_t> match_pieces() {
+  // The cup's entity id (C_Dice + 856, as cup_rest reads it).
+  constexpr std::size_t kCup = 856;
+  if (!current || !minigame_runs(*current)) {
+    return {};
+  }
+  void* context = context_of(*current);
+  if (!context) {
+    return {};
+  }
+  return match_pieces(board_dice(*current, local_player(context)),
+                      board_dice(*current, opponent_player(context)),
+                      read<std::uint32_t>(current->minigame, kCup));
 }
 
 void* cup_rest(float place[3], float turn[4]) {

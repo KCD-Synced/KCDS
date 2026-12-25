@@ -202,6 +202,7 @@ class BrowserResourceRuntime {
       send,
       screenSize: () => this.web.screen,
       ask: (request) => this.sync.call(request) ?? null,
+      shipImage: (resource, path) => this.nativeUI.shipTexture(resource, path),
       emit: (name, args) =>
         this.services.emit('shared', name, args).catch((error) => log('host', String(error))),
     });

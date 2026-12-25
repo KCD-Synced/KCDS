@@ -986,6 +986,9 @@ class Server {
   bool set_npc_interactable(EntityId npc, bool interactable);
   // Whether the HUD names the NPC when a player looks at it (npc.hpp NpcNameShown).
   bool set_npc_name_shown(EntityId npc, bool shown);
+  // The rope tying the NPC to a point in the world (npc.hpp NpcTether): a lead_rope.hpp Tether
+  // field's text, "" for none; false for an unknown NPC or a text that does not fit.
+  bool set_npc_tether(EntityId npc, const std::string& tether);
   // Whether the HUD names the NPC by its name or by its soul's (npc.hpp NpcNameInHud).
   bool set_npc_name_in_hud(EntityId npc, bool named);
   // The level's own person the NPC is (npc.hpp NpcLevelGuid); false for a malformed GUID.

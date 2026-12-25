@@ -438,6 +438,81 @@ inline bool split_talking_field(const std::string& field, std::string& style, st
   return true;
 }
 
+// The field with the owner's facial expression (Player.setExpression) in front of it, as the word
+// "E<fragment>" or "E<fragment>|<tags>"; the field alone without an expression (""). The face clips
+// are not in the clip sync, so every other client plays the same fragment on the replica's face.
+// A fragment with a bar or text the server would not send is left out.
+inline std::string face_field(const std::string& fragment, const std::string& tags,
+                              const std::string& field) {
+  if (fragment.empty() || fragment.find('|') != std::string::npos ||
+      !animation_detail::text_valid(fragment, kAnimationFragmentMax) ||
+      !animation_detail::text_valid(tags, kAnimationTagsMax)) {
+    return field;
+  }
+  std::string word = "E" + fragment;
+  if (!tags.empty()) {
+    word += "|" + tags;
+  }
+  return field.empty() ? word : word + " " + field;
+}
+
+// Takes the expression word off a field: its fragment and tags ("" without one) and the rest;
+// false for an expression word face_field does not write.
+inline bool split_face_field(const std::string& field, std::string& fragment, std::string& tags,
+                             std::string& rest) {
+  fragment.clear();
+  tags.clear();
+  rest = field;
+  if (field.empty() || field[0] != 'E') {
+    return true;
+  }
+  const std::size_t space = field.find(' ');
+  if (space != std::string::npos && space + 1 == field.size()) {
+    return false;
+  }
+  const std::string word = field.substr(1, space == std::string::npos ? space : space - 1);
+  const std::size_t bar = word.find('|');
+  const std::string named = word.substr(0, bar);
+  const std::string given = bar == std::string::npos ? std::string() : word.substr(bar + 1);
+  if (named.empty() || (bar != std::string::npos && given.empty()) ||
+      !animation_detail::text_valid(named, kAnimationFragmentMax) ||
+      !animation_detail::text_valid(given, kAnimationTagsMax)) {
+    return false;
+  }
+  fragment = named;
+  tags = given;
+  rest = space == std::string::npos ? std::string() : field.substr(space + 1);
+  return true;
+}
+
+// The owner's expression in a whole "animationProps" field, past its speed, pointing,
+// upper-body and talking marks; false (and none) for a field without one or a malformed word.
+inline bool face_of_animation_field(const std::string& field, std::string& fragment,
+                                    std::string& tags) {
+  fragment.clear();
+  tags.clear();
+  std::string mark;
+  std::string rest;
+  split_speed_field(field, mark, rest);
+  std::string after_pointing;
+  split_pointing_field(rest, mark, after_pointing);
+  bool upper_body = false;
+  std::string after_upper;
+  split_upper_body_field(after_pointing, upper_body, after_upper);
+  std::string style;
+  std::string after_talking;
+  if (!split_talking_field(after_upper, style, after_talking)) {
+    return false;
+  }
+  std::string after_face;
+  if (!split_face_field(after_talking, fragment, tags, after_face)) {
+    fragment.clear();
+    tags.clear();
+    return false;
+  }
+  return !fragment.empty();
+}
+
 // Splits a field into its shipped clip (none without a clip word) and its props' part, which
 // parse_animation_props_field reads; false for a clip word animation_field does not write.
 inline bool split_animation_field(const std::string& field, std::optional<ShippedClip>& clip,

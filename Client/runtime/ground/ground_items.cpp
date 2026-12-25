@@ -495,12 +495,13 @@ constexpr auto kPinLongest = std::chrono::seconds(3);
 // get its model, since when (the game makes the pickable a little after the stack is laid).
 std::mutex ground_models_mutex;
 std::map<std::array<std::uint8_t, 16>, std::string> ground_models;
+std::map<std::array<std::uint8_t, 16>, GroundDefault> ground_defaults;
 std::unordered_map<std::uint32_t, std::chrono::steady_clock::time_point> shaping;
 constexpr auto kShapeLongest = std::chrono::seconds(3);
 
-// A laid stack's entity shows the server's model of its class, or the item sack when its class
-// has none of its own (the game made it with no mesh and no body: it hung in the air, unseen,
-// and no one could take it up).
+// A laid stack's entity shows the server's model of its class, or the catalog's (a shield) or
+// else the item sack when its class has none of its own (the game made it with no mesh and no
+// body: it hung in the air, unseen, and no one could take it up).
 void shape_laid() {
   const auto now = std::chrono::steady_clock::now();
   for (auto it = shaping.begin(); it != shaping.end();) {
@@ -511,11 +512,16 @@ void shape_laid() {
     int shaped = 0;
     if (entity && natives.shape && as != laid_as.end()) {
       std::string wanted;
+      GroundDefault fallback{kDefaultGroundModel, ""};
       {
         std::lock_guard<std::mutex> lock(ground_models_mutex);
         const auto model = ground_models.find(as->second.item);
         if (model != ground_models.end()) {
           wanted = model->second;
+        }
+        const auto dressed = ground_defaults.find(as->second.item);
+        if (dressed != ground_defaults.end()) {
+          fallback = dressed->second;
         }
       }
       float mass = 1.0f;
@@ -523,7 +529,8 @@ void shape_laid() {
         using Weight = float(__fastcall*)(void* item);
         mass = std::clamp(reinterpret_cast<Weight>(natives.item_weight)(item), 0.1f, 50.0f);
       }
-      shaped = natives.shape(entity, wanted.c_str(), kDefaultGroundModel, mass);
+      shaped = natives.shape(entity, wanted.c_str(), fallback.model.c_str(),
+                             fallback.material.c_str(), mass);
     }
     if (shaped != 0 || found == laid.end() || now - it->second >= kShapeLongest) {
       if (log_line && shaped == 1) {
@@ -597,6 +604,25 @@ void watch_settling() {
   }
 }
 
+// A laid stack whose item a carry action of the local player holds (the game's own carry took it
+// up) is not taken away or laid again: the carry takes the item over, and the stack is left to it
+// as a claimed one's. True when it was.
+bool carried_away(std::uint32_t id, std::uint64_t handle, void* item) {
+  if (!natives.carry_holds || !natives.carry_take_over || !natives.carry_holds(item)) {
+    return false;
+  }
+  natives.carry_take_over(item);
+  claimed_handles.insert(handle);
+  laid.erase(id);
+  laid_as.erase(id);
+  settling.erase(id);
+  claimed.insert(id);
+  if (log_line) {
+    log_line("GROUND stack %u is carried: left to the carry", id);
+  }
+  return true;
+}
+
 }  // namespace
 
 void sync(const std::vector<Seen>& seen) {
@@ -619,6 +645,9 @@ void sync(const std::vector<Seen>& seen) {
         continue;
       }
       void* item = item_of(found->second);
+      if (item && carried_away(stack.id, found->second, item)) {
+        continue;
+      }
       if (item) {
         take_away(item);
       }
@@ -658,6 +687,10 @@ void sync(const std::vector<Seen>& seen) {
       continue;
     }
     void* item = item_of(it->second);
+    if (item && carried_away(it->first, it->second, item)) {
+      it = laid.begin();
+      continue;
+    }
     if (item) {
       take_away(item);
     }
@@ -684,9 +717,58 @@ void set_ground_models(const GroundModels& models) {
   }
 }
 
+namespace {
+
+// A part of the catalog's ground models (GroundDefault): [[class GUID, model, material], ...].
+void take_ground_defaults(const kcd2s::sdk::Value& message) {
+  namespace integration = kcd2s::integration;
+  constexpr std::size_t kMostDefaults = 4096;
+  constexpr std::size_t kLongestPath = 256;
+  const kcd2s::sdk::Value* first = integration::script_field(message, "first");
+  const kcd2s::sdk::Value* list = integration::script_field(message, "models");
+  std::size_t taken = 0;
+  std::lock_guard<std::mutex> lock(ground_models_mutex);
+  if (first && first->tag() == kcd2s::sdk::Tag::Bool && first->as_bool()) {
+    ground_defaults.clear();
+  }
+  if (list && list->tag() == kcd2s::sdk::Tag::Array) {
+    for (const auto& entry : list->as_array()) {
+      if (ground_defaults.size() >= kMostDefaults || entry.tag() != kcd2s::sdk::Tag::Array ||
+          entry.as_array().size() != 3) {
+        continue;
+      }
+      const auto& guid = entry.as_array()[0];
+      const auto& model = entry.as_array()[1];
+      const auto& material = entry.as_array()[2];
+      integration::Guid id{};
+      if (guid.tag() != kcd2s::sdk::Tag::Str || model.tag() != kcd2s::sdk::Tag::Str ||
+          material.tag() != kcd2s::sdk::Tag::Str || model.as_str().empty() ||
+          model.as_str().size() > kLongestPath || material.as_str().size() > kLongestPath ||
+          !integration::parse_guid(guid.as_str(), id)) {
+        continue;
+      }
+      std::array<std::uint8_t, 16> item{};
+      std::memcpy(item.data(), id.data(), item.size());
+      ground_defaults[item] = GroundDefault{model.as_str(), material.as_str()};
+      ++taken;
+    }
+  }
+  if (log_line) {
+    log_line("GROUND %zu class(es) with a catalog ground model (%zu in all)", taken,
+             ground_defaults.size());
+  }
+}
+
+}  // namespace
+
 bool handle_runtime_message(const kcd2s::sdk::Value& message) {
   namespace integration = kcd2s::integration;
-  if (integration::script_operation(message) != "groundModels") {
+  const auto operation = integration::script_operation(message);
+  if (operation == "groundDefaults") {
+    take_ground_defaults(message);
+    return true;
+  }
+  if (operation != "groundModels") {
     return false;
   }
   constexpr std::size_t kMostModels = 4096;
@@ -1158,6 +1240,12 @@ void sweep_world() {
   unsigned back = 0;
   std::vector<std::uint32_t> forget;
   const std::vector<std::array<float, 3>> stations = station_places();
+  std::unordered_set<std::uint32_t> pieces;
+  if (natives.minigame_pieces) {
+    for (const std::uint32_t id : natives.minigame_pieces()) {
+      pieces.insert(id);
+    }
+  }
   for (const std::uint32_t entity : entities) {
     float position[3] = {};
     if (!natives.entity_position || !natives.entity_position(entity, position)) {
@@ -1170,8 +1258,9 @@ void sweep_world() {
     // script's removed places say: the minigame takes them up and puts them back (one hidden or
     // taken away, the smith's hammer vanished from the hand on every screen).
     // So does an item hung on something (a hand, a body: the inventory's figure of the player
-    // wears the player's weapons as item entities): it lies loose nowhere.
-    if (near_station(stations, position) || hangs_on_something(entity) ||
+    // wears the player's weapons as item entities): it lies loose nowhere. And a piece of a
+    // minigame the local player plays (a dice match's dice and cup, made or moved by the game).
+    if (near_station(stations, position) || pieces.count(entity) || hangs_on_something(entity) ||
         equipped(item_of_entity(entity))) {
       const auto hidden = hidden_level_items.find(entity);
       if (hidden != hidden_level_items.end() || removed_hidden.count(entity)) {
@@ -1216,6 +1305,10 @@ void sweep_world() {
     // Not a stack of ours, nor one a carry took up: the carry's action (taking it up, putting it
     // down) looks its item up by handle as it starts, and an item taken away meanwhile crashed it.
     if (!item || !lies_in_level(item) || stack_of(item) || own_item(item)) {
+      continue;
+    }
+    // Nor one the local player's carry holds now (the game's own carry of a level's item).
+    if (natives.carry_holds && natives.carry_holds(item)) {
       continue;
     }
     // Only an item of a class among the taken ones is placed; with the level's items off, every

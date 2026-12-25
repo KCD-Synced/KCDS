@@ -136,13 +136,12 @@ test('load puts an img:// picture or a movie into a clip of a game element by it
     name: 'ApseCharacter',
     instance: 2,
     path: ['g_Content', 'stats', 'icon'],
-    action: 'invoke',
-    method: 'loadMovie',
-    args: ['img://Libs/UI/Textures/Icons/x.dds'],
+    action: 'load',
+    address: 'img://Libs/UI/Textures/Icons/x.dds',
     everyInstance: true,
   });
   assert.equal(element.load('g_Content.icon', 'Libs/UI/movie.gfx'), true);
-  assert.deepEqual(asked.at(-1).args, ['/Libs/UI/movie.gfx']);
+  assert.equal(asked.at(-1).address, '/Libs/UI/movie.gfx');
   assert.throws(() => element.load('', 'img://x.dds'), TypeError);
   assert.throws(() => element.load('a..b', 'img://x.dds'), TypeError);
   assert.throws(() => element.load('icon', '../secret.gfx'), TypeError);

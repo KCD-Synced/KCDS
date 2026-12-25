@@ -151,7 +151,7 @@
       }
     },
     "load": {
-      "summary": "Loads a picture or a movie into a clip of the game's screen, such as a stat row's icon. picture is a .dds your resource ships (sent and mounted as Book.image does), an img:// or imgps:// address, or a movie path in the game's archives. Returns false when the element has no such clip. The game fills its screens each time they open, so load after nativeScreenOpened names the screen.",
+      "summary": "Loads a picture or a movie into a clip of the game's screen, such as a stat row's icon. picture is a .dds your resource ships (sent and mounted as Book.image does), an img:// or imgps:// address, or a movie path in the game's archives. Every instance of the element that has the clip loads it; returns true when one had it, false when none has such a clip. For a stat row's icon on the inventory's character panel, Hud.setCharacterStats with `icon` is surer: it loads the picture on the panel the game has just filled. The game fills its screens each time they open, so load after nativeScreenOpened names the screen.",
       "params": {
         "clip": "The clip's path below the movie's _root, with dots, such as 'main.stats.soulProperties.soulProperty12.icon' (the speech row's icon on the inventory's character panel).",
         "picture": "A .dds your resource ships, an img:// or imgps:// address, or a movie path in the game's archives."

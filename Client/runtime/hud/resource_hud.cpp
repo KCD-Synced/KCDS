@@ -11,8 +11,12 @@
 #include <string>
 #include <vector>
 
+#include "../core/log.hpp"
 #include "../native_ui/native_ui.hpp"
+#include "common_events.hpp"
+#include "knockout_clips.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "parts_shown.hpp"
 #include "speaker_name.hpp"
 
 namespace kcds::runtime::hud {
@@ -122,6 +126,8 @@ bool trespass_allowed = false;
 // the dimmed view.
 const std::string kVignetteClip = "Vignette";
 bool knocked_out = false;
+// The player woke since the engine thread looked: the fight clips wake hidden (knockout_clips.hpp).
+bool woke = false;
 
 // Elements a resource shows only while the local player aims, while it aims ('rangedOnly',
 // Client/resources/hud.cjs): drawn again every frame, as the game takes its cursor away while a
@@ -349,6 +355,20 @@ void keep_clips(const std::map<std::string, bool>& held, const std::set<std::str
   }
 }
 
+// Shows the HUD's CommonEvent clip when the game left it hidden, for a resource's notice drawn in
+// it (common_events.hpp).
+void show_common_events() {
+  const std::string clip(kCommonEventClip);
+  const sdk::Value state = hud_request("elementGetClip", {{"clip", sdk::Value(clip)}});
+  const sdk::Value* visible = kcd2s::integration::script_field(state, "visible");
+  if (!visible || visible->tag() != sdk::Tag::Bool || visible->as_bool()) {
+    return;
+  }
+  hud_request("elementSetClip", {{"clip", sdk::Value(clip)}, {"visible", sdk::Value(true)}});
+  game_client::log(
+      "HUD notices: the game's CommonEvent clip was hidden, shown for a resource's notice");
+}
+
 // The engine's post-effect parameters (System.SetScreenFx).
 void set_screen(const std::map<std::string, double>& values) {
   void* engine = natives.engine_3d ? *natives.engine_3d : nullptr;
@@ -359,6 +379,59 @@ void set_screen(const std::map<std::string, double>& values) {
       (*reinterpret_cast<void***>(engine))[kSetPostEffectParamSlot]);
   for (const auto& [name, value] : values) {
     set(engine, name.c_str(), static_cast<float>(value), false);
+  }
+}
+
+// The HUD parts Hud.isShown tells of (parts_shown.hpp), by their clips' member names below the
+// HUD movie's _root (HUD.xml: Stats is bc.mc_StatsContainer.mc_StatsEle, Compass tc.compass).
+const std::vector<std::string> kPartPaths[parts_shown::kPartCount] = {
+    {},
+    {"bc", "mc_StatsContainer", "mc_StatsEle"},
+    {"tc", "compass"},
+};
+std::mutex parts_mutex;
+parts_shown::Report parts_report;  // parts_mutex held
+
+// Engine thread, every frame, after the held clips were set: how the game draws each part now.
+// Outside a world nothing is shown. About a dozen reads of the movie's display info, no request.
+void look_parts(bool in_world) {
+  parts_shown::Shown now{};
+  if (in_world) {
+    std::vector<native_ui::ClipLook> looks;
+    std::vector<parts_shown::ClipSeen> clips;
+    for (std::size_t part = 0; part < parts_shown::kPartCount; ++part) {
+      const bool element_shown = native_ui::look_down("hud", kPartPaths[part], looks);
+      clips.clear();
+      for (const native_ui::ClipLook& look : looks) {
+        clips.push_back(parts_shown::ClipSeen{look.visible, look.alpha});
+      }
+      now[part] = parts_shown::drawn(element_shown, clips, kPartPaths[part].size() + 1);
+    }
+  }
+  std::lock_guard<std::mutex> lock(parts_mutex);
+  parts_report.see(now);
+}
+
+// Sends the parts whose visibility changed, all of them to a new session (network thread).
+void pump_parts(bool new_session, const RuntimeSender& send) {
+  std::vector<parts_shown::Change> changes;
+  {
+    std::lock_guard<std::mutex> lock(parts_mutex);
+    if (new_session) {
+      parts_report.forget();
+    }
+    changes = parts_report.take();
+  }
+  for (const parts_shown::Change& change : changes) {
+    sdk::Value::Map message{{"op", sdk::Value(std::string("hudShown"))},
+                            {"part", sdk::Value(std::string(parts_shown::kPartNames[change.part]))},
+                            {"shown", sdk::Value(change.shown)}};
+    if (!send(sdk::Value(std::move(message)))) {
+      // Told again, all of them, on the next pump.
+      std::lock_guard<std::mutex> lock(parts_mutex);
+      parts_report.forget();
+      return;
+    }
   }
 }
 
@@ -487,7 +560,8 @@ bool handle_runtime_message(const sdk::Value& message) {
 }
 
 void pump(const void* session, const RuntimeSender& send, bool hud_ready, bool in_dialogue) {
-  if (session != reported_session) {
+  const bool new_session = session != reported_session;
+  if (new_session) {
     reported_session = session;
     reported_ready = false;
     reported_dialogue = false;
@@ -506,6 +580,7 @@ void pump(const void* session, const RuntimeSender& send, bool hud_ready, bool i
     trespass_allowed = false;
   }
   pump_camera(send);
+  pump_parts(new_session, send);
   if (hud_ready == reported_ready && in_dialogue == reported_dialogue) {
     return;
   }
@@ -536,6 +611,7 @@ void set_knocked_out(bool down) {
   }
   knocked_out = down;
   if (!down) {
+    woke = true;
     // Given back, except what a resource or the server's markers still hide (frame keeps those).
     for (const std::string& element : kElements) {
       if (element != kVignetteClip && !hidden.count(element)) {
@@ -588,6 +664,9 @@ bool install(const Natives& given) {
 
 void frame(bool in_world) {
   speaker_name::frame(in_world);
+  if (!in_world) {
+    look_parts(false);
+  }
   // The clips held last frame: one no longer held is given back.
   static std::set<std::string> held_before;
   std::vector<Call> calls;
@@ -595,8 +674,11 @@ void frame(bool in_world) {
   std::set<std::string> show;
   std::set<std::string> release;
   std::map<std::string, double> screen;
+  bool waking = false;
   {
     std::lock_guard<std::mutex> lock(queue_mutex);
+    waking = woke;
+    woke = false;
     calls.swap(queued);
     if (!in_world) {
       // Outside a world the calls are dropped; screen effects wait for a world.
@@ -625,8 +707,13 @@ void frame(bool in_world) {
     }
     screen.swap(screen_pending);
   }
+  bool common_event = false;
   for (const Call& call : calls) {
+    common_event = common_event || feeds_common_events(call.name);
     run(call);
+  }
+  if (common_event && !hide.count(std::string(kCommonEventClip))) {
+    show_common_events();
   }
   // Hidden wins: a clip some resource hides is not drawn for another's 'rangedOnly'.
   std::map<std::string, bool> held;
@@ -651,8 +738,18 @@ void frame(bool in_world) {
   for (const auto& [element, visible] : held) {
     held_before.insert(element);
   }
+  if (waking) {
+    for (auto& [element, visible] : shown_before) {
+      if (visible && !visible_on_waking(element, visible)) {
+        visible = false;
+        game_client::log("HUD woke from the knock-out: %s given back hidden, the fight is over",
+                         element.c_str());
+      }
+    }
+  }
   keep_clips(held, release);
   set_screen(screen);
+  look_parts(true);
 }
 
 }  // namespace kcds::runtime::hud

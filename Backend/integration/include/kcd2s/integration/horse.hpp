@@ -68,7 +68,11 @@ enum HorseField : core::FieldId {
   HorseSpeedScale = 25,
   // The joint on the horse a lead rope is tied to (Horse.follow rope: { at }), "" for its bit
   // (reinsRoot).
-  HorseLeadAt = 26
+  HorseLeadAt = 26,
+  // The rope tying the horse to a point in the world (Horse.setTether), in the form of
+  // lead_rope.hpp Tether; "" for none. Every client draws it from the horse's head (or the joint
+  // given) to that point (riding/lead_rope.hpp).
+  HorseTether = 27
 };
 inline constexpr std::size_t kMaxHorseRiders = 32;
 inline constexpr float kHorseMaxHealth = 100;

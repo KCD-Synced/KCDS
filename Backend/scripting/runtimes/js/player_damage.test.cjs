@@ -243,3 +243,73 @@ test('playerHarm rules on harm that is not another player blow: refuse it or set
   );
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('a collision with a horse names the horse and its rider in playerHarm and playerDamage', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kcds-collision-'));
+  const output = [];
+  const host = new ResourceHost(root, {
+    entityIds: { first: 500, count: 1025 },
+    send: (e) => output.push(e),
+    log: () => {},
+  });
+  const dir = path.join(root, 'trample');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'package.json'),
+    JSON.stringify({ name: 'trample', kcds: { serverScripts: ['index.js'] } }),
+  );
+  fs.writeFileSync(
+    path.join(dir, 'index.js'),
+    `kcds.core.Events.on('playerHarm', (player, harm) => {
+      kcds.core.Chat.sendToAll(['harm', harm.reason, harm.horse ? harm.horse.id : 'none',
+        harm.rider ? harm.rider.id : 'none', harm.attacker ? 'npc' : 'none'].join(' '));
+      if (harm.horse) harm.damage = harm.damage / 5;
+    });
+    kcds.core.Events.on('playerDamage', (p, by, amount, part, reason, horse) =>
+      kcds.core.Chat.sendToAll(['damage', reason, by ? by.id : 'none', horse ? horse.id : 'none', amount].join(' ')));`,
+  );
+  await host.startAll();
+  for (const id of [7, 8]) {
+    host.updatePlayer({
+      id,
+      ready: true,
+      position: { x: 0, y: 0, z: 0 },
+      rotation: { w: 1, x: 0, y: 0, z: 0 },
+    });
+  }
+  const ridden = host.api.Horse.spawn({ x: 1, y: 0, z: 0 });
+  const led = host.api.Horse.spawn({ x: 2, y: 0, z: 0 });
+  ridden.riderId = 8;
+  host.playerHarm({ id: 7, request: 1, amount: 25, reason: 4, subpart: -1, attacker: ridden.id });
+  host.playerHarm({ id: 7, request: 2, amount: 25, reason: 4, subpart: -1, attacker: led.id });
+  host.playerHarm({ id: 7, request: 3, amount: 25, reason: 4, subpart: -1, attacker: 0 });
+  // A horse's id names a horse only for a collision.
+  host.playerHarm({ id: 7, request: 4, amount: 10, reason: 7, subpart: -1, attacker: led.id });
+  host.playerDamage({ id: 7, attacker: ridden.id, amount: 5, reason: 4, subpart: -1 });
+  host.playerDamage({ id: 7, attacker: led.id, amount: 5, reason: 4, subpart: -1 });
+  host.playerDamage({ id: 7, attacker: 8, amount: 5, reason: 1, subpart: -1 });
+  assert.deepEqual(
+    output.filter((e) => e.op === 'chat').map((e) => e.text),
+    [
+      `harm collision ${ridden.id} 8 none`,
+      `harm collision ${led.id} none none`,
+      'harm collision none none none',
+      'harm fall none none none',
+      `damage collision 8 ${ridden.id} 5`,
+      `damage collision none ${led.id} 5`,
+      'damage combat 8 none 5',
+    ],
+  );
+  assert.deepEqual(
+    output
+      .filter((e) => e.op === 'hitVerdict')
+      .map(({ request, ruling, value }) => [request, ruling, value]),
+    [
+      [1, 2, 5],
+      [2, 2, 5],
+      [3, 1, 0],
+      [4, 1, 0],
+    ],
+  );
+  fs.rmSync(root, { recursive: true, force: true });
+});
