@@ -11,7 +11,9 @@
 #include <string>
 #include <vector>
 
+#include "../core/log.hpp"
 #include "../native_ui/native_ui.hpp"
+#include "common_events.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 #include "speaker_name.hpp"
 
@@ -349,6 +351,20 @@ void keep_clips(const std::map<std::string, bool>& held, const std::set<std::str
   }
 }
 
+// Shows the HUD's CommonEvent clip when the game left it hidden, for a resource's notice drawn in
+// it (common_events.hpp).
+void show_common_events() {
+  const std::string clip(kCommonEventClip);
+  const sdk::Value state = hud_request("elementGetClip", {{"clip", sdk::Value(clip)}});
+  const sdk::Value* visible = kcd2s::integration::script_field(state, "visible");
+  if (!visible || visible->tag() != sdk::Tag::Bool || visible->as_bool()) {
+    return;
+  }
+  hud_request("elementSetClip", {{"clip", sdk::Value(clip)}, {"visible", sdk::Value(true)}});
+  game_client::log(
+      "HUD notices: the game's CommonEvent clip was hidden, shown for a resource's notice");
+}
+
 // The engine's post-effect parameters (System.SetScreenFx).
 void set_screen(const std::map<std::string, double>& values) {
   void* engine = natives.engine_3d ? *natives.engine_3d : nullptr;
@@ -625,8 +641,13 @@ void frame(bool in_world) {
     }
     screen.swap(screen_pending);
   }
+  bool common_event = false;
   for (const Call& call : calls) {
+    common_event = common_event || feeds_common_events(call.name);
     run(call);
+  }
+  if (common_event && !hide.count(std::string(kCommonEventClip))) {
+    show_common_events();
   }
   // Hidden wins: a clip some resource hides is not drawn for another's 'rangedOnly'.
   std::map<std::string, bool> held;
