@@ -53,28 +53,32 @@ inline DodgeVector dodge_vector(float degrees) {
   return DodgeVector{std::cos(radians), std::sin(radians)};
 }
 
-// A blow another player's game relayed onto the local player, answered by the dodger's own screen
-// (the dodger's screen counts). The attacker's game hit the replica, whose position runs
-// about a hop plus the 100 ms replica timeline behind its owner; the contact reaches the dodger
-// about 100 ms before their own screen shows the blade arriving. So:
-//   - a dodge the dodger's game made in its slot (a dodge window open) from kDodgeBeforeMs before
-//     the contact arrived until now takes the blow out (Dodged);
-//   - while a dodge window is open on the local fighter (the swing still coming on their screen)
-//     the contact waits, at most kDodgeWaitMs after it arrived (Wait);
-//   - otherwise it is taken at once, as before (Take).
-// A dodge out of its slot leaves the blow to the attacker's contact, as in the game.
+// The relayed contact can reach the defender before the blade arrives on their screen.
 enum class DodgeAnswer { Take, Wait, Dodged };
 constexpr std::uint64_t kDodgeBeforeMs = 400;
-constexpr std::uint64_t kDodgeWaitMs = 300;
+constexpr std::uint64_t kMinDodgeWaitMs = 40;
+constexpr std::uint64_t kMaxDodgeWaitMs = 130;
+constexpr std::uint64_t kDodgeWaitMarginMs = 20;
+constexpr std::uint64_t kDefaultReplicaDelayMs = 50;
 
-// `now` and `arrived` in ms; `slot_dodge_at` the last slot dodge's time (0 for none) and
-// `windows` the dodge windows open on the local fighter now.
+constexpr std::uint64_t dodge_wait_ms(std::uint64_t one_way_ms, std::uint64_t replica_delay_ms) {
+  if (one_way_ms >= kMaxDodgeWaitMs || replica_delay_ms >= kMaxDodgeWaitMs) {
+    return kMaxDodgeWaitMs;
+  }
+  return std::clamp(one_way_ms + replica_delay_ms + kDodgeWaitMarginMs, kMinDodgeWaitMs,
+                    kMaxDodgeWaitMs);
+}
+
+// A slot dodge on the defender's screen counts even if another action has since started.
+// Only wait for a new dodge while the window is open and the fighter can still dodge.
 inline DodgeAnswer answer_contact(std::uint64_t now, std::uint64_t arrived,
-                                  std::uint64_t slot_dodge_at, int windows) {
+                                  std::uint64_t slot_dodge_at, int windows,
+                                  std::uint64_t max_wait_ms = kMaxDodgeWaitMs,
+                                  bool early_release = false) {
   if (slot_dodge_at != 0 && slot_dodge_at <= now && slot_dodge_at + kDodgeBeforeMs >= arrived) {
     return DodgeAnswer::Dodged;
   }
-  if (windows > 0 && now < arrived + kDodgeWaitMs) {
+  if (!early_release && windows > 0 && now - arrived < max_wait_ms) {
     return DodgeAnswer::Wait;
   }
   return DodgeAnswer::Take;

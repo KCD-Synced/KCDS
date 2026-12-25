@@ -54,18 +54,23 @@ struct DefenceCatchUp {
 };
 std::unordered_map<core::EntityId, DefenceCatchUp> defence_catch_ups;
 constexpr float kDefenceCatchUpScale = 4.0f;
-// The last measured contact-to-answer time of a local swing, in ms (47-110).
+// Use a short estimate until the first local swing gets an answer.
 ULONGLONG combat_round_trip_ms = 80;
 constexpr ULONGLONG kMinRoundTripMs = 30;
 constexpr ULONGLONG kMaxRoundTripMs = 200;
+
+void record_combat_round_trip_ms(ULONGLONG sample_ms) {
+  // Limit the effect of a late answer before giving it a quarter of the weight.
+  const auto sample = std::clamp(sample_ms, kMinRoundTripMs, kMaxRoundTripMs);
+  combat_round_trip_ms = (3 * combat_round_trip_ms + sample + 2) / 4;
+}
 
 void start_defence_catch_up(core::EntityId player) {
   const auto replica = remotes.find(player);
   if (replica == remotes.end() || !replica->second.skeleton || defence_catch_ups.count(player)) {
     return;
   }
-  const ULONGLONG round_trip =
-      (std::min)((std::max)(combat_round_trip_ms, kMinRoundTripMs), kMaxRoundTripMs);
+  const auto round_trip = std::clamp(combat_round_trip_ms, kMinRoundTripMs, kMaxRoundTripMs);
   const ULONGLONG now = GetTickCount64();
   auto local_actor = static_cast<std::uint8_t*>(local_combat_actor.load());
   auto local_movement = local_actor ? *reinterpret_cast<void**>(local_actor + 632) : nullptr;
