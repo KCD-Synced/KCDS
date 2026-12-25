@@ -816,6 +816,32 @@
       "example": "const free = kcds.characters.Horse.all().filter((horse) => !horse.mounted);",
       "exampleLua": "local free = {}\nfor _, horse in ipairs(kcds.characters.Horse.all()) do\n  if not horse.mounted then\n    table.insert(free, horse)\n  end\nend",
       "exampleCs": "var free = Horse.All().Where(horse => !horse.Mounted).ToArray();"
+    },
+    "setTether": {
+      "summary": "Ties the horse with a rope from its head (a horse's bit), or the joint `at`, to a point in the world: a horse at a post, a fence or a trough. Every client draws it each frame like the rope of Player.setLeadRope: it hangs while the horse stands near and pulls straight at its length. A player who joins later sees it too. It is drawn only, without physics: it does not hold the horse there, so freeze it or give it orders. null unties it; another call replaces it.",
+      "params": {
+        "point": "The position { x, y, z } the rope is tied at, or null.",
+        "options": "Optional: `at`, a joint of its body, by default its head; `length`, metres, 0.5 to 20, default 2."
+      },
+      "since": "1.3.3",
+      "example": "// Tie it to the post half a metre above the ground.\nhorse.setTether({ x: post.x, y: post.y, z: post.z + 0.5 }, { length: 1.5 });",
+      "exampleLua": "-- Tie it to the post half a metre above the ground.\nhorse:setTether({ x = post.x, y = post.y, z = post.z + 0.5 }, { length = 1.5 })",
+      "exampleCs": "// Tie it to the post half a metre above the ground.\nhorse.SetTether(new { x = post.X, y = post.Y, z = post.Z + 0.5 }, new { length = 1.5 });",
+      "exampleCsGiven": {
+        "horse": "Horse",
+        "post": "Vector3"
+      }
+    },
+    "tether": {
+      "summary": "The rope setTether tied it with, { at, position, length } with at '' for its head, or null.",
+      "returns": "object | null",
+      "since": "1.3.3",
+      "example": "if (horse.tether) {\n  console.info('tied');\n}",
+      "exampleLua": "if horse.tether then\n  print(\"tied\")\nend",
+      "exampleCs": "if (horse.Tether.Type != \"null\")\n{\n    Log.Info(\"tied\");\n}",
+      "exampleCsGiven": {
+        "horse": "Horse"
+      }
     }
   }
 }

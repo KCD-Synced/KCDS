@@ -29,6 +29,16 @@ struct PlayerLeadRope {
 // This frame's players' ropes, from the replicas; tick_lead_ropes draws them.
 void set_player_lead_ropes(std::vector<PlayerLeadRope> ropes);
 
+// A rope tying a horse or an NPC to a point in the world (Horse.setTether, Npc.setTether, the
+// field `tether`): drawn the same way, from the body's head (or the joint given) to the point.
+struct BodyTether {
+  std::uint32_t body = 0;
+  kcd2s::integration::Tether tether;
+};
+
+// This frame's tethers, from the replicas; tick_lead_ropes draws them.
+void set_body_tethers(std::vector<BodyTether> tethers);
+
 // Places every led horse's rope for this frame and takes away the ropes of horses no longer led.
 void tick_lead_ropes(double now);
 

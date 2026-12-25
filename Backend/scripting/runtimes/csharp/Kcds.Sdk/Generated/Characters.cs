@@ -421,6 +421,27 @@ public partial class Npc : Kcds.Players.Entity
     }
 
     /// <summary>
+    /// The rope setTether tied it with, { at, position, length } with at '' for its head, or null.
+    /// (Server only.)
+    /// </summary>
+    public JsValue Tether
+    {
+        get => GetMember<JsValue>("tether");
+    }
+
+    /// <summary>
+    /// Ties the npc with a rope from its head, or the joint `at`, to a point in the world: an animal at
+    /// a post, a cow at the butcher's block. Every client draws it each frame like the rope of
+    /// Player.setLeadRope: it hangs while the npc stands near and pulls straight at its length. A
+    /// player who joins later sees it too. It is drawn only, without physics: it does not hold the npc
+    /// there, so freeze it or give it orders. null unties it; another call replaces it. (Server only.)
+    /// </summary>
+    /// <param name="point">The position { x, y, z } the rope is tied at, or null.</param>
+    /// <param name="options">Optional: `at`, a joint of its body, by default its head; `length`, metres, 0.5 to 20, default 2.</param>
+    /// <returns>void</returns>
+    public void SetTether(object? point, object? options = null) => CallMember("setTether", point, Sdk.Optional(options));
+
+    /// <summary>
     /// While true, it stays where it is and keeps its order. You can assign to it. (Server only.)
     /// </summary>
     public bool Frozen
@@ -1549,6 +1570,28 @@ public partial class Horse : Kcds.Players.Entity
         get => GetMember<JsValue>("speedScale");
         set => SetMember("speedScale", value);
     }
+
+    /// <summary>
+    /// The rope setTether tied it with, { at, position, length } with at '' for its head, or null.
+    /// (Server only.)
+    /// </summary>
+    public JsValue Tether
+    {
+        get => GetMember<JsValue>("tether");
+    }
+
+    /// <summary>
+    /// Ties the horse with a rope from its head (a horse's bit), or the joint `at`, to a point in the
+    /// world: a horse at a post, a fence or a trough. Every client draws it each frame like the rope of
+    /// Player.setLeadRope: it hangs while the horse stands near and pulls straight at its length. A
+    /// player who joins later sees it too. It is drawn only, without physics: it does not hold the
+    /// horse there, so freeze it or give it orders. null unties it; another call replaces it. (Server
+    /// only.)
+    /// </summary>
+    /// <param name="point">The position { x, y, z } the rope is tied at, or null.</param>
+    /// <param name="options">Optional: `at`, a joint of its body, by default its head; `length`, metres, 0.5 to 20, default 2.</param>
+    /// <returns>void</returns>
+    public void SetTether(object? point, object? options = null) => CallMember("setTether", point, Sdk.Optional(options));
 
     /// <summary>
     /// Makes it dirtier by `amount`, 0 to 1, default 0.25, up to fully dirty, as a ride in the mud

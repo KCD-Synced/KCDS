@@ -315,6 +315,28 @@ void keep_lead_ropes(const MirrorEntities& entities) {
     }
   }
   set_player_lead_ropes(std::move(ropes));
+  // Horses and NPCs tied to a point in the world (Horse.setTether, Npc.setTether); a dead NPC's
+  // rope goes.
+  const auto horse_type = core::type_id("NetworkHorse");
+  const auto npc_type = core::type_id("NetworkNpc");
+  std::vector<BodyTether> tethers;
+  for (const auto& [id, latest] : entities) {
+    std::size_t index = 0;
+    if (latest.type == horse_type) {
+      index = kcd2s::integration::HorseTether;
+    } else if (latest.type == npc_type && latest.fields.size() > kcd2s::integration::NpcAlive &&
+               std::get<bool>(latest.fields[kcd2s::integration::NpcAlive])) {
+      index = kcd2s::integration::NpcTether;
+    }
+    if (index == 0 || latest.fields.size() <= index) {
+      continue;
+    }
+    const auto& field = std::get<std::string>(latest.fields[index]);
+    if (const auto tether = field.empty() ? std::nullopt : kcd2s::integration::tether_of(field)) {
+      tethers.push_back({std::uint32_t(id), *tether});
+    }
+  }
+  set_body_tethers(std::move(tethers));
 }
 
 // The players' pose animations (Player.setPoseAnimation): every frame, on the local
