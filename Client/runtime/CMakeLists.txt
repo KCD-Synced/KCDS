@@ -5,6 +5,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES characters/tests/material_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.interior_rooms TARGET test_runtime_interior_rooms
     SOURCES prefabs/tests/interior_rooms_test.cpp prefabs/interior_rooms.cpp)
+  kcd2s_add_test(NAME runtime.clip_volume_file TARGET test_runtime_clip_volume_file
+    SOURCES prefabs/tests/clip_volume_file_test.cpp prefabs/clip_volume_file.cpp)
   kcd2s_add_test(NAME runtime.feature_capacity TARGET test_runtime_feature_capacity
     SOURCES characters/tests/feature_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.pipeline_metrics TARGET test_runtime_pipeline_metrics
@@ -562,7 +564,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            prefabs/game_prefabs.cpp prefabs/local_prefabs.cpp
                                            prefabs/prefab_links.cpp
                                            prefabs/prefab_interiors.cpp
-                                           prefabs/interior_rooms.cpp
+                                           prefabs/interior_rooms.cpp prefabs/clip_volume_file.cpp
+                                           prefabs/clip_volumes.cpp
                                            terrain/terrain_edits.cpp terrain/terrain_ops.cpp
                                            vegetation/local_vegetation.cpp
                                            collision/local_collision.cpp

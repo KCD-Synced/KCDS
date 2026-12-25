@@ -40,6 +40,10 @@ constexpr std::uint32_t kShadowMaps = 0x30000020;
 // with the bulb as large as the radius so it holds evenly over it). LoadLight drops shadows from
 // it. The bulb's size is at + 528.
 constexpr std::uint32_t kAmbientLight = 0x200000;
+// DLF_THIS_AREA_ONLY, as the level's Light entities have it (bAffectsThisAreaOnly): a light in a
+// room's clip volume lights that room only, so a cellar's lamp does not shine through the floor
+// into the room above.
+constexpr std::uint32_t kThisAreaOnly = 0x100000;
 constexpr std::size_t kBulbSize = 528;
 // The slot of the light in its entity (the carrier's model slot 0 is taken out).
 constexpr int kLightSlot = 1;
@@ -126,6 +130,9 @@ bool load(void* carrier, const integration::LightOrder& order) {
   std::uint32_t flags = read<std::uint32_t>(light, kFlags) | kPointLight;
   if (order.cast_shadows && !order.ambient) {
     flags |= kShadowMaps;
+  }
+  if (!order.ambient) {
+    flags |= kThisAreaOnly;
   }
   if (order.ambient) {
     flags |= kAmbientLight;
@@ -218,6 +225,18 @@ void show(const integration::LightOrder& order) {
   }
   shown[order.id] = Shown{name, order, parent};
   say("LIGHTS light %u shown", order.id);
+}
+
+void refresh_one(const Shown& light) {
+  void* carrier = props::entity::find(light.name);
+  if (!carrier || light.parent) {
+    return;
+  }
+  const float identity[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  const auto& at = light.order.position;
+  const float nudged[3] = {at[0], at[1], at[2] + 0.01f};
+  props::entity::place_in_world(carrier, nudged, identity);
+  props::entity::place_in_world(carrier, at.data(), identity);
 }
 
 void change(const integration::LightOrder& order) {
@@ -327,6 +346,21 @@ void apply(const integration::LightOrder& order) {
       remove(order.id);
       break;
   }
+}
+
+std::vector<std::array<float, 3>> refresh_near(const float center[3], float radius) {
+  std::vector<std::array<float, 3>> refreshed;
+  for (const auto& [id, light] : shown) {
+    const auto& at = light.order.position;
+    const float dx = at[0] - center[0];
+    const float dy = at[1] - center[1];
+    const float dz = at[2] - center[2];
+    if (dx * dx + dy * dy + dz * dz <= radius * radius) {
+      refresh_one(light);
+      refreshed.push_back({at[0], at[1], at[2]});
+    }
+  }
+  return refreshed;
 }
 
 void tick() {

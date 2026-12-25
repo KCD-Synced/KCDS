@@ -13,6 +13,7 @@
 
 #include "../core/natives.hpp"
 #include "../props/prop_entity.hpp"
+#include "clip_volumes.hpp"
 #include "prefab_interiors.hpp"
 #include "prefab_links.hpp"
 
@@ -660,6 +661,7 @@ bool install(Logger logger) {
                      find_runtime && registry && find_template;
   links::install(logger);
   interiors::install(logger);
+  clip_volumes::install(logger);
   if (log_line) {
     log_line("PREFABS game prefabs %s", found ? "found" : "not found");
   }
@@ -724,6 +726,17 @@ bool spawn_at(const std::string& name, const std::string& guid_text, const float
   spawner(prefab_manager, &guid, id, 0, true);
   std::uint8_t* runtime = runtime_of(prefab_manager, id);
   const int solid = runtime ? physicalize(runtime) : 0;
+  // Its rooms' clip volumes, which the template's ClipVolume objects do not bring by themselves.
+  if (runtime) {
+    auto* entries = *reinterpret_cast<std::uint8_t**>(built + kTemplateEntities);
+    auto* entries_end = *reinterpret_cast<std::uint8_t**>(built + kTemplateEntitiesEnd);
+    std::vector<std::uint64_t> guids;
+    for (std::size_t index = 0; entries && entries + (index + 1) * kEntityEntrySize <= entries_end;
+         ++index) {
+      guids.push_back(entity_guid(name, index));
+    }
+    clip_volumes::add(name, guids, objects);
+  }
   if (log_line) {
     log_line(
         "PREFABS %s: template %s built at %.1f %.1f %.1f turn %.2f %.2f %.2f %.2f (entity %u, "
@@ -761,6 +774,7 @@ bool building() {
 void remove(const std::string& name) {
   remove_nested(name);
   interiors::remove(name);
+  clip_volumes::remove(name);
   void* holder = entity::find(name);
   void* prefab_manager = manager();
   if (holder && prefab_manager && delete_prefab) {
