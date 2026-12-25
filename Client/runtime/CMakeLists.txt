@@ -7,6 +7,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES prefabs/tests/interior_rooms_test.cpp prefabs/interior_rooms.cpp)
   kcd2s_add_test(NAME runtime.clip_volume_file TARGET test_runtime_clip_volume_file
     SOURCES prefabs/tests/clip_volume_file_test.cpp prefabs/clip_volume_file.cpp)
+  kcd2s_add_test(NAME runtime.brush_pose TARGET test_runtime_brush_pose
+    SOURCES prefabs/tests/brush_pose_test.cpp)
   kcd2s_add_test(NAME runtime.feature_capacity TARGET test_runtime_feature_capacity
     SOURCES characters/tests/feature_capacity_test.cpp)
   kcd2s_add_test(NAME runtime.pipeline_metrics TARGET test_runtime_pipeline_metrics
