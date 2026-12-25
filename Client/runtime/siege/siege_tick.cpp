@@ -6,10 +6,12 @@
 #include "../input/cuffs.hpp"
 #include "../knockout/knockout.hpp"
 #include "../pillory/pillory.hpp"
+#include "../props/prop_physics.hpp"
 #include "siege_engines.hpp"
 #include "siege_ladders.hpp"
 #include "stone_piles.hpp"
 
+#include <cstring>
 #include <vector>
 
 namespace kcds::game_client {
@@ -76,7 +78,23 @@ void tick_siege(void* local_actor, void* local_entity) {
   // No push or raise from a ladder (IsOnLadder, actor vtable + 1288).
   const bool on_ladder =
       local_actor && slot<bool(__fastcall*)(void*)>(local_actor, kActorIsOnLadder)(local_actor);
-  kcds::runtime::siege::ladders::frame(now, local_tm ? player : nullptr, allowed && !on_ladder);
+  kcds::runtime::siege::ladders::frame(now, local_tm ? player : nullptr, allowed, on_ladder);
+  // A ladder removed under the local player, who the game then left at the world's origin: back
+  // on their feet at its foot, as a script's SetWorldPos moves an entity (translation only), with
+  // the body's speed cleared as a teleport clears it.
+  float landing[3];
+  if (local_entity && local_tm && kcds::runtime::siege::ladders::take_landing(landing)) {
+    float matrix[12];
+    std::memcpy(matrix, local_tm, sizeof(matrix));
+    matrix[3] = landing[0];
+    matrix[7] = landing[1];
+    matrix[11] = landing[2];
+    slot<void(__fastcall*)(void*, const float*, unsigned)>(local_entity, 30)(
+        local_entity, matrix, kScriptSetWorldPosReason);
+    if (void* body = kcds::runtime::props::physics::body_of(local_entity)) {
+      kcds::runtime::props::physics::set_velocity(body, {}, {});
+    }
+  }
   kcds::runtime::siege::stones::frame(now, local_tm ? player : nullptr,
                                       view_matrix_valid ? view_matrix.data() : nullptr,
                                       allowed && !on_ladder);
