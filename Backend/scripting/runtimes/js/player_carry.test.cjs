@@ -205,6 +205,145 @@ test('a ground item destroyed while it is taken up goes from the arms, not laid 
   assert.equal(GroundItem.all().length, 1);
 });
 
+test('a ground item taken up after another one went is carried, not let go', async () => {
+  const { host, report, orders } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const spawn = () =>
+    GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, { carryable: true });
+  const first = spawn();
+  assert.equal(p.holdItem(first), true);
+  first.destroy();
+  const second = spawn();
+  assert.equal(p.holdItem(second), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The client carries the second one: no order to let go, and it goes from the world.
+  assert.deepEqual(orders().at(-1), { op: 'carryOrder', id: 7, kind: 4, stack: second.id });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(second.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  report(7, { carry: '' });
+  // A third one is taken up and carried like any other, with nothing left pending.
+  const third = spawn();
+  assert.equal(p.holdItem(third), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(third.id), false);
+  assert.equal(host.carries.pending.size, 0);
+});
+
+test('an expired take-up of one ground item is not mistaken for a later one that went', async () => {
+  const { host, report, orders } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const spawn = () =>
+    GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, { carryable: true });
+  const first = spawn();
+  assert.equal(p.holdItem(first), true);
+  // The order for the first one ran out without the client confirming it.
+  host.carries.pending.get(first.id).at -= 6000;
+  const second = spawn();
+  assert.equal(p.holdItem(second), true);
+  second.destroy();
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The one the client carries is gone: it is told to let go, and the first one stays.
+  assert.deepEqual(orders().at(-1), { op: 'carryOrder', id: 7, kind: 3 });
+  assert.equal(host.groundItems.stacks.has(first.id), true);
+});
+
+test('an expired take-up is superseded by a later take-up of the same item', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const spawn = () =>
+    GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, { carryable: true });
+  const first = spawn();
+  assert.equal(p.holdItem(first), true);
+  host.carries.pending.get(first.id).at -= 6000;
+  const second = spawn();
+  assert.equal(p.holdItem(second), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The newer order is the one confirmed: it is consumed and the first one stays.
+  assert.equal(host.groundItems.stacks.has(first.id), true);
+  assert.equal(host.groundItems.stacks.has(second.id), false);
+  assert.equal(host.carries.pending.size, 0);
+  assert.equal(p.heldItem, 'waterBucket');
+});
+
+test('an expired take-up is superseded by a named holdItem', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const first = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(first), true);
+  host.carries.pending.get(first.id).at -= 6000;
+  assert.equal(p.holdItem('waterBucket'), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  // The new item was made by name: the first ground item is not consumed for it.
+  assert.equal(host.groundItems.stacks.has(first.id), true);
+  assert.equal(host.carries.pending.size, 0);
+  assert.equal(p.heldItem, 'waterBucket');
+});
+
+test('a late confirmation of a take-up still consumes the ground item', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const first = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(first), true);
+  // The client confirms the carry after the order ran out.
+  host.carries.pending.get(first.id).at -= 6000;
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(first.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  // Only the item put down is in the world: the original was not left behind.
+  assert.equal(GroundItem.all().length, 1);
+});
+
+test('an expired take-up of one kind survives a named holdItem of another kind', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const first = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(first), true);
+  host.carries.pending.get(first.id).at -= 6000;
+  assert.equal(p.holdItem('milkBucket'), true);
+  // The client confirms the first order late, after the order for the other kind.
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(first.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  assert.equal(GroundItem.all().length, 1);
+});
+
+test('an expired take-up of one kind survives a take-up of another kind', async () => {
+  const { host, report } = await fixture();
+  const { GroundItem } = host.makeAPI();
+  const p = report(7);
+  const water = GroundItem.spawn('waterBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  const milk = GroundItem.spawn('milkBucket', { x: 1, y: 0, z: 0 }, {}, 1, ANY_WORLD, {
+    carryable: true,
+  });
+  assert.equal(p.holdItem(water), true);
+  host.carries.pending.get(water.id).at -= 6000;
+  assert.equal(p.holdItem(milk), true);
+  report(7, { carry: CARRYABLE.waterBucket.item });
+  assert.equal(p.heldItem, 'waterBucket');
+  assert.equal(host.groundItems.stacks.has(water.id), false);
+  host.carries.putDown(p, { item: CARRYABLE.waterBucket.item, position: { x: 1, y: 0, z: 0 } });
+  const waters = GroundItem.all().filter((g) => g.klass.name === 'waterBucket');
+  assert.equal(waters.length, 1);
+});
+
 test('a put-down lays a carryable ground item where the item fell', async () => {
   const { host, report, chat } = await fixture();
   const { GroundItem } = host.makeAPI();

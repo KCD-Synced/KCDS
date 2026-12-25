@@ -657,7 +657,8 @@ void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
   npc_combat_actor_attempted.erase(id);
   // The items its hands showed go with it (issue 016).
   kcds::runtime::animation_props::forget(id);
-  kcds::runtime::player_animation::forget_replica_talking(id);
+  void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr;
+  kcds::runtime::player_animation::forget_replica_talking(id, entity != nullptr);
   {
     std::lock_guard<std::shared_mutex> lock(motion_mutex);
     horse_captures.erase(npc.skeleton);
@@ -666,7 +667,6 @@ void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
   }
   kcds::runtime::npcs::health::forget(id);
   npc.hud_name.clear();
-  void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr;
   if (entity) {
     // The resource's fragment ends while the body is still there to take the stop.
     kcds::runtime::player_animation::stop_on_body(id);

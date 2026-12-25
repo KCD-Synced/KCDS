@@ -35,7 +35,9 @@ class Queue {
       if (waiting_[i].due <= frame) {
         due.push_back(std::move(waiting_[i].name));
       } else {
-        waiting_[kept] = std::move(waiting_[i]);
+        if (kept != i) {
+          waiting_[kept] = std::move(waiting_[i]);
+        }
         ++kept;
       }
     }
