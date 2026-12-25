@@ -130,4 +130,64 @@ bool drain_transform_subscriptions(std::uint8_t* manager,
   return collect_transform_registrations(manager, ranges, registrations) && registrations.empty();
 }
 
+// Destructor-path cancellation cannot refuse release. Still cancel every matching registration
+// across both tables even when the worker is updating or an unrelated entry is malformed.
+template <class Cancel>
+std::size_t cancel_transform_registrations(std::uint8_t* manager,
+                                           std::initializer_list<TransformRange> ranges,
+                                           Cancel cancel) {
+  if (!manager) {
+    return 0;
+  }
+  std::vector<TransformRegistration> registrations;
+  for (std::size_t offset : {kTransformActiveTable, kTransformPendingTable}) {
+    const std::uint8_t* entries = nullptr;
+    std::size_t count = 0;
+    std::memcpy(&entries, manager + offset, sizeof(entries));
+    std::memcpy(&count, manager + offset + sizeof(entries), sizeof(count));
+    if (!entries || count == 0) {
+      continue;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto* entry = entries + i * kTransformEntryBytes;
+      void* owner = nullptr;
+      std::memcpy(&owner, entry, sizeof(owner));
+      bool matches = false;
+      for (const auto& range : ranges) {
+        if (transform_owner_in_range(owner, range.object, range.size)) {
+          matches = true;
+          break;
+        }
+      }
+      if (!matches) {
+        continue;
+      }
+      const std::uint8_t* begin = nullptr;
+      const std::uint8_t* end = nullptr;
+      std::memcpy(&begin, entry + 8, sizeof(begin));
+      std::memcpy(&end, entry + 16, sizeof(end));
+      if (!begin || !end || end <= begin) {
+        continue;
+      }
+      const auto span =
+          reinterpret_cast<std::uintptr_t>(end) - reinterpret_cast<std::uintptr_t>(begin);
+      if ((span % kTransformRecordBytes) != 0 ||
+          span / kTransformRecordBytes > kMaxTransformRecordsPerEntry) {
+        continue;
+      }
+      for (const auto* record = begin; record < end; record += kTransformRecordBytes) {
+        TransformRegistration r;
+        r.owner = owner;
+        std::memcpy(&r.kind, record, sizeof(r.kind));
+        std::memcpy(r.callback, record + 8, sizeof(r.callback));
+        registrations.push_back(r);
+      }
+    }
+  }
+  for (const auto& registration : registrations) {
+    cancel(manager, registration.owner, registration.kind, registration.callback);
+  }
+  return registrations.size();
+}
+
 }  // namespace kcds::game_client

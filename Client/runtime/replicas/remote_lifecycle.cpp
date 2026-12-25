@@ -73,10 +73,11 @@ void cancel_transform_range(const void* object, std::size_t size, bool log_alway
     return;
   }
   wait_for_transform_manager_idle(manager);
-  const bool clear = drain_transform_subscriptions(manager, {{object, size}}, cancel_transform);
-  if (log_always || !clear) {
-    log("REMOTE native transform cleanup object=%p bytes=%zu clear=%u updating=%u", object, size,
-        unsigned(clear), unsigned(transform_updating(manager)));
+  const std::size_t cancelled =
+      cancel_transform_registrations(manager, {{object, size}}, cancel_transform);
+  if (log_always || cancelled > 0) {
+    log("REMOTE native transform cleanup object=%p bytes=%zu cancelled=%zu updating=%u", object,
+        size, cancelled, unsigned(transform_updating(manager)));
   }
 }
 

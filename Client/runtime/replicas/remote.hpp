@@ -30,6 +30,7 @@ struct Remote {
   void* entity;
   void* combat_soul = nullptr;
   bool retirement_pending = false;
+  unsigned retirement_deferrals = 0;
   // Made as the game's PlayerFemale (the female skeleton and animation database) for an owner
   // whose body is a woman's; a change of gender makes the body anew.
   bool female = false;

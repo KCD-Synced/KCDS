@@ -194,3 +194,28 @@ KCD2S_TEST(transform_subscriptions, update_during_cancellation_stops_the_batch) 
   KCD2S_CHECK(!drain_transform_subscriptions(manager, {{&actor, 1}}, cancel));
   KCD2S_CHECK_EQ(calls, 1u);
 }
+
+KCD2S_TEST(transform_subscriptions, unconditional_cancel_runs_while_updating_and_skips_bad_entry) {
+  alignas(16) std::uint8_t ai_object[kAIObjectBytes]{};
+  alignas(16) std::uint8_t raw_bad[kTransformRecordBytes + 3]{};
+  FakeRecord good_record(7, 0x55);
+  FakeEntry active_entries[] = {
+      // Malformed unaligned entry must not prevent cancelling the valid entry after it.
+      FakeEntry(ai_object, raw_bad, raw_bad + kTransformRecordBytes + 3),
+      FakeEntry(ai_object, good_record.bytes, good_record.bytes + sizeof(good_record.bytes)),
+  };
+  alignas(16) std::uint8_t manager[128]{};
+  set_table(manager, kTransformActiveTable, active_entries, 2);
+  manager[kTransformUpdatingFlag] = 1;
+  unsigned calls = 0;
+  const auto cancel = [&](auto*, void* owner, int kind, const void* callback) {
+    ++calls;
+    KCD2S_CHECK(owner == ai_object);
+    KCD2S_CHECK_EQ(kind, 7);
+    KCD2S_CHECK(std::memcmp(callback, good_record.bytes + 8, 32) == 0);
+  };
+  KCD2S_CHECK_EQ(kcds::game_client::cancel_transform_registrations(
+                     manager, {{ai_object, kAIObjectBytes}}, cancel),
+                 std::size_t(1));
+  KCD2S_CHECK_EQ(calls, 1u);
+}

@@ -425,8 +425,17 @@ void retire_remote_players(const Frame& frame) {
     const bool live = get_entity(entity_system, it->second.engine_id) == it->second.entity;
     if (live && !prepare_replica_retirement(it->second)) {
       it->second.retirement_pending = true;
-      ++it;
-      continue;
+      constexpr unsigned kMaxRetirementDeferrals = 120;
+      const unsigned deferrals = ++it->second.retirement_deferrals;
+      if (deferrals == 1) {
+        log("REMOTE retirement deferred network=%u engine_id=%u", it->first, it->second.engine_id);
+      }
+      if (deferrals < kMaxRetirementDeferrals) {
+        ++it;
+        continue;
+      }
+      log("REMOTE retirement forced after %u deferred frames network=%u engine_id=%u", deferrals,
+          it->first, it->second.engine_id);
     }
     discard_held_hits("opponent removed", it->first);
     it->second.wake.clear();
