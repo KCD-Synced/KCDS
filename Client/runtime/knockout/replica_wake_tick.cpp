@@ -9,6 +9,7 @@
 #include "../replicas/motion_capture.hpp"
 #include "../riding/trample.hpp"
 #include "knockout.hpp"
+#include "replica_ragdoll_gate.hpp"
 #include "replica_wake.hpp"
 
 #include <mutex>
@@ -80,6 +81,9 @@ void observe_replica_wake_owner(core::EntityId player, Remote& remote, bool down
 // exception: a faint has no blow, so the owner's body may never become a ragdoll to
 // send its pose, and the replica stood; its own game lays it down through this action and gets it
 // up by the native wake (tick_replica_wake).
+// A replica whose owner is not down is kept out of the action: this game's own reaction to a shot
+// or a heavy blow, worked out as for an NPC, laid the body down while its owner fought on, and
+// nothing got it up again (the replica lay on every other screen and slid along after its owner).
 PushRagdollAction original_push_ragdoll_action = nullptr;
 // The knocked-out replicas this game lays down through its own ragdoll action (see
 // replica_laid_by_game): the action was pushed while the replica was down.
@@ -91,49 +95,63 @@ constexpr int kActorStateExpansion = 1;
 char __fastcall hooked_push_ragdoll_action(void* expansion, void* unused, void* kind) {
   if (expansion && GetCurrentThreadId() == engine_update_thread.load()) {
     for (const auto& [player, remote] : remotes) {
-      if (!remote.actor || !kcds::runtime::knockout::replica_down(player)) {
+      if (!remote.actor) {
         continue;
       }
       void* data = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(remote.actor) + kActorData);
       void* state = data ? slot<void*(__fastcall*)(void*, int)>(data, kActorDataExpansion)(
                                data, kActorStateExpansion)
                          : nullptr;
-      if (state == expansion) {
-        if (kcds::runtime::knockout::replica_fainted(player)) {
-          log("KNOCKOUT replica of player=%u laid down by the game's own ragdoll action (its "
-              "owner fainted)",
-              player);
-          break;
+      if (state != expansion) {
+        continue;
+      }
+      namespace knockout = kcds::runtime::knockout;
+      const bool down = knockout::replica_down(player);
+      // A carry putting the body down lets it drop here (the corpse carry's put-down): the
+      // replica takes its presentation ragdoll instead, laid out by its owner's pose as the
+      // owner's own body drops. Left as it was, the body stood up in every other game while its
+      // owner still lay knocked out.
+      const bool put_down = down && kcds::runtime::carry::body_held(player, remote.engine_id,
+                                                                    local_combat_actor.load());
+      switch (knockout::replica_ragdoll_push(down, knockout::replica_fainted(player), put_down)) {
+        case knockout::ReplicaRagdollPush::OwnerStanding: {
+          static LogBudget budget;
+          unsigned left_out = 0;
+          if (log_budget(budget, 4, left_out)) {
+            log("KNOCKOUT replica of player=%u kept out of the game's own ragdoll action: its "
+                "owner is not down (%u like it left out)",
+                player, left_out);
+          }
+          return 0;
         }
-        // A carry putting the body down lets it drop here (the corpse carry's put-down): the
-        // replica takes its presentation ragdoll instead, laid out by its owner's pose as the
-        // owner's own body drops. Left as it was, the body stood up in every other game while its
-        // owner still lay knocked out.
-        const bool put_down =
-            kcds::runtime::carry::body_held(player, remote.engine_id, local_combat_actor.load());
-        // A knock-out: this game lays the replica down itself, as it lays down a knocked-out NPC,
-        // and its owner's pose is no longer put on it. Following its owner's ragdoll pose update
-        // by update, the body fell in steps and stiffly.
-        // Where the game pushes no action (the attacker's game, busy with the blow's
-        // reaction) the replica still lies by its owner's pose.
-        if (!put_down) {
+        case knockout::ReplicaRagdollPush::LaidByGame:
+          if (knockout::replica_fainted(player)) {
+            log("KNOCKOUT replica of player=%u laid down by the game's own ragdoll action (its "
+                "owner fainted)",
+                player);
+            break;
+          }
+          // A knock-out: this game lays the replica down itself, as it lays down a knocked-out
+          // NPC, and its owner's pose is no longer put on it. Following its owner's ragdoll pose
+          // update by update, the body fell in steps and stiffly.
+          // Where the game pushes no action (the attacker's game, busy with the blow's
+          // reaction) the replica still lies by its owner's pose.
           laid_by_game_action.insert(player);
           log("KNOCKOUT replica of player=%u laid down by the game's own ragdoll action (knocked "
               "out)",
               player);
           break;
-        }
-        bool dropped = false;
-        if (put_down) {
-          dropped = set_physics_profile(remote.actor, PhysicsProfile::Sleep);
+        case knockout::ReplicaRagdollPush::PutDown: {
+          const bool dropped = set_physics_profile(remote.actor, PhysicsProfile::Sleep);
           owner_ragdolled.insert(player);
           applied_ragdoll_poses.erase(player);
+          log("KNOCKOUT replica of player=%u kept out of the game's own ragdoll action put_down=1 "
+              "dropped=%u",
+              player, unsigned(dropped));
+          return 0;
         }
-        log("KNOCKOUT replica of player=%u kept out of the game's own ragdoll action put_down=%u "
-            "dropped=%u",
-            player, unsigned(put_down), unsigned(dropped));
-        return 0;
       }
+      break;
     }
   }
   return original_push_ragdoll_action(expansion, unused, kind);
@@ -179,6 +197,17 @@ bool tick_replica_wake(core::EntityId player, Remote& remote, void* entity) {
   if (body != kcds::runtime::knockout::BodyState::Unavailable) {
     remote.wake.observe_native(scope, {body == kcds::runtime::knockout::BodyState::KnockedOut,
                                        model[951] != 0, native_getup});
+    // The game's own fall on a replica whose owner stands (one that came past the ragdoll
+    // action's gate): nothing of its owner's will ever ask for its wake, so it is asked for here.
+    const bool owner_standing =
+        remote.wake.owner_standing() && !kcds::runtime::knockout::replica_down(player);
+    if (remote.stray_fall.update(GetTickCount64(), owner_standing, model[951] != 0,
+                                 body == kcds::runtime::knockout::BodyState::KnockedOut) &&
+        remote.wake.adopt_stray_fall(scope)) {
+      log("KNOCKOUT replica of player=%u lies in the game's own fall while its owner stands: "
+          "native wake taken over",
+          player);
+    }
   }
   if (!remote.wake.owns_body() && !native_getup) {
     return false;

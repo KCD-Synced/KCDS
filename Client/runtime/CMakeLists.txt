@@ -152,7 +152,8 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.damage_reports TARGET test_runtime_damage_reports
     SOURCES combat/damage_reports_test.cpp combat/damage_reports.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.replica_wake TARGET test_runtime_replica_wake
-    SOURCES knockout/replica_wake_test.cpp LIBS kcd2s::integration)
+    SOURCES knockout/replica_wake_test.cpp knockout/replica_ragdoll_gate_test.cpp
+    LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.faint TARGET test_runtime_faint
     SOURCES knockout/faint_test.cpp knockout/faint.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.fall_knockout TARGET test_fall_knockout

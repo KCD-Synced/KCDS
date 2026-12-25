@@ -14,6 +14,7 @@
 #include "../../../Backend/integration/local/runtime.hpp"
 #include "../animation/human_overlay.hpp"
 #include "../buffs/replica_buffs.hpp"
+#include "../knockout/replica_ragdoll_gate.hpp"
 #include "../knockout/replica_wake.hpp"
 #include "distance_lod_policy.hpp"
 
@@ -73,6 +74,8 @@ struct Remote {
   // Its aim pose blender, held where its owner aims (ranged/aim.hpp).
   void* aim{};
   kcds::runtime::knockout::ReplicaWake wake;
+  // How long the game has held the body in its own fall while its owner stood.
+  kcds::runtime::knockout::StrayFall stray_fall;
   std::optional<kcds::runtime::knockout::ReplicaWakeScope> wake_scope;
   bool wake_presentation_held = false;
   void* riposte_ability_soul = nullptr;
