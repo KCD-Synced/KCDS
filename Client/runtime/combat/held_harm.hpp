@@ -32,6 +32,19 @@ void end_harm_hold(std::uint32_t reason, std::int32_t subpart, void* attacker);
 // Takes the rulings on held harm out of `verdicts` and applies them; the rest stay.
 void rule_held_harm(std::vector<kcd2s::integration::HitVerdict>& verdicts);
 
+// The synced horse a collision of the local player came from (collision_source.hpp): the one whose
+// soul the game named as the attacker, the one the named rider sits on, or the nearest within
+// reach. 0 for none. Engine thread.
+std::uint32_t collision_horse_of(void* attacker);
+
+// A synced horse's trample applied to the local player by `rider`'s horse (its engine id
+// horse_engine, 0 unknown; combat_relay_tick.cpp): the game's scripted damage that follows is the
+// horse's collision.
+void note_trample(std::uint32_t rider, unsigned horse_engine);
+// The horse of a trample the game's damage (reason, attacker soul) belongs to, or 0: then the
+// damage is reported as the game named it.
+std::uint32_t trample_horse_of(std::uint32_t reason, void* attacker);
+
 // Every frame: harm with no ruling for too long is taken as the game would have.
 void tick_held_harm();
 

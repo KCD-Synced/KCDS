@@ -4915,15 +4915,23 @@ class ResourceHost {
     if (p[playerDown] && this.players.get(id) === p) this.stashes.knockedOut(p);
     return true;
   }
+  // The horse a collision's report names (its client sends the horse's id as the attacker), or
+  // null.
+  collisionHorse(attacker, reason) {
+    if (reason !== 'collision' || !attacker) return null;
+    return this.horses.get(attacker) ?? null;
+  }
   // Health a player's own game took off them: playerDamage with the attacker (a player,
-  // or null for none or anyone else), the amount, the body part and the game's reason.
+  // or null for none or anyone else; for a collision with a horse its rider), the amount, the
+  // body part, the game's reason and, for a collision, the horse (or null).
   playerDamage({ id, attacker, amount, reason, subpart }) {
     const p = this.players.get(id);
     const damage = damageOf({ amount, reason, subpart });
     if (!p || !damage) return false;
-    const by = (attacker && this.players.get(attacker)) || null;
+    const horse = this.collisionHorse(attacker, damage.reason);
+    const by = horse ? horse.rider ?? null : (attacker && this.players.get(attacker)) || null;
     p[playerLastDamage] = { attacker: by?.id ?? 0, reason: damage.reason, at: Date.now() };
-    this.emit('playerDamage', p, by, damage.amount, damage.bodyPart, damage.reason);
+    this.emit('playerDamage', p, by, damage.amount, damage.bodyPart, damage.reason, horse);
     return true;
   }
   // A blow from another player the hit player's client holds for a ruling:
@@ -4982,8 +4990,9 @@ class ResourceHost {
     }
   }
   // Harm the player's own game holds for a ruling: playerHarm(player, harm) with { damage,
-  // reason, bodyPart, attacker } (an Npc or null). False refuses it, harm.damage sets the health it
-  // takes (0 none); the verdict goes back to their game.
+  // reason, bodyPart, attacker, horse, rider }: the attacker an Npc or null; for a collision with a
+  // horse the Horse and the Player riding it (else null). False refuses it, harm.damage sets the
+  // health it takes (0 none); the verdict goes back to their game.
   playerHarm({ id, request, amount, reason, subpart, attacker }) {
     const p = this.players.get(id);
     if (!p) return false;
@@ -4993,11 +5002,14 @@ class ResourceHost {
       verdict({ ruling: RULING.native, value: 0 });
       return true;
     }
+    const horse = this.collisionHorse(attacker, damage.reason);
     const harm = {
       damage: damage.amount,
       reason: damage.reason,
       bodyPart: damage.bodyPart,
-      attacker: (attacker && this.npcs.npcs.get(attacker)) || null,
+      attacker: (!horse && attacker && this.npcs.npcs.get(attacker)) || null,
+      horse,
+      rider: horse?.rider ?? null,
     };
     if (!this.emit('playerHarm', p, harm)) {
       verdict({ ruling: RULING.refused, value: 0 });

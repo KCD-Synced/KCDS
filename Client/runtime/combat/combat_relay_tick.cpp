@@ -791,6 +791,8 @@ void tick_combat_relay(const Frame& frame) {
         // then plays the collision reaction.
         const float health_before = *reinterpret_cast<float*>(target_soul + 1800);
         clip_trace_until.store(GetTickCount64() + kTrampleFallMs);
+        // The game's scripted damage that follows is this horse's collision (held_harm.cpp).
+        note_trample(impact.source, horse_engine);
         const bool native_event =
             apply_trample_damage(data, ridden_horse_actor(impact.source), target_actor);
         auto rules = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(get_services()) + 416);

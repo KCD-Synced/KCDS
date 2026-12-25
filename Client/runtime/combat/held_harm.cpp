@@ -5,8 +5,11 @@
 
 #include "../core/log.hpp"
 #include "../knockout/knockout.hpp"
+#include "../attach/player_attach.hpp"
 #include "../npcs/npc_health.hpp"
+#include "../riding/native_horses.hpp"
 #include "../stats/player_stats.hpp"
+#include "collision_source.hpp"
 #include "combat_identity.hpp"
 #include "player_damage.hpp"
 
@@ -75,6 +78,10 @@ void take(const integration::PlayerHarm& harm, float amount) {
   damage.amount = std::min(amount, before);
   damage.reason = harm.reason;
   damage.subpart = harm.subpart;
+  // A collision's horse travels as the attacker: the server tells horses from players by id.
+  if (harm.reason == kcds::runtime::combat::kCollisionReason) {
+    damage.attacker = harm.attacker;
+  }
   {
     std::lock_guard<std::mutex> lock(player_damage_mutex);
     last_damage_ms = GetTickCount64();
@@ -114,6 +121,72 @@ bool send_held(integration::PlayerHarm harm) {
 
 }  // namespace
 
+namespace {
+
+// The last trample applied to the local player: its horse and when (GetTickCount64, 0: none).
+std::atomic<std::uint32_t> last_trample_horse{0};
+std::atomic<std::uint64_t> last_trample_at{0};
+
+// The synced horse with this engine id, or 0.
+core::EntityId horse_of_engine(unsigned engine) {
+  if (!engine) {
+    return core::kInvalidEntity;
+  }
+  for (const auto& [id, horse] : native_horses) {
+    if (horse.engine_id == engine) {
+      return id;
+    }
+  }
+  return core::kInvalidEntity;
+}
+
+// The synced horse `rider` sits on, or 0.
+core::EntityId horse_ridden_by(core::EntityId rider) {
+  return horse_of_engine(rider ? ridden_horse_engine(rider) : 0);
+}
+
+}  // namespace
+
+void note_trample(std::uint32_t rider, unsigned horse_engine) {
+  core::EntityId horse = horse_of_engine(horse_engine);
+  if (!horse) {
+    horse = horse_ridden_by(rider);
+  }
+  last_trample_horse = std::uint32_t(horse);
+  last_trample_at = GetTickCount64();
+  log("HARM trample by rider=%u horse=%u (engine %u)", rider, unsigned(horse), horse_engine);
+}
+
+std::uint32_t trample_horse_of(std::uint32_t reason, void* attacker) {
+  const std::uint64_t at = last_trample_at.load();
+  const std::int64_t since = at ? std::int64_t(GetTickCount64() - at) : -1;
+  (void)attacker;
+  if (!kcds::runtime::combat::is_trample_harm(reason, since)) {
+    return 0;
+  }
+  return last_trample_horse.load();
+}
+
+std::uint32_t collision_horse_of(void* attacker) {
+  core::EntityId rider = core::kInvalidEntity;
+  if (attacker) {
+    std::lock_guard<std::mutex> lock(combat_identity_mutex);
+    if (auto it = remote_combat_souls.find(attacker); it != remote_combat_souls.end()) {
+      rider = it->second;
+    }
+  }
+  const core::EntityId ridden = horse_ridden_by(rider);
+  std::vector<kcds::runtime::combat::HorseNear> nearby;
+  kcds::runtime::attach::BodyPose pose;
+  if (kcds::runtime::attach::local_pose(pose)) {
+    for (const auto& [id, distance] :
+         horses_near({pose.x, pose.y, pose.z}, kcds::runtime::combat::kCollisionHorseRadius)) {
+      nearby.push_back({id, distance});
+    }
+  }
+  return kcds::runtime::combat::collision_horse(horse_of_soul(attacker), ridden, nearby);
+}
+
 void set_harm_rules(bool rules) {
   if (harm_held.exchange(rules) != rules) {
     log("HARM rulings %s", rules ? "on" : "off");
@@ -129,8 +202,9 @@ bool begin_harm_hold(std::uint32_t reason, void* attacker) {
   if (reason == kStarvation || reason == kPoisoning || reason == kBleeding) {
     return false;
   }
-  // Another player's blow is held as a blow (held_hits.cpp), never as harm.
-  if (attacker) {
+  // Another player's blow is held as a blow (held_hits.cpp), never as harm; a collision with a
+  // player's horse is harm.
+  if (attacker && reason != kcds::runtime::combat::kCollisionReason) {
     std::lock_guard<std::mutex> lock(combat_identity_mutex);
     if (remote_combat_souls.count(attacker)) {
       return false;
@@ -165,6 +239,11 @@ void end_harm_hold(std::uint32_t reason, std::int32_t subpart, void* attacker) {
   if (!capture.active) {
     return;
   }
+  // A synced horse's trample: the game's scripted damage after it is the horse's collision.
+  const std::uint32_t trampled_by = trample_horse_of(reason, attacker);
+  if (trampled_by) {
+    reason = kcds::runtime::combat::kCollisionReason;
+  }
   const Capture done = capture;
   capture = {};
   const float amount = done.before - done.lowest;
@@ -175,7 +254,11 @@ void end_harm_hold(std::uint32_t reason, std::int32_t subpart, void* attacker) {
   harm.amount = std::min(amount, integration::kMaxDamage);
   harm.reason = reason < integration::kDamageReasons ? std::uint8_t(reason) : std::uint8_t(0);
   harm.subpart = subpart < -1 ? -1 : subpart;
-  if (attacker) {
+  if (reason == kcds::runtime::combat::kCollisionReason) {
+    // A collision names the horse it came from, as the attacker (the server tells it from an NPC).
+    harm.attacker = trampled_by ? trampled_by : collision_horse_of(attacker);
+    log("HARM collision horse=%u%s", harm.attacker, trampled_by ? " (trample)" : "");
+  } else if (attacker) {
     if (const auto body = kcds::runtime::npcs::health::body_of_soul(attacker)) {
       harm.attacker = body->npc;
     }

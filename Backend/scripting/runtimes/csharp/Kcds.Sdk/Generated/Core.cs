@@ -1611,8 +1611,8 @@ public static class EventNames
     public const string PlayerCustomItemUse = "playerCustomItemUse";
 
     /// <summary>
-    /// A player's game took health off them. Arguments: (player, attacker, amount, bodyPart, reason).
-    /// (Server only.)
+    /// A player's game took health off them. Arguments: (player, attacker, amount, bodyPart, reason,
+    /// horse). (Server only.)
     /// </summary>
     public const string PlayerDamage = "playerDamage";
 
