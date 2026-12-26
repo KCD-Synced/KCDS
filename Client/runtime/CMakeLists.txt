@@ -245,6 +245,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES crash/tests/crash_site_test.cpp)
   kcd2s_add_test(NAME runtime.engine_stop TARGET test_runtime_engine_stop
     SOURCES core/tests/engine_stop_test.cpp)
+  kcd2s_add_test(NAME runtime.navmesh_scheduler TARGET test_runtime_navmesh_scheduler
+    SOURCES world/tests/navmesh_scheduler_test.cpp)
 endif()
 if(WIN32 AND KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.player_stats TARGET test_runtime_player_stats
