@@ -492,6 +492,8 @@ void frame() {
   local_rider_seated.store(native_human_mounted && native_human_mounted(local_actor) != 0);
   local_rider_mounted.store(local_rider_seated.load());
   guarded(knockout_feature, [&] { tick_knockout(local_actor); });
+  if (adapter_stopped())
+    return;
   engine_stage = "local actor ticks";
   tick_movement_mode(local_actor);
   tick_progression_orders(local_actor);
