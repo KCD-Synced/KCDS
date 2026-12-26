@@ -27,6 +27,7 @@
 #include "../session/resource_cache.hpp"
 #include "custom_map_state.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "level_marker.hpp"
 
 namespace kcds::runtime::maps::custom {
 namespace {
@@ -97,12 +98,11 @@ std::string pak_root;
 unsigned markers = 0;
 
 std::filesystem::path maps_folder() {
-  wchar_t local[MAX_PATH] = {};
-  const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
-  if (length == 0 || length >= MAX_PATH) {
+  const std::filesystem::path local = marker::local_app_data();
+  if (local.empty()) {
     return {};
   }
-  return std::filesystem::path(local) / L"KCDS" / L"maps";
+  return local / L"KCDS" / L"maps";
 }
 
 std::string lower(std::string text) {
@@ -111,39 +111,25 @@ std::string lower(std::string text) {
   return text;
 }
 
-// The map's pack as a narrow path CryPak opens (plain ASCII only), empty for none.
+// The map's pack as a narrow path CryPak opens (marker::engine_path: no path is refused for its
+// letters), empty for none.
 std::string pack_path(const std::string& level) {
   const std::filesystem::path file = maps_folder() / level / L"level.pak";
   std::error_code error;
-  if (!std::filesystem::is_regular_file(file, error)) {
+  if (!std::filesystem::is_regular_file(marker::io_path(file), error)) {
     return {};
   }
-  const std::wstring wide = file.wstring();
-  std::string narrow;
-  for (const wchar_t c : wide) {
-    if (c > 0x7F) {
-      return {};
-    }
-    narrow += char(c);
-  }
-  return narrow;
+  return marker::engine_path(file);
 }
 
 // Another pack of the map's folder (recast.pak) as a narrow path, empty when it is not there.
 std::string side_pack(const std::string& level, const wchar_t* name) {
   const std::filesystem::path file = maps_folder() / level / name;
   std::error_code error;
-  if (!std::filesystem::is_regular_file(file, error)) {
+  if (!std::filesystem::is_regular_file(marker::io_path(file), error)) {
     return {};
   }
-  std::string narrow;
-  for (const wchar_t c : file.wstring()) {
-    if (c > 0x7F) {
-      return {};
-    }
-    narrow += char(c);
-  }
-  return narrow;
+  return marker::engine_path(file);
 }
 
 // A navmesh baked last time (recast.next.pak) takes the place of the map's recast.pak, before
@@ -245,56 +231,22 @@ bool hook_open_pack(void* pak) {
   return true;
 }
 
-// The marker pack's bytes: Levels/<level>/level.pak for every custom map (an empty file; the scan
-// only asks whether it is there).
-std::vector<std::uint8_t> marker_pack_bytes(const std::vector<std::string>& levels) {
-  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> entries;
-  for (const std::string& level : levels) {
-    entries.emplace_back("Levels/" + level + "/level.pak", std::vector<std::uint8_t>{0});
-  }
-  return files::stored_zip_entries(entries);
-}
-
-// The marker pack, written to the temp folder as a narrow path CryPak opens; empty on failure.
+// The marker pack (maps/level_marker.hpp: Levels/<level>/level.pak for every custom map), written
+// to the folder KCDS owns, %LOCALAPPDATA%\KCDS\markers\maps, as a narrow path CryPak opens; empty
+// on failure.
 std::string write_marker(const std::vector<std::string>& levels) {
-  const std::vector<std::uint8_t> bytes = marker_pack_bytes(levels);
-  wchar_t temp[MAX_PATH] = {};
-  const DWORD length = GetTempPathW(MAX_PATH, temp);
-  if (length == 0 || length >= MAX_PATH) {
-    return {};
-  }
-  const std::filesystem::path folder = std::filesystem::path(temp) / L"kcds-maps";
-  std::error_code error;
-  std::filesystem::create_directories(folder, error);
+  const std::filesystem::path folder = marker::folder_for(marker::local_app_data(), L"maps");
   // Earlier games' marker packs; one a running game has open is locked and stays.
-  if (markers == 0) {
-    std::vector<std::filesystem::path> earlier;
-    for (const auto& old : std::filesystem::directory_iterator(folder, error)) {
-      earlier.push_back(old.path());
-    }
-    for (const auto& old : earlier) {
-      std::error_code ignored;
-      std::filesystem::remove(old, ignored);
-    }
+  if (markers == 0 && !folder.empty()) {
+    marker::remove_earlier(folder, L"maps");
   }
   ++markers;
-  const std::filesystem::path file = folder / (L"maps-" + std::to_wstring(GetCurrentProcessId()) +
-                                               L"-" + std::to_wstring(markers) + L".pak");
-  {
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    if (!out) {
-      return {};
-    }
+  const marker::Placement placed =
+      marker::place(folder, L"maps", GetCurrentProcessId(), markers, marker::pack_bytes(levels));
+  if (!placed.ok() && log_line) {
+    log_line("MAPS marker pack not written: %s", placed.error.c_str());
   }
-  std::string narrow;
-  for (const wchar_t c : file.wstring()) {
-    if (c > 0x7F) {
-      return {};
-    }
-    narrow += char(c);
-  }
-  return narrow;
+  return placed.path;
 }
 
 // Mounts the marker pack of levels (the game's scan lists them from the next rescan) and hooks the
@@ -490,12 +442,31 @@ bool listed(const std::string& level) {
   return states.discovered(lower(level));
 }
 
+bool request_listing(const std::string& level) {
+  const std::string name = lower(level);
+  std::lock_guard<std::mutex> lock(maps_mutex);
+  if (states.discovered(name)) {
+    return true;
+  }
+  states.arrive(name);
+  return false;
+}
+
+bool listing_failed(const std::string& level) {
+  std::lock_guard<std::mutex> lock(maps_mutex);
+  return states.phase(lower(level)) == custom_state::Phase::Failed;
+}
+
 std::vector<std::string> names() {
   std::vector<std::string> out;
   {
     std::lock_guard<std::mutex> lock(maps_mutex);
     out = states.in_phase(custom_state::Phase::Discovered);
   }
+  // Only World Architect's maps: the studio's level is listed the same way but is no map to choose.
+  out.erase(std::remove_if(out.begin(), out.end(),
+                           [](const std::string& level) { return !is_custom(level); }),
+            out.end());
   std::sort(out.begin(), out.end());
   return out;
 }

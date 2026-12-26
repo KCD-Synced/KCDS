@@ -45,6 +45,16 @@ bool exists(const std::string& level);
 // Whether the game lists that custom map as a level (it can load it).
 bool listed(const std::string& level);
 
+// Has a level of KCDS's own (the studio's kcds_studio) listed by a later rescan, when its marker
+// pack was not mounted before the game's scan: the next frames mount the marker pack
+// (maps/level_marker.hpp), have the level system scan its levels again and, once it did, `listed`
+// is true; a step failing a few times in a row fails the level for good (`listing_failed`). True
+// when the level is listed already; any thread, the work is done by `frame` on the engine thread.
+bool request_listing(const std::string& level);
+
+// Whether the late listing of that level failed for good.
+bool listing_failed(const std::string& level);
+
 // The custom maps the game lists (World Architect's map choice), sorted by name.
 std::vector<std::string> names();
 

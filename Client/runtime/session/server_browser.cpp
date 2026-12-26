@@ -87,12 +87,51 @@ std::atomic<bool> tool_started{false};
 // already followed at the game's start and is not joined again.
 std::atomic<bool> browser_after_tool{false};
 
+// A tool that could not start tells the player why (a dialog over the game, in the game's window
+// when it has one), once; the notice is the studio's (studio/studio_scene.hpp report_failure).
+void show_tool_notice() {
+  const std::string notice = kcds::runtime::studio::take_notice();
+  if (notice.empty()) {
+    return;
+  }
+  log("MENU tool: %s", notice.c_str());
+  const int needed = MultiByteToWideChar(CP_UTF8, 0, notice.c_str(), -1, nullptr, 0);
+  std::wstring text(needed > 0 ? std::size_t(needed) : 0, L'\0');
+  if (needed > 0) {
+    MultiByteToWideChar(CP_UTF8, 0, notice.c_str(), -1, text.data(), needed);
+    text.resize(std::size_t(needed - 1));
+  }
+  MessageBoxW(static_cast<HWND>(kcd2s::native_chat::window()), text.c_str(),
+              L"KCDS - Asset/Animation Studio",
+              MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
+// The tool's start from the main menu failed after the local mode was on (the offline client did
+// not open): the local mode goes off and gives back what it changed, the tool is not started, the
+// page shows again and the loading screen ends with the local mode (its predicate), and the
+// player is told why. Browser thread.
+void abort_menu_start(bool studio, const char* reason) {
+  kcds::runtime::architect::local_mode::stop_from_menu();
+  tool_started.store(false);
+  if (studio) {
+    kcds::runtime::studio::leave();
+  }
+  kcds::menu::set_visible(true);
+  kcds::runtime::studio::post_notice(
+      std::string(studio ? "The Asset/Animation Studio" : "World Architect") +
+      " could not start: " + reason + ".");
+  show_tool_notice();
+}
+
 // The main menu's tool in this game: the local mode on (developer mode, the tool's
 // variables), the page down, and the offline client the local mode runs its resources in, as a
 // start in the tool opens it (network_session.cpp open_network). The engine thread then loads the
 // tool's world from the main menu (frame.cpp: the local mode's world config).
+// The studio's level is confirmed Ready before anything changes (local_mode::start_from_menu): when
+// it is not, the game stays in its main menu with the page up, and the player is told why.
 void start_tool(bool studio) {
   if (!kcds::runtime::architect::local_mode::start_from_menu(studio)) {
+    show_tool_notice();
     return;
   }
   tool_started.store(true);
@@ -114,6 +153,9 @@ void start_tool(bool studio) {
   }
   if (!open_client("127.0.0.1:9")) {
     log("MENU tool: the offline client did not open");
+    // The menu's start is undone as a failed level check undoes it: the local mode off, the
+    // settings given back, the page up again over the main menu, and the player told why.
+    abort_menu_start(studio, "the offline session did not open");
     return;
   }
   {
@@ -502,6 +544,8 @@ bool handle_bug_report_message(const std::string& text, const platform::MenuSess
 // Answers the page and handles the player's quit and update choices.
 void serve_page(platform::MenuSession& session) {
   quit_fallback_if_late();
+  // A tool that failed to start from the world's side (the studio's level never listed).
+  show_tool_notice();
   if (bug_report_requested.exchange(false)) {
     log("BUGREPORT dialog requested from the ESC menu");
     post_to_page({std::string("{\"type\":\"bugReport\"}")});
@@ -1204,6 +1248,7 @@ void leave_tool() {
   if (!kcds::runtime::architect::local_mode::stop_from_menu()) {
     // Started in the tool (the development launcher): no server list to go back to.
     log("MENU tool Leave: the game started in the tool, so it closes");
+    show_tool_notice();
     close_game(false);
     return;
   }
@@ -1227,5 +1272,34 @@ void leave_tool() {
   if (thread) {
     CloseHandle(thread);
   }
+}
+
+// A tool whose world could not start (the studio's level never listed, world_start.cpp): the
+// world was never requested, so there is no world to leave. What the menu's start changed goes
+// back, the page shows over the main menu again with the server list (a new browser thread, the
+// first one ended with the start), and the player is told why. A game that started in the tool
+// has nothing to go back to and closes.
+void abort_tool_start() {
+  const bool studio = kcds::runtime::studio::requested();
+  if (!kcds::runtime::architect::local_mode::stop_from_menu()) {
+    log("MENU tool start failed: the game started in the tool, so it closes");
+    show_tool_notice();
+    close_game(false);
+    return;
+  }
+  if (!tool_started.exchange(false)) {
+    return;
+  }
+  if (studio) {
+    kcds::runtime::studio::leave();
+  }
+  log("MENU tool start failed: back to the main menu and the server list");
+  browser_after_tool.store(true);
+  const HANDLE thread = CreateThread(nullptr, 0, browser_thread, nullptr, 0, nullptr);
+  if (thread) {
+    CloseHandle(thread);
+  }
+  kcds::menu::set_visible(true);
+  // The new browser thread tells the player (serve_page), not the engine thread.
 }
 }  // namespace kcds::game_client
