@@ -49,6 +49,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES game_folder/tests/game_folder_test.cpp game_folder/game_folder.cpp)
   kcd2s_add_test(NAME runtime.table_patch TARGET test_runtime_table_patch
     SOURCES startup_tables/tests/table_patch_test.cpp startup_tables/table_patch.cpp)
+  kcd2s_add_test(NAME runtime.changed_files TARGET test_runtime_changed_files
+    SOURCES native_ui/tests/changed_files_test.cpp)
   kcd2s_add_test(NAME runtime.tree_merge TARGET test_runtime_tree_merge
     SOURCES startup_tables/tests/tree_merge_test.cpp startup_tables/tree_merge.cpp)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
