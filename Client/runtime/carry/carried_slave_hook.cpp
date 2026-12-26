@@ -187,6 +187,39 @@ bool character_crc(void* slave_entity, std::string& file, std::uint32_t& crc) {
   return true;
 }
 
+// Whether the bytes can be written: committed pages the process may write, not guarded.
+bool writable_native(const void* at, std::size_t size) {
+  MEMORY_BASIC_INFORMATION page{};
+  if (!at || VirtualQuery(at, &page, sizeof(page)) != sizeof(page) || page.State != MEM_COMMIT ||
+      (page.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 ||
+      (page.Protect &
+       (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0) {
+    return false;
+  }
+  const auto begin = reinterpret_cast<std::uintptr_t>(at);
+  const auto region_end = reinterpret_cast<std::uintptr_t>(page.BaseAddress) + page.RegionSize;
+  return begin + size <= region_end;
+}
+
+// The game's lookup run with one entry's CRC and the carrier's class id put in its table, as its
+// own key. Both are put back when the lookup returns or faults (the finally block runs as the fault
+// unwinds), so the game's table is never left changed. Plain data only: a function with a
+// __try holds no C++ objects.
+void* lookup_with_entry(SlaveDatabase lookup, void* manager, int scope, void* master,
+                        void* master_anim, void* slave_entity, std::uint32_t* crc_at,
+                        std::uint32_t crc, std::uint32_t kept_crc, std::uint32_t* class_id_at,
+                        std::uint32_t class_id, std::uint32_t kept_class_id) {
+  void* found = nullptr;
+  __try {
+    *crc_at = crc;
+    *class_id_at = class_id;
+    found = lookup(manager, scope, master, master_anim, slave_entity);
+  } __finally {
+    *class_id_at = kept_class_id;
+    *crc_at = kept_crc;
+  }
+  return found;
+}
 void* __fastcall hooked_slave_database(void* manager, int scope, void* master, void* master_anim,
                                        void* slave_entity) {
   // A stopped adapter touches no multiplayer state: the game's lookup runs alone.
@@ -227,6 +260,9 @@ void* __fastcall hooked_slave_database(void* manager, int scope, void* master, v
     return found;
   }
   auto* class_id_at = reinterpret_cast<std::uint32_t*>(class_data + kClassId);
+  if (!writable_native(class_id_at, sizeof(*class_id_at))) {
+    return found;
+  }
   // Every class's entries: the carrier's own are tried first, then the other classes' (a carrier
   // whose class lists no carried body database borrows them; the class id is the lookup's key and
   // is set back right after the call).
@@ -250,14 +286,12 @@ void* __fastcall hooked_slave_database(void* manager, int scope, void* master, v
     const Entry& entry = entries[index];
     auto* entry_crc = reinterpret_cast<std::uint32_t*>(entry.at + kEntryCrc);
     std::uint32_t kept_crc = 0;
-    if (!read_native(entry_crc, kept_crc)) {
+    if (!read_native(entry_crc, kept_crc) || !writable_native(entry_crc, sizeof(*entry_crc))) {
       continue;
     }
-    *entry_crc = crc;
-    *class_id_at = entry.class_id;
-    found = original_slave_database(manager, scope, master, master_anim, slave_entity);
-    *class_id_at = class_id;
-    *entry_crc = kept_crc;
+    found = lookup_with_entry(original_slave_database, manager, scope, master, master_anim,
+                              slave_entity, entry_crc, crc, kept_crc, class_id_at, entry.class_id,
+                              class_id);
     if (found) {
       log("CARRY slave animation for the body of player=%u (%s, carried as a %s): %s", player,
           file.c_str(), as_female ? "woman" : "man", entry.database.c_str());

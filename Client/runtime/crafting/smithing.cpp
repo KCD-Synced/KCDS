@@ -2127,6 +2127,10 @@ CloseRecipeBook close_recipe_book = nullptr;
 std::uint32_t refused_station = 0;
 
 bool __fastcall hooked_can_use(std::uint32_t station, std::uint32_t user) {
+  // A stopped adapter touches no multiplayer state: the game's own check alone.
+  if (engine_stop::adapter_stopped()) {
+    return original_can_use ? original_can_use(station, user) : true;
+  }
   if (!original_can_use(station, user)) {
     return false;
   }

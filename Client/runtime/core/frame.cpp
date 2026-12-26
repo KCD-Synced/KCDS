@@ -178,6 +178,11 @@ void feature_faulted(GuardedFeature& feature) {
 
 template <class Tick>
 void guarded(GuardedFeature& feature, Tick&& tick) {
+  // Before the network lock: a feature that faulted holding it stopped the adapter, and taking it
+  // again would hang the engine thread.
+  if (adapter_stopped()) {
+    return;
+  }
   const std::uint64_t connection = current_connection();
   if (feature.connection != connection) {
     feature.connection = connection;
@@ -500,6 +505,8 @@ void frame() {
   guarded(placed_objects_feature, [] { tick_placed_objects(); });
   guarded(lights_feature, [] { tick_lights(); });
   guarded(carts_feature, [] { tick_carts(); });
+  if (adapter_stopped())
+    return;
   engine_stage = "previews";
   tick_previews(local_entity, now);
   engine_stage = "client resources";
