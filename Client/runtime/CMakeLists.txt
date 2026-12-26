@@ -249,6 +249,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES world/tests/navmesh_scheduler_test.cpp)
   kcd2s_add_test(NAME runtime.memory_pak_registry TARGET test_runtime_memory_pak_registry
     SOURCES assets/tests/memory_pak_registry_test.cpp)
+  kcd2s_add_test(NAME runtime.level_marker TARGET test_runtime_level_marker
+    SOURCES maps/tests/level_marker_test.cpp files/stored_zip.cpp files/zip_read.cpp)
+  kcd2s_add_test(NAME runtime.studio_discovery TARGET test_runtime_studio_discovery
+    SOURCES studio/tests/studio_discovery_test.cpp)
 endif()
 if(WIN32 AND KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.player_stats TARGET test_runtime_player_stats
