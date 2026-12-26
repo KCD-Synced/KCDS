@@ -287,8 +287,8 @@ void frame() {
   kcds::runtime::branding::watermark::set_in_world(in_world && multiplayer_world_ready.load() &&
                                                    loading_down_since_request.load() &&
                                                    !page_over_world.load());
-  engine_stage = "architect local mode";
   if (local_mode) {
+    engine_stage = "architect local mode";
     // The editor opens under the loading screen, so the player lands in it.
     const bool ready = in_world;
     std::lock_guard<std::mutex> lock(network_mutex);
@@ -298,16 +298,19 @@ void frame() {
         [](const kcd2s::sdk::Value& message) { return client->send_to_resource_runtime(message); });
     kcds::runtime::architect::world_look::frame(ready);
   }
+  engine_stage = "architect leave";
   // The editor's Leave: back to the main menu and its server list (session/server_browser.hpp).
   if (local_mode && kcds::runtime::architect::local_mode::take_leave()) {
     leave_tool();
   }
+  engine_stage = "first frame report";
   static bool first = true;
   if (first) {
     log("GAME UPDATE thread=%lu", GetCurrentThreadId());
     kcds::runtime::branding::report_applied_settings();
     first = false;
   }
+  engine_stage = "engine systems";
   void* framework = *framework_slot;
   if (!framework)
     return;
@@ -358,6 +361,7 @@ void frame() {
   // the authoritative WH local-player reference.
   if (!entity_system)
     return;
+  engine_stage = "local player lookup";
   auto services = get_services();
   auto game_interface = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + 8);
   if (!game_interface)
@@ -506,7 +510,9 @@ void frame() {
   if (combat_available.load()) {
     tick_native_attack_test(local_actor, now);
   }
+  engine_stage = "scripted input";
   tick_scripted_input(local_actor, now);
+  engine_stage = "trample replay";
   tick_trample_replay();
   engine_stage = "local look";
   LocalLookReading look;
