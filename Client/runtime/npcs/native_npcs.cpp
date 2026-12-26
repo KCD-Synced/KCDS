@@ -64,6 +64,8 @@ using namespace kcd2s;
 
 namespace kcds::game_client {
 
+namespace paths = kcds::runtime::world::navmesh_paths;
+
 std::unordered_map<core::EntityId, NativeNpc> native_npcs;
 std::unordered_map<core::EntityId, double> npc_retry_at;
 std::unordered_map<core::EntityId, kcds::runtime::npcs::UiRestoreState> npc_ui_restores;
@@ -106,8 +108,6 @@ constexpr double kNpcStallRetryMin = 3.0;
 constexpr std::uint32_t kNpcStallRetrySpread = 8;
 constexpr float kNpcStallMetres = 0.5f;
 constexpr float kNpcStallGoalMetres = 1.5f;
-// How far (each way: across, along, up and down) a walk's goal is moved to reach the navmesh.
-constexpr float kNpcGoalSnapHalf[3] = {2.0f, 2.0f, 2.5f};
 constexpr float kNpcAvoidFacingCos = 0.7071f;
 // A kinematic body's pace (metres a second) for the orders' walk, jog and run, the longest step
 // it takes in one frame (seconds), and how far above and below its way it looks for the ground.
@@ -622,6 +622,7 @@ void refresh_skeleton(core::EntityId id, NativeNpc& npc, void* entity) {
     kcds::runtime::player_animation::forget_body(id);
   }
   // The resource's clip, expression and order play again on the new skeleton.
+  paths::cancel_route(id);
   npc.animation.clear();
   npc.face.clear();
   npc.intent.clear();
@@ -653,6 +654,7 @@ kcds::runtime::npcs::BodyVisibilityAction sync_body_visibility(core::EntityId id
 }
 
 void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
+  paths::cancel_route(id);
   npc_ui_restores.erase(id);
   npc_combat_actor_attempted.erase(id);
   // The items its hands showed go with it (issue 016).
@@ -718,7 +720,7 @@ void stop_native_npc_walks(void* entity_system) {
   }
   unsigned stopped = 0;
   for (auto& [id, npc] : native_npcs) {
-    (void)id;
+    paths::cancel_route(id);
     if (void* entity = get_entity(entity_system, npc.engine_id)) {
       kcds::runtime::npcs::walk::stop(entity);
       ++stopped;
@@ -1092,17 +1094,9 @@ bool walk_next_leg(core::EntityId id, NativeNpc& npc, void* entity) {
 // when no way leads from where the body stands (it stays, the walk ends blocked); true with the
 // route left empty when the navmesh is not known here (no navmesh, the body off it): the game's
 // movement then plans the whole walk, as before.
-bool plan_route(core::EntityId id, NativeNpc& npc, const float from[3], const float goal[3]) {
-  namespace paths = kcds::runtime::world::navmesh_paths;
+bool apply_route(core::EntityId id, NativeNpc& npc, const float from[3], const float goal[3],
+                 const paths::Path& path) {
   namespace route = kcds::runtime::npcs::route;
-  npc.route.clear();
-  npc.route_at = 0;
-  npc.route_short = false;
-  const auto search_began = std::chrono::steady_clock::now();
-  const paths::Path path = paths::find(from, goal);
-  const double search_ms =
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - search_began)
-          .count();
   if (path.status == paths::Path::Status::NoNavmesh ||
       path.status == paths::Path::Status::StartOff) {
     log("NPC order npc=%u moveTo: no navmesh known under the body (status %d), the game plans it",
@@ -1131,7 +1125,7 @@ bool plan_route(core::EntityId id, NativeNpc& npc, const float from[3], const fl
         "nodes searched in %.1f ms, flags 0x%02x); stays, reported blocked",
         id, goal[0], goal[1], goal[2], from[0], from[1], from[2], int(path.status),
         planned.points.size(), length, end_gap, int(planned.reaches), int(planned.complete),
-        path.iterations, search_ms, unsigned(path.detail));
+        path.iterations, path.search_ms, unsigned(path.detail));
     return false;
   }
   npc.route = route::legs_of(planned.points);
@@ -1140,7 +1134,7 @@ bool plan_route(core::EntityId id, NativeNpc& npc, const float from[3], const fl
   npc.route_short = plan == route::Plan::Short;
   log("NPC order npc=%u moveTo: way of %zu corner(s), %.1f m, in %zu leg(s), %d nodes searched in "
       "%.1f ms%s",
-      id, planned.points.size(), length, npc.route.size(), path.iterations, search_ms,
+      id, planned.points.size(), length, npc.route.size(), path.iterations, path.search_ms,
       npc.route_short ? ", ends short of the goal (blocked there)" : "");
   if (npc.route_short) {
     log("NPC order npc=%u moveTo to (%.2f %.2f %.2f): the way ends %.1f m from it (reaches=%d "
@@ -1149,6 +1143,57 @@ bool plan_route(core::EntityId id, NativeNpc& npc, const float from[3], const fl
         unsigned(path.detail));
   }
   return true;
+}
+
+void start_walk(core::EntityId id, NativeNpc& npc, void* entity, const float from[3],
+                const float destination[3]) {
+  const auto& order = npc.order;
+  npc.walk_goal_set = true;
+  float first[3] = {destination[0], destination[1], destination[2]};
+  if (npc.route_at < npc.route.size()) {
+    first[0] = npc.route[npc.route_at].x;
+    first[1] = npc.route[npc.route_at].y;
+    first[2] = npc.route[npc.route_at].z;
+  }
+  const bool started = move_body(id, npc, entity, from, first, order.speed);
+  const char* how = npc.kinematic ? "glides" : "walks";
+  log("NPC order npc=%u %s to (%.2f %.2f %.2f) speed=%d %s", id, order.kind.c_str(), destination[0],
+      destination[1], destination[2], order.speed, started ? how : "refused by the game");
+  if (!started) {
+    const double now = local::clock_seconds();
+    if (now < npc.order_retry_until) {
+      npc.intent.clear();
+      npc.order_retry_at = now + kOrderRetryEvery;
+      return;
+    }
+    send_npc_intent_done(id, npc.epoch, order.sequence, integration::kNpcIntentFailed);
+  }
+}
+
+// The intent is remembered immediately, but the body has no active walk for avoidance or
+// stall detection until the matching route is collected.
+void plan_route(core::EntityId id, NativeNpc& npc, void* entity, const float from[3],
+                const float destination[3]) {
+  kcds::runtime::npcs::walk::stop(entity);
+  if (!paths::request_route({id, npc.epoch, npc.order.sequence}, from, destination)) {
+    send_npc_intent_done(id, npc.epoch, npc.order.sequence, integration::kNpcIntentFailed);
+  }
+}
+
+void collect_route(core::EntityId id, NativeNpc& npc, void* entity) {
+  const auto path = paths::take_route({id, npc.epoch, npc.order.sequence});
+  if (!path) {
+    return;
+  }
+  const float* tm = slot<const float*(__fastcall*)(void*)>(entity, 32)(entity);
+  const float from[3] = {tm[3], tm[7], tm[11]};
+  const float* destination = path->destination;
+  npc.walk_goal = core::Vec3{destination[0], destination[1], destination[2]};
+  if (!apply_route(id, npc, from, destination, *path)) {
+    send_npc_intent_done(id, npc.epoch, npc.order.sequence, integration::kNpcIntentBlocked);
+    return;
+  }
+  start_walk(id, npc, entity, from, destination);
 }
 
 // Carries out the resource's order on the simulator's body (npc.hpp NpcIntent): a moveTo walks
@@ -1231,13 +1276,19 @@ void apply_npc_intent(core::EntityId id, NativeNpc& npc, void* entity, const std
     log("NPC order npc=%u %s not carried out by the body yet", id, order.kind.c_str());
     return;
   }
+  npc.walk_started_at = -1.0;
+  npc.stall_since = -1.0;
+  if (order.kind == "moveTo" && !npc.kinematic) {
+    plan_route(id, npc, entity, from, destination);
+    return;
+  }
   // A goal off the navmesh (inside a wall or a piece of furniture, a little beside a place) the
   // game's path never reaches nor reports unreachable: the walk goes to the nearest walkable
   // point instead, and one with none near is blocked at once.
   if (!npc.kinematic) {
     namespace holes = kcds::runtime::world::navmesh_holes;
     float walkable[3] = {};
-    const auto found = holes::nearest_walkable(destination, kNpcGoalSnapHalf, walkable);
+    const auto found = holes::nearest_walkable(destination, paths::kNpcGoalSnapHalf, walkable);
     if (found == holes::Nearest::None) {
       walk::stop(entity);
       npc.walk_goal_set = false;
@@ -1251,34 +1302,7 @@ void apply_npc_intent(core::EntityId id, NativeNpc& npc, void* entity, const std
     }
   }
   npc.walk_goal = core::Vec3{destination[0], destination[1], destination[2]};
-  npc.walk_goal_set = true;
-  npc.detouring = false;
-  npc.walk_started_at = -1.0;
-  npc.stall_since = -1.0;
-  if (order.kind == "moveTo" && !npc.kinematic && !plan_route(id, npc, from, destination)) {
-    walk::stop(entity);
-    npc.walk_goal_set = false;
-    send_npc_intent_done(id, npc.epoch, order.sequence, integration::kNpcIntentBlocked);
-    return;
-  }
-  float first[3] = {destination[0], destination[1], destination[2]};
-  if (npc.route_at < npc.route.size()) {
-    first[0] = npc.route[npc.route_at].x;
-    first[1] = npc.route[npc.route_at].y;
-    first[2] = npc.route[npc.route_at].z;
-  }
-  const bool started = move_body(id, npc, entity, from, first, order.speed);
-  const char* how = npc.kinematic ? "glides" : "walks";
-  log("NPC order npc=%u %s to (%.2f %.2f %.2f) speed=%d %s", id, order.kind.c_str(), destination[0],
-      destination[1], destination[2], order.speed, started ? how : "refused by the game");
-  if (!started) {
-    const double now = local::clock_seconds();
-    if (now < npc.order_retry_until) {
-      npc.order_retry_at = now + kOrderRetryEvery;
-      return;
-    }
-    send_npc_intent_done(id, npc.epoch, order.sequence, integration::kNpcIntentFailed);
-  }
+  start_walk(id, npc, entity, from, destination);
 }
 
 // Where a player or an NPC is, as this client last heard from the server; false when unknown.
@@ -2481,6 +2505,10 @@ void report_finished_walks(void* entity_system, double now) {
       continue;
     }
     NativeNpc& npc = found->second;
+    // Stopping the previous task while planning can still post its completion.
+    if (npc.order.kind == "moveTo" && !npc.walk_goal_set && !npc.kinematic) {
+      continue;
+    }
     if (npc.order.kind == "follow" && npc.order.sequence == done.sequence) {
       npc.following = false;
       continue;
@@ -3028,6 +3056,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       // Another game runs it now: the same entity, its brain on or off. Taken over here, the body
       // gets its own AI LOD state back, which the replica held off (full detail for a body this
       // game made), and carries out the order it has from where it stands.
+      paths::cancel_route(id);
       it->second.authority = authority;
       it->second.brain_checked = false;
       void* level_entity = get_entity(entity_system, it->second.engine_id);
@@ -3151,6 +3180,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       npc.animated = slot<void*(__fastcall*)(void*)>(npc.actor, 90)(npc.actor);
     }
     if (epoch != npc.epoch) {
+      paths::cancel_route(id);
+      if (authority && npc.order.kind == "moveTo" && !npc.walk_goal_set) {
+        npc.intent.clear();
+      }
       npc.epoch = epoch;
       std::memset(npc.animation_sequences, 0, sizeof(npc.animation_sequences));
       log("NPC authority npc=%u simulator=%u epoch=%u local=%u", id, simulator, epoch,
@@ -3172,6 +3205,9 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       log("NPC carcass closed npc=%u %u", id, unsigned(carcass_closed));
     }
     if (!alive) {
+      if (!npc.killed) {
+        paths::cancel_route(id);
+      }
       // A body made after the death (a late joiner, a new simulator) wears what the NPC wore.
       const auto& outfit = std::get<std::string>(e.fields[integration::NpcOutfit]);
       if (!animal && !outfit.empty() && npc.actor && entity && !visibility.body_hidden &&
@@ -3255,6 +3291,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     if (authority) {
       // A teleport of the server's puts the body there; the first count is only taken.
       if (npc.teleport >= 0 && teleport != npc.teleport && entity) {
+        if (npc.order.kind == "moveTo" && !npc.walk_goal_set) {
+          paths::cancel_route(id);
+          npc.intent.clear();
+        }
         set_transform(entity, p, q);
         log("NPC teleport npc=%u to (%.2f %.2f %.2f)", id, p.x, p.y, p.z);
       }
@@ -3272,6 +3312,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       const bool kinematic = e.fields.size() > integration::NpcKinematic &&
                              std::get<bool>(e.fields[integration::NpcKinematic]);
       if (kinematic != npc.kinematic) {
+        paths::cancel_route(id);
         npc.kinematic = kinematic;
         npc.intent.clear();
         log("NPC locomotion npc=%u %s", id, kinematic ? "kinematic" : "native");
@@ -3279,12 +3320,17 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       // The resource's order, when it changed (also the one it had when this body took over).
       const auto& intent = std::get<std::string>(e.fields[integration::NpcIntent]);
       if (intent != npc.intent && entity && alive && now >= npc.order_retry_at) {
+        paths::cancel_route(id);
         npc.order_retry_at = 0.0;
         apply_npc_intent(id, npc, entity, intent);
         // Refused while the body is new: the same order comes again.
         if (npc.order_retry_at == 0.0) {
           npc.intent = intent;
         }
+      }
+      if (entity && intent == npc.intent && npc.order.kind == "moveTo" && !npc.kinematic &&
+          !npc.walk_goal_set) {
+        collect_route(id, npc, entity);
       }
       // Npc.setExpression: the simulator's body holds it, the clip sync shows it.
       if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,

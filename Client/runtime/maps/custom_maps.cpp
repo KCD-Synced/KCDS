@@ -16,16 +16,18 @@
 #include <iterator>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
 
+#include "../core/natives.hpp"
 #include "../files/base64.hpp"
 #include "../files/stored_zip.hpp"
 #include "../session/resource_cache.hpp"
+#include "custom_map_state.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "level_marker.hpp"
 
 namespace kcds::runtime::maps::custom {
 namespace {
@@ -44,14 +46,21 @@ constexpr std::size_t kLongestName = 32;
 constexpr unsigned kSetWorldPosReason = 0x400000u;
 // CCryAction's level system (GetILevelSystem), and CLevelSystem::Rescan (vtable slot 10,
 // empties the level list, scans "levels" again and finds the current level again by
-// its name), with the folder and tag CLevelSystem's constructor scans with.
+// its name), with the folder and tag CLevelSystem's constructor scans with. The function is found
+// by its bytes (the same in the Steam and Epic builds), and the slot must hold that address.
 constexpr std::size_t kLevelSystemAt = 1296;
 constexpr std::size_t kRescanSlot = 10;
-constexpr std::uintptr_t kRescanRva = 0x17DF5F8;
+constexpr const char* kRescanPattern =
+    "44 89 44 24 18 48 89 54 24 10 55 53 56 57 41 56 48 8D 6C 24 C9 48 81 EC 90 00 00 00 33 FF 48 "
+    "8B D9 48 85 D2 74 09 48 83 C1 30 E8 ?? ?? ?? ??";
 constexpr unsigned kMainLevelsTag = 0x4D41494Eu;
 // The most a map's files from a server may weigh, bytes.
 constexpr std::size_t kMostPack = 32u * 1024u * 1024u;
 constexpr std::size_t kMostAbout = 4096;
+// A step of a map's discovery (mounting its marker pack, the rescan) is tried this many times
+// before the map fails for good, about a second (frames) apart.
+constexpr unsigned kMostAttempts = 5;
+constexpr unsigned kFramesBetweenAttempts = 60;
 
 using AdjustFileName = const char*(__fastcall*)(void* pak, const char* path, char* out,
                                                 unsigned flags);
@@ -73,10 +82,9 @@ Fn slot(void* object, std::size_t offset) {
 Logger log_line = nullptr;
 OpenPackNamed original_open_pack = nullptr;
 std::mutex maps_mutex;
-// The custom maps the game lists, by level name (lower case).
-std::set<std::string> found;
-// Maps a server's resource brought, written and waiting to be listed.
-std::set<std::string> arrived;
+// Where each custom map is on its way to the game's level list (by level name, lower case); a
+// map is the game's only when Discovered.
+custom_state::MapStates states(kMostAttempts);
 // A map's file coming in pieces, by "<level>/<name>".
 struct Incoming {
   std::vector<std::uint8_t> bytes;
@@ -90,12 +98,11 @@ std::string pak_root;
 unsigned markers = 0;
 
 std::filesystem::path maps_folder() {
-  wchar_t local[MAX_PATH] = {};
-  const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
-  if (length == 0 || length >= MAX_PATH) {
+  const std::filesystem::path local = marker::local_app_data();
+  if (local.empty()) {
     return {};
   }
-  return std::filesystem::path(local) / L"KCDS" / L"maps";
+  return local / L"KCDS" / L"maps";
 }
 
 std::string lower(std::string text) {
@@ -104,39 +111,25 @@ std::string lower(std::string text) {
   return text;
 }
 
-// The map's pack as a narrow path CryPak opens (plain ASCII only), empty for none.
+// The map's pack as a narrow path CryPak opens (marker::engine_path: no path is refused for its
+// letters), empty for none.
 std::string pack_path(const std::string& level) {
   const std::filesystem::path file = maps_folder() / level / L"level.pak";
   std::error_code error;
-  if (!std::filesystem::is_regular_file(file, error)) {
+  if (!std::filesystem::is_regular_file(marker::io_path(file), error)) {
     return {};
   }
-  const std::wstring wide = file.wstring();
-  std::string narrow;
-  for (const wchar_t c : wide) {
-    if (c > 0x7F) {
-      return {};
-    }
-    narrow += char(c);
-  }
-  return narrow;
+  return marker::engine_path(file);
 }
 
 // Another pack of the map's folder (recast.pak) as a narrow path, empty when it is not there.
 std::string side_pack(const std::string& level, const wchar_t* name) {
   const std::filesystem::path file = maps_folder() / level / name;
   std::error_code error;
-  if (!std::filesystem::is_regular_file(file, error)) {
+  if (!std::filesystem::is_regular_file(marker::io_path(file), error)) {
     return {};
   }
-  std::string narrow;
-  for (const wchar_t c : file.wstring()) {
-    if (c > 0x7F) {
-      return {};
-    }
-    narrow += char(c);
-  }
-  return narrow;
+  return marker::engine_path(file);
 }
 
 // A navmesh baked last time (recast.next.pak) takes the place of the map's recast.pak, before
@@ -180,7 +173,7 @@ bool __fastcall hooked_open_pack(void* pak, const char* name, unsigned flags, vo
   bool known = false;
   {
     std::lock_guard<std::mutex> lock(maps_mutex);
-    known = !level.empty() && found.count(level) != 0;
+    known = !level.empty() && states.discovered(level);
   }
   const std::string real = known ? pack_path(level) : std::string();
   if (real.empty()) {
@@ -238,56 +231,28 @@ bool hook_open_pack(void* pak) {
   return true;
 }
 
-// The marker pack: Levels/<level>/level.pak for every custom map (an empty file; the scan only
-// asks whether it is there), written to the temp folder.
+// The marker pack (maps/level_marker.hpp: Levels/<level>/level.pak for every custom map), written
+// to the folder KCDS owns, %LOCALAPPDATA%\KCDS\markers\maps, as a narrow path CryPak opens; empty
+// on failure.
 std::string write_marker(const std::vector<std::string>& levels) {
-  std::vector<std::pair<std::string, std::vector<std::uint8_t>>> entries;
-  for (const std::string& level : levels) {
-    entries.emplace_back("Levels/" + level + "/level.pak", std::vector<std::uint8_t>{0});
-  }
-  const std::vector<std::uint8_t> bytes = files::stored_zip_entries(entries);
-  wchar_t temp[MAX_PATH] = {};
-  const DWORD length = GetTempPathW(MAX_PATH, temp);
-  if (length == 0 || length >= MAX_PATH) {
-    return {};
-  }
-  const std::filesystem::path folder = std::filesystem::path(temp) / L"kcds-maps";
-  std::error_code error;
-  std::filesystem::create_directories(folder, error);
+  const std::filesystem::path folder = marker::folder_for(marker::local_app_data(), L"maps");
   // Earlier games' marker packs; one a running game has open is locked and stays.
-  if (markers == 0) {
-    std::vector<std::filesystem::path> earlier;
-    for (const auto& old : std::filesystem::directory_iterator(folder, error)) {
-      earlier.push_back(old.path());
-    }
-    for (const auto& old : earlier) {
-      std::error_code ignored;
-      std::filesystem::remove(old, ignored);
-    }
+  if (markers == 0 && !folder.empty()) {
+    marker::remove_earlier(folder, L"maps");
   }
   ++markers;
-  const std::filesystem::path file = folder / (L"maps-" + std::to_wstring(GetCurrentProcessId()) +
-                                               L"-" + std::to_wstring(markers) + L".pak");
-  {
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-    if (!out) {
-      return {};
-    }
+  const marker::Placement placed =
+      marker::place(folder, L"maps", GetCurrentProcessId(), markers, marker::pack_bytes(levels));
+  if (!placed.ok() && log_line) {
+    log_line("MAPS marker pack not written: %s", placed.error.c_str());
   }
-  std::string narrow;
-  for (const wchar_t c : file.wstring()) {
-    if (c > 0x7F) {
-      return {};
-    }
-    narrow += char(c);
-  }
-  return narrow;
+  return placed.path;
 }
 
-// Lists levels as the game's (a marker pack for them) and hooks the level pack's opening the first
-// time; engine thread.
-bool list(const std::vector<std::string>& levels) {
+// Mounts the marker pack of levels (the game's scan lists them from the next rescan) and hooks the
+// level pack's opening the first time; engine thread. It does not make a map ready: that is the
+// rescan's.
+bool mount_markers(const std::vector<std::string>& levels) {
   if (!crypak || levels.empty()) {
     return false;
   }
@@ -296,13 +261,9 @@ bool list(const std::vector<std::string>& levels) {
       !marker.empty() && slot<OpenPacksBound>(crypak, kOpenPacksBound)(
                              crypak, pak_root.c_str(), marker.c_str(), kModPakFlags, nullptr);
   const bool hooked = opened && (original_open_pack || hook_open_pack(crypak));
-  if (hooked) {
-    std::lock_guard<std::mutex> lock(maps_mutex);
-    found.insert(levels.begin(), levels.end());
-  }
   if (log_line) {
-    log_line("MAPS %zu custom map(s) %s, level pack hook %s (first %s)", levels.size(),
-             opened ? "listed" : "NOT listed", hooked ? "on" : "off", levels.front().c_str());
+    log_line("MAPS %zu custom map(s) marker pack %s, level pack hook %s (first %s)", levels.size(),
+             opened ? "mounted" : "NOT mounted", hooked ? "on" : "off", levels.front().c_str());
   }
   return hooked;
 }
@@ -315,15 +276,17 @@ bool rescan(void* framework) {
     level_system =
         *reinterpret_cast<void**>(static_cast<std::uint8_t*>(framework) + kLevelSystemAt);
   }
-  const HMODULE game = GetModuleHandleW(L"WHGame.dll");
-  if (!level_system || !game) {
+  if (!level_system) {
     return false;
   }
   void* function = (*reinterpret_cast<void***>(level_system))[kRescanSlot];
-  const std::uintptr_t expected = reinterpret_cast<std::uintptr_t>(game) + kRescanRva;
-  if (reinterpret_cast<std::uintptr_t>(function) != expected) {
+  // Found once; a failed lookup stays null and is not repeated for every attempt.
+  static void* const expected =
+      kcds::game_client::resolve_unique("LevelSystemRescan", kRescanPattern);
+  if (!expected || function != expected) {
     if (log_line) {
-      log_line("MAPS level system rescan not found (slot %zu is not 1817DF5F8)", kRescanSlot);
+      log_line("MAPS level system rescan %s (slot %zu holds %p, found %p)",
+               expected ? "does not match its slot" : "not found", kRescanSlot, function, expected);
     }
     return false;
   }
@@ -398,6 +361,17 @@ void size_of(const std::string& level, float& size, float& height) {
   }
 }
 
+// The final word on maps that failed for good (they are not the game's, and are not tried again).
+void report_failed(const std::vector<std::string>& levels, const char* step) {
+  if (!log_line) {
+    return;
+  }
+  for (const std::string& level : levels) {
+    log_line("MAPS %s: FAILED for good after %u attempts (%s); the map is not listed",
+             level.c_str(), kMostAttempts, step);
+  }
+}
+
 }  // namespace
 
 bool is_custom(const std::string& level) {
@@ -432,7 +406,10 @@ void mount(void* pak, const char* binding_root, Logger logger) {
       take_next_navmesh(level);
     }
   }
-  list(levels);
+  // The game's own scan comes after this: its maps are discovered by it, no rescan.
+  const bool mounted = mount_markers(levels);
+  std::lock_guard<std::mutex> lock(maps_mutex);
+  states.startup_result(levels, mounted);
 }
 
 int map_size(const std::string& level) {
@@ -462,15 +439,34 @@ bool keep_next_navmesh(const std::string& level, const std::vector<std::uint8_t>
 
 bool listed(const std::string& level) {
   std::lock_guard<std::mutex> lock(maps_mutex);
-  return found.count(lower(level)) != 0;
+  return states.discovered(lower(level));
+}
+
+bool request_listing(const std::string& level) {
+  const std::string name = lower(level);
+  std::lock_guard<std::mutex> lock(maps_mutex);
+  if (states.discovered(name)) {
+    return true;
+  }
+  states.arrive(name);
+  return false;
+}
+
+bool listing_failed(const std::string& level) {
+  std::lock_guard<std::mutex> lock(maps_mutex);
+  return states.phase(lower(level)) == custom_state::Phase::Failed;
 }
 
 std::vector<std::string> names() {
   std::vector<std::string> out;
   {
     std::lock_guard<std::mutex> lock(maps_mutex);
-    out.assign(found.begin(), found.end());
+    out = states.in_phase(custom_state::Phase::Discovered);
   }
+  // Only World Architect's maps: the studio's level is listed the same way but is no map to choose.
+  out.erase(std::remove_if(out.begin(), out.end(),
+                           [](const std::string& level) { return !is_custom(level); }),
+            out.end());
   std::sort(out.begin(), out.end());
   return out;
 }
@@ -507,7 +503,7 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message) {
     const std::string level = lower(text_of(message, "map"));
     if (is_custom(level) && !pack_path(level).empty()) {
       std::lock_guard<std::mutex> lock(maps_mutex);
-      arrived.insert(level);
+      states.arrive(level);
     }
     return true;
   }
@@ -536,7 +532,7 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message) {
     }
     if (copied && name == "map.json" && !pack_path(level).empty()) {
       std::lock_guard<std::mutex> lock(maps_mutex);
-      arrived.insert(level);
+      states.arrive(level);
     }
     return true;
   }
@@ -582,30 +578,59 @@ bool handle_runtime_message(const kcd2s::sdk::Value& message) {
   // map.json comes last: the map is complete.
   if (name == "map.json" && !pack_path(level).empty()) {
     std::lock_guard<std::mutex> lock(maps_mutex);
-    arrived.insert(level);
+    states.arrive(level);
   }
   return true;
 }
 
 void frame(void* framework) {
-  std::vector<std::string> levels;
+  static unsigned wait = 0;
+  std::vector<std::string> pending;
+  bool mounted_waiting = false;
   {
     std::lock_guard<std::mutex> lock(maps_mutex);
-    for (const std::string& level : arrived) {
-      if (found.count(level) == 0) {
-        levels.push_back(level);
-      }
-    }
-    arrived.clear();
+    pending = states.in_phase(custom_state::Phase::Pending);
+    mounted_waiting = !states.in_phase(custom_state::Phase::Mounted).empty();
   }
-  if (levels.empty()) {
+  if (pending.empty() && !mounted_waiting) {
     return;
   }
-  const bool listed_now = list(levels);
-  const bool rescanned = listed_now && rescan(framework);
-  if (log_line) {
-    log_line("MAPS %zu new map(s) listed=%d levels scanned again=%d", levels.size(),
-             int(listed_now), int(rescanned));
+  // After a failed attempt, a while passes before the next.
+  if (wait > 0) {
+    --wait;
+    return;
+  }
+  bool failed_now = false;
+  if (!pending.empty()) {
+    const bool mounted = mount_markers(pending);
+    std::vector<std::string> failed;
+    {
+      std::lock_guard<std::mutex> lock(maps_mutex);
+      failed = states.mount_result(pending, mounted);
+    }
+    failed_now = !mounted;
+    report_failed(failed, "marker pack not mounted");
+  }
+  std::vector<std::string> scanning;
+  {
+    std::lock_guard<std::mutex> lock(maps_mutex);
+    scanning = states.in_phase(custom_state::Phase::Mounted);
+  }
+  if (!scanning.empty()) {
+    const bool rescanned = rescan(framework);
+    std::vector<std::string> failed;
+    {
+      std::lock_guard<std::mutex> lock(maps_mutex);
+      failed = states.rescan_result(rescanned);
+    }
+    failed_now = failed_now || !rescanned;
+    if (log_line) {
+      log_line("MAPS %zu map(s) mounted, levels scanned again=%d", scanning.size(), int(rescanned));
+    }
+    report_failed(failed, "levels not scanned again");
+  }
+  if (failed_now) {
+    wait = kFramesBetweenAttempts;
   }
 }
 

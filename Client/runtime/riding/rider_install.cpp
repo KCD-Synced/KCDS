@@ -90,7 +90,7 @@ DWORD resolve_rider_completion_natives() {
                      "4C 8B F1 33 FF 49 8B 06 48 8D 54 24 58 44 8B C7 49 8B CE"));
   native_mount_completed = reinterpret_cast<RiderActionEvent>(resolve_unique(
       "NativeMountCompletedEvent",
-      "BA 01 00 00 00 E9 ?? 00 00 00 CC CC 33 D2 38 91 B8 00 00 00 0F 94 C2 E9 ?? 00 00 00"));
+      "BA 01 00 00 00 E9 ?? ?? ?? ?? CC CC 33 D2 38 91 B8 00 00 00 0F 94 C2 E9 ?? ?? ?? ??"));
   native_dismount_completed = reinterpret_cast<RiderActionEvent>(resolve_unique(
       "NativeDismountCompletedEvent",
       "E9 03 00 00 00 CC CC CC 48 83 EC 28 80 B9 11 01 00 00 00 75 1D 48 83 B9 E0 00 00 00 00 74"));

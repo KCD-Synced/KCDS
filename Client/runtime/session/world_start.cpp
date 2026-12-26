@@ -21,6 +21,7 @@
 #include "../markers/blips.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "../quests/quests.hpp"
+#include "../studio/studio_scene.hpp"
 #include "../world_map/resource_world_map.hpp"
 #include "kcds/menu/compositor.hpp"
 #include "profile_settings.hpp"
@@ -32,6 +33,24 @@ namespace kcds::game_client {
 
 namespace sdk = kcd2s::sdk;
 
+// The tool's start that could not go on (server_browser.cpp): back to the main menu, or closed when
+// the game started in the tool.
+void abort_tool_start();
+
+static void fail_studio_start(const std::string& reason) {
+  // The next server can use the same revision. Return to the browser with no world request
+  // and let it handle cancellation and timeouts until that server supplies a world.
+  requested_revision = 0;
+  load_counter_before = 0;
+  multiplayer_world.store(false);
+  multiplayer_world_ready.store(false);
+  world_requested.store(false);
+  loading_down_since_request.store(false);
+  client_ready.store(false);
+  kcds::runtime::studio::report_failure(reason);
+  abort_tool_start();
+}
+
 // How long a world waits for the server's client resources before it loads without them.
 constexpr double kResourcesWaitSeconds = 120;
 
@@ -42,7 +61,7 @@ constexpr double kResourcesWaitSeconds = 120;
 bool resources_let_world_load(std::uint32_t revision, double now) {
   static ResourcesWait wait;
   bool ready = false;
-  bool failed = false;
+  bool runtime_failed = false;
   std::uint64_t generation = 0;
   {
     std::lock_guard<std::mutex> lock(network_mutex);
@@ -52,7 +71,7 @@ bool resources_let_world_load(std::uint32_t revision, double now) {
       return true;
     }
     ready = client->resources_ready();
-    failed = client->resource_runtime_failed();
+    runtime_failed = client->resource_runtime_failed();
     generation = network_client_generation;
   }
   if (ready) {
@@ -61,10 +80,10 @@ bool resources_let_world_load(std::uint32_t revision, double now) {
   if (wait.begin(revision, generation, now)) {
     log("SERVER WORLD revision=%u waits for the client resources", revision);
   }
-  if (failed || wait.waited(now) >= kResourcesWaitSeconds) {
+  if (runtime_failed || wait.waited(now) >= kResourcesWaitSeconds) {
     if (wait.report_once()) {
       log("SERVER WORLD revision=%u loads without the client resources (%s)", revision,
-          failed ? "the resource runtime failed" : "not ready in time");
+          runtime_failed ? "the resource runtime failed" : "not ready in time");
     }
     return true;
   }
@@ -92,6 +111,23 @@ void request_server_world(void* framework, void* entity_system,
   }
   if (!kcds::runtime::maps::dlc::owned(world.map)) {
     return;
+  }
+  // The studio's level only once it is confirmed Ready: listed by the game (its marker pack) and
+  // handed over from memory, as a custom map or KCD1's. A level that is still being listed is
+  // waited for a bounded time; a level that cannot be had ends the start with an error, once, not
+  // an endless loading screen.
+  if (kcds::runtime::studio::requested() && world.map == kcds::runtime::studio::kLevel) {
+    switch (kcds::runtime::studio::world_gate(now)) {
+      case kcds::runtime::studio::Gate::Ready:
+        break;
+      case kcds::runtime::studio::Gate::Waiting:
+        return;
+      case kcds::runtime::studio::Gate::Failed: {
+        const std::string why = kcds::runtime::studio::level_error();
+        fail_studio_start(why.empty() ? "the game did not list the studio's level in time" : why);
+        return;
+      }
+    }
   }
   // A fast travel that takes the player to another map ends, and its map screen closes, before
   // the level loads.
@@ -183,6 +219,11 @@ void request_server_world(void* framework, void* entity_system,
   auto accepted = slot<char(__fastcall*)(void*, const void*)>(helper, 0)(helper, params);
   string_assign(params + 136, "");
   log("Native NewGameDebug request accepted=%d; waiting for local actor", accepted);
+  if (!accepted && kcds::runtime::studio::requested() &&
+      world.map == kcds::runtime::studio::kLevel) {
+    fail_studio_start("the game refused to load the studio's level");
+    return;
+  }
   // The world loads now: the page hides (it stays loaded for a Disconnected popup).
   kcds::menu::set_visible(false);
   world_requested.store(true);
@@ -233,10 +274,10 @@ void finish_world_load(void* framework, void* services,
     natives.combat = combat_available.load();
     natives.riding = riding_available.load();
     natives.inventory = inventory_available.load();
-    for (const std::string& name : lookups.missing) {
-      if (!name.empty() && name.size() <= kcd2s::integration::kMaxClientNativeNameBytes &&
+    for (const std::string& missing : lookups.missing) {
+      if (!missing.empty() && missing.size() <= kcd2s::integration::kMaxClientNativeNameBytes &&
           natives.missing.size() < kcd2s::integration::kMaxClientNativeNames) {
-        natives.missing.push_back(name);
+        natives.missing.push_back(missing);
       }
     }
     client->peer().send_client_natives(natives);

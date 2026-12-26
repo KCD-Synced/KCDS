@@ -49,6 +49,9 @@ void* resolve_by_vtable_class(const char* name, const char* pattern, int displac
 void* resolve_by_text(const char* name, const char* pattern, int displacement, int length,
                       const char* text);
 
+// The database loaded by a constructor's RIP-relative lea, or null if its layout changed.
+std::uint8_t* database_from_constructor(void* constructor, std::size_t displacement);
+
 // The match whose call goes to `callee`.
 void* resolve_by_callee(const char* name, const char* pattern, int displacement, int length,
                         const void* callee);

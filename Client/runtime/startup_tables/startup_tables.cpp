@@ -89,6 +89,38 @@ std::string read_text(const std::filesystem::path& file) {
   return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
+// Publish a complete file in one rename. A failed write or close leaves the previous
+// version intact. A temporary file never matches the startup XML scan.
+bool replace_file(const std::filesystem::path& file, const char* data, std::size_t size) {
+  std::error_code error;
+  std::filesystem::create_directories(file.parent_path(), error);
+  if (error) {
+    return false;
+  }
+  std::filesystem::path temporary = file;
+  temporary += L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
+               std::to_wstring(GetCurrentThreadId()) + L".tmp";
+  std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    return false;
+  }
+  out.write(data, static_cast<std::streamsize>(size));
+  out.close();
+  if (out && MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    return true;
+  }
+  std::filesystem::remove(temporary, error);
+  return false;
+}
+
+bool keep_patch(const std::filesystem::path& file, const std::string& text) {
+  std::error_code error;
+  if (std::filesystem::file_size(file, error) == text.size() && !error && read_text(file) == text) {
+    return true;
+  }
+  return replace_file(file, text.data(), text.size());
+}
+
 // The server this start is for: the launcher's join target, else the last server joined, else the
 // launcher's configured server.
 std::string start_server(const std::filesystem::path& base) {
@@ -321,8 +353,12 @@ void mount(void* pak, const char* binding_root, Logger logger) {
   const std::filesystem::path pack = base / (folder + ".pak");
   {
     const std::vector<std::uint8_t> bytes = files::stored_zip_entries(entries);
-    std::ofstream out(pack, std::ios::binary | std::ios::trunc);
-    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    if (!replace_file(pack, reinterpret_cast<const char*>(bytes.data()), bytes.size())) {
+      if (log_line) {
+        log_line("STARTUP TABLES %s: could not write the startup pack", folder.c_str());
+      }
+      return;
+    }
   }
   const std::string pack_path = narrow(pack);
   const auto open_packs = reinterpret_cast<OpenPacksBound>(
@@ -351,10 +387,9 @@ void joining(const std::string& address) {
   if (folder.empty() || base.empty()) {
     return;
   }
-  std::error_code error;
-  std::filesystem::create_directories(base, error);
-  std::ofstream out(base / kLastServer, std::ios::binary | std::ios::trunc);
-  out << address;
+  if (!replace_file(base / kLastServer, address.data(), address.size()) && log_line) {
+    log_line("STARTUP TABLES could not save the last server");
+  }
 }
 
 bool keep(const std::string& path, const std::string& text) {
@@ -362,28 +397,29 @@ bool keep(const std::string& path, const std::string& text) {
     return false;
   }
   std::string folder;
+  {
+    std::lock_guard<std::mutex> lock(state_mutex);
+    folder = current_server;
+  }
+  const std::filesystem::path base = base_folder();
+  const std::string normalized = normal_path(path);
+  if (folder.empty() || base.empty() || !keep_patch(base / folder / normalized, text)) {
+    if (log_line) {
+      log_line("STARTUP TABLES %s: could not save %s", folder.c_str(), path.c_str());
+    }
+    // The caller still needs to know this is a startup patch, even when storage failed.
+    return true;
+  }
   bool loaded = false;
   bool tell = false;
   {
     std::lock_guard<std::mutex> lock(state_mutex);
-    folder = current_server;
-    const auto mounted = mounted_files.find(normal_path(path));
+    const auto mounted = mounted_files.find(normalized);
     loaded = mounted_server == folder && mounted != mounted_files.end() && mounted->second == text;
-    tell = !loaded && !told && !folder.empty();
+    tell = current_server == folder && !loaded && !told;
     if (tell) {
       told = true;
     }
-  }
-  const std::filesystem::path base = base_folder();
-  if (folder.empty() || base.empty()) {
-    return true;
-  }
-  const std::filesystem::path file = base / folder / std::filesystem::path(normal_path(path));
-  if (read_text(file) != text) {
-    std::error_code error;
-    std::filesystem::create_directories(file.parent_path(), error);
-    std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out.write(text.data(), std::streamsize(text.size()));
   }
   if (log_line) {
     log_line("STARTUP TABLES %s: %s kept, %s", folder.c_str(), path.c_str(),

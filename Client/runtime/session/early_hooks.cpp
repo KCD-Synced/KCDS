@@ -51,10 +51,12 @@ void install_early_hooks(StartupTargets& targets) {
           return resolve_unique(name, pattern, displacement, length);
         },
         log);
-    // The studio's level is listed only when its stub is on disk as the game starts.
-    kcds::runtime::studio::prepare_level_listing();
+    // The studio's level is listed by a marker pack of KCDS's own, mounted with the mod paks
+    // (branding/runtime_branding.cpp): nothing is written into the game's install folder. A start
+    // in the tool hands over the level's bytes now; the world's start checks that the level is
+    // listed too (studio::world_gate).
     if (kcds::runtime::architect::local_mode::enabled() && kcds::runtime::studio::requested()) {
-      kcds::runtime::studio::provide_level();
+      kcds::runtime::studio::provide_level_early();
     }
     // Joint turns on characters: the studio's posing and the players' pose
     // animations, through the game's joint operator queue.

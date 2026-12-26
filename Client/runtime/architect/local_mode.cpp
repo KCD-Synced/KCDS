@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <cwchar>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,8 @@ namespace sdk = kcd2s::sdk;
 // The seconds after the world is ready before the editor opens: none, so it is built (hidden)
 // while the game's loading screen is still up and the player lands in it.
 constexpr double kOpenDelaySeconds = 0.0;
+// How long the studio's world may take to stand once the game was asked to load it.
+constexpr double kStudioLoadSeconds = 120.0;
 // The game's system (services + 0x170, the ISystem that ISystem::Quit is called on) and its
 // developer mode flags (CSystem::SetDevMode).
 constexpr std::size_t kServicesSystem = 0x170;
@@ -69,6 +72,22 @@ bool developer_mode() {
     c = static_cast<wchar_t>(towlower(c));
   }
   return lower.find(L" -devmode") != std::wstring::npos;
+}
+
+// An environment variable of this process as it is now; nullopt when it is not set.
+std::optional<std::string> env_value(const char* name) {
+  const char* value = std::getenv(name);
+  if (!value) {
+    return std::nullopt;
+  }
+  return std::string(value);
+}
+
+// Gives an environment variable back as env_value found it (removed when it was not set), for both
+// the C runtime and the Windows API.
+void restore_env(const char* name, const std::optional<std::string>& before) {
+  _putenv_s(name, before ? before->c_str() : "");
+  SetEnvironmentVariableA(name, before ? before->c_str() : nullptr);
 }
 
 bool asked() {
@@ -292,18 +311,41 @@ bool start_from_menu(bool studio) {
     kcds::game_client::log("WORLD ARCHITECT not started from the menu: no game system yet");
     return false;
   }
-  // As CSystem::SetDevMode(true) at the game's start; what was there goes back on Leave.
-  was_dev_mode_before = system[kSystemWasDevMode];
-  dev_mode_before = system[kSystemDevMode];
-  system[kSystemWasDevMode] = 1;
-  system[kSystemDevMode] = 1;
-  // The tool's variables, as a start in the tool has them (read with getenv and the Windows API).
-  _putenv_s("KCDS_WORLD_ARCHITECT", "1");
-  _putenv_s("KCDS_ASSET_STUDIO", studio ? "1" : "0");
-  SetEnvironmentVariableW(L"KCDS_WORLD_ARCHITECT", L"1");
-  SetEnvironmentVariableW(L"KCDS_ASSET_STUDIO", studio ? L"1" : L"0");
-  if (studio) {
-    studio::provide_level();
+  // What was there goes back on Leave, or at once when the studio's level is not Ready.
+  const std::uint8_t was_dev_mode = system[kSystemWasDevMode];
+  const std::uint8_t dev_mode = system[kSystemDevMode];
+  const std::optional<std::string> architect_before = env_value("KCDS_WORLD_ARCHITECT");
+  const std::optional<std::string> studio_before = env_value("KCDS_ASSET_STUDIO");
+  // The menu changes nothing for good before the studio's level is confirmed Ready (listed by the
+  // game and handed over from memory): a failed check gives every setting back, leaves the local
+  // mode off and the main menu as it was, instead of an endless loading screen.
+  const bool started = studio::start_with_rollback(
+      [&] {
+        // As CSystem::SetDevMode(true) at the game's start.
+        was_dev_mode_before = was_dev_mode;
+        dev_mode_before = dev_mode;
+        system[kSystemWasDevMode] = 1;
+        system[kSystemDevMode] = 1;
+        // The tool's variables, as a start in the tool has them (read with getenv and the Windows
+        // API).
+        _putenv_s("KCDS_WORLD_ARCHITECT", "1");
+        _putenv_s("KCDS_ASSET_STUDIO", studio ? "1" : "0");
+        SetEnvironmentVariableW(L"KCDS_WORLD_ARCHITECT", L"1");
+        SetEnvironmentVariableW(L"KCDS_ASSET_STUDIO", studio ? L"1" : L"0");
+      },
+      [&] { return !studio || studio::provide_level(); },
+      [&] {
+        system[kSystemWasDevMode] = was_dev_mode;
+        system[kSystemDevMode] = dev_mode;
+        restore_env("KCDS_WORLD_ARCHITECT", architect_before);
+        restore_env("KCDS_ASSET_STUDIO", studio_before);
+      });
+  if (!started) {
+    const std::string why = studio::level_error();
+    studio::report_failure(why.empty() ? std::string("the studio's level is not ready") : why);
+    kcds::game_client::log("WORLD ARCHITECT not started from the menu: the studio's level is %s",
+                           studio::describe(studio::level_state()));
+    return false;
   }
   shown.store(false);
   started_from_menu.store(true);
@@ -446,6 +488,18 @@ void frame(bool in_world, unsigned runtime, const std::function<bool(const sdk::
     ready_since = -1.0;
   }
   open_bridge();
+  // The studio's world must stand within the limit of its request: a level the game's scan missed
+  // (a marker pack mounted is no proof it listed the level) never loads, and the loading screen
+  // would stay for good. The start ends with an error and, from the main menu, back to the menu:
+  // the world counts as not requested (a world still starting cannot be left) and the tool's Leave
+  // is served as the editor's own is (take_leave, frame.cpp leave_tool).
+  static studio::LoadWatch load_watch(kStudioLoadSeconds);
+  if (load_watch.timed_out(studio::requested() && kcds::game_client::world_requested.load(),
+                           in_world && loaded.load(), GetTickCount64() / 1000.0)) {
+    studio::report_failure("the game did not finish loading the studio's level in time");
+    kcds::game_client::world_requested.store(false);
+    leave_frames.store(2);
+  }
   // The world as this frame found it, and still loaded now: a map switch clears `loaded` before it
   // asks for the reopen, so the editor does not open again in the world being left (live
   // it opened at once, then not again in the new map, its camera off).

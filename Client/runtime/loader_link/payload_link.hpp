@@ -26,6 +26,19 @@ using Logger = void (*)(const char* format, ...);
 // Registers this client with the loader, once it runs; false without a loader.
 bool register_payload(void* module, Logger logger);
 
+// The payload's guard checks before requesting a swap, while all hooks still run. At the
+// loader's callback it must check again and prevent new handoffs on success. A refusal at
+// either point must leave the running client unchanged.
+enum class UnloadPhase { Check, Prepare };
+using UnloadGuard = bool (*)(UnloadPhase);
+void set_unload_guard(UnloadGuard guard);
+
+// The loader's callback. A guard may refuse before any thread is asked to stop.
+int prepare_unload();
+
+// The browser already handed off the swap when the loader called back and the guard refused.
+bool take_unload_refusal();
+
 // The client's long-lived threads: stopping() turns true when the client is about to be unloaded,
 // and every loop ends then; the unload waits for every thread that holds a ThreadScope (a thread
 // still running keeps the client's code mapped and running after the swap). Any thread.
@@ -57,8 +70,8 @@ void* closed_at_unload(void* handle);
 // Any thread.
 void on_stop(const char* name, std::function<void()> wake);
 
-// A step that takes back something of this client before it is unloaded; false when it could not
-// (the swap stops and the client keeps running). Any thread.
+// A step that takes back something of this client after its threads stop. A failure prevents
+// unloading the DLL but cannot restart the threads. Check eligibility in the guard instead.
 void on_unload(const char* name, std::function<bool()> step);
 
 // Asks the loader to unload this client and load the one at path, which then joins join (host:port

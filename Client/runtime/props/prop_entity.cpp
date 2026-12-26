@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 #include "pose_math.hpp"
 
@@ -119,7 +120,54 @@ constexpr std::int32_t kPhysicsNone = 0;
 constexpr std::int32_t kPhysicsStatic = 1;
 constexpr std::int32_t kPhysicsRigid = 2;
 constexpr std::int32_t kPhysicsSoft = 8;
-// I3DEngine: the material manager; its CreateMaterial and LoadMaterial.
+// The native buffers built on the stack and filled by the game's own initialisers: the spawn
+// parameters (144 bytes), the physicalize parameters (128 built, 112 used) and a script value
+// (32 bytes). Their sizes and each field's offset are checked at compile time, and every write and
+// read of a field goes through the helpers below, which cannot step past the buffer.
+constexpr std::size_t kNativeBufferAlignment = 16;
+static_assert(kSpawnParamsSize == 144 && kPhysicalizeParamsSize == 128 && kAnySize == 32);
+static_assert(kSpawnParamsSize % kNativeBufferAlignment == 0 &&
+              kPhysicalizeParamsSize % kNativeBufferAlignment == 0 &&
+              kAnySize % kNativeBufferAlignment == 0);
+static_assert(kSpawnGuid + sizeof(std::uint64_t) <= kSpawnParamsSize && kSpawnGuid % 8 == 0);
+static_assert(kSpawnClass + sizeof(void*) <= kSpawnParamsSize && kSpawnClass % 8 == 0);
+static_assert(kSpawnName + sizeof(void*) <= kSpawnParamsSize && kSpawnName % 8 == 0);
+static_assert(kSpawnFlags + sizeof(std::uint32_t) <= kSpawnParamsSize && kSpawnFlags % 4 == 0);
+static_assert(kSpawnFlagsExtended + sizeof(std::uint32_t) <= kSpawnParamsSize);
+static_assert(kSpawnPosition + 3 * sizeof(float) <= kSpawnParamsSize && kSpawnPosition % 4 == 0);
+static_assert(kSpawnRotation + 4 * sizeof(float) <= kSpawnParamsSize && kSpawnRotation % 4 == 0);
+static_assert(kPhysicalizeType + sizeof(std::int32_t) <= kPhysicalizeParamsSize);
+static_assert(kPhysicalizeSlot + sizeof(std::int32_t) <= kPhysicalizeParamsSize);
+static_assert(kPhysicalizeMass + sizeof(float) <= kPhysicalizeParamsSize);
+static_assert(kAnyValue + 3 * sizeof(float) <= kAnySize && kAnyValue + sizeof(void*) <= kAnySize);
+static_assert(kAnyValue % 8 == 0 && kAnyValue > sizeof(int));
+
+template <std::size_t Offset, std::size_t Count, std::size_t Size>
+void store_bytes(std::uint8_t (&buffer)[Size], const void* source) {
+  static_assert(Offset + Count <= Size, "the field is past the end of the native buffer");
+  std::memcpy(buffer + Offset, source, Count);
+}
+
+template <std::size_t Offset, class T, std::size_t Size>
+void store_field(std::uint8_t (&buffer)[Size], const T& value) {
+  static_assert(std::is_trivially_copyable_v<T>);
+  store_bytes<Offset, sizeof(T)>(buffer, &value);
+}
+
+template <class T, std::size_t Offset, std::size_t Size>
+T load_field(const std::uint8_t (&buffer)[Size]) {
+  static_assert(std::is_trivially_copyable_v<T>);
+  static_assert(Offset + sizeof(T) <= Size, "the field is past the end of the native buffer");
+  T value{};
+  std::memcpy(&value, buffer + Offset, sizeof(T));
+  return value;
+}
+// A skeleton has at most this many joints (a count past it is not read), a joint's name this many
+// characters, and the skeleton's per-joint function table (default_joint's `which`) this many
+// slots.
+constexpr std::size_t kMaxJointName = 256;
+constexpr int kMaxDefaultJointSlot =
+    32;  // I3DEngine: the material manager; its CreateMaterial and LoadMaterial.
 constexpr std::size_t kMaterialManager = 197;
 constexpr std::size_t kCreateMaterial = 3;
 constexpr std::size_t kLoadMaterial = 7;
@@ -338,7 +386,7 @@ void* spawn(const std::string& name, const float position[3], const char* model,
 namespace {
 
 bool spawn_params(void* system, const std::string& name, const char* entity_class,
-                  const float position[3], std::uint8_t* params);
+                  const float position[3], std::uint8_t (&params)[kSpawnParamsSize]);
 
 // An entity of the class that casts the sun's shadow (ENTITY_FLAG_CASTSHADOW in its spawn flags,
 // as the level's own objects have it): without it a roof let the sun through onto what stood
@@ -347,18 +395,17 @@ bool spawn_params(void* system, const std::string& name, const char* entity_clas
 void* spawn_shadow_caster(const std::string& name, const char* entity_class,
                           const float position[3], bool cast_shadows = true) {
   void* system = entities();
-  alignas(16) std::uint8_t params[kSpawnParamsSize];
+  alignas(kNativeBufferAlignment) std::uint8_t params[kSpawnParamsSize];
   if (!spawn_params(system, name, entity_class, position, params)) {
     return nullptr;
   }
-  std::uint32_t flags = 0;
-  std::memcpy(&flags, params + kSpawnFlags, sizeof(flags));
+  std::uint32_t flags = load_field<std::uint32_t, kSpawnFlags>(params);
   if (cast_shadows) {
     flags |= kCastShadowFlag;
   } else {
     flags &= ~kCastShadowFlag;
   }
-  std::memcpy(params + kSpawnFlags, &flags, sizeof(flags));
+  store_field<kSpawnFlags>(params, flags);
   return at_offset<SpawnEntity>(system, kSpawnEntity)(system, params, true);
 }
 
@@ -429,7 +476,7 @@ bool physicalize(void* entity, Physics physics, float mass) {
   if (!entity || !natives.physics_component || !placement.physics_params_init) {
     return false;
   }
-  alignas(16) std::uint8_t params[kPhysicalizeParamsSize];
+  alignas(kNativeBufferAlignment) std::uint8_t params[kPhysicalizeParamsSize];
   reinterpret_cast<PhysicalizeParamsInit>(placement.physics_params_init)(params);
   std::int32_t type = kPhysicsNone;
   if (physics == Physics::Rigid) {
@@ -440,10 +487,10 @@ bool physicalize(void* entity, Physics physics, float mass) {
     type = kPhysicsSoft;
   }
   const std::int32_t slot_index = kCharacterSlot;
-  std::memcpy(params + kPhysicalizeType, &type, sizeof(type));
-  std::memcpy(params + kPhysicalizeSlot, &slot_index, sizeof(slot_index));
+  store_field<kPhysicalizeType>(params, type);
+  store_field<kPhysicalizeSlot>(params, slot_index);
   if (physics == Physics::Rigid || physics == Physics::Soft) {
-    std::memcpy(params + kPhysicalizeMass, &mass, sizeof(mass));
+    store_field<kPhysicalizeMass>(params, mass);
   }
   // As the entity binding's Physicalize does: the entity's own physics proxy, made
   // first when it has none (a second component would leave the entity its old body).
@@ -470,8 +517,8 @@ namespace {
 // script SpawnEntity does; false when the class is unknown or a native is missing. `params` holds
 // the name's characters by pointer, so `name` must outlive the spawn.
 bool spawn_params(void* system, const std::string& name, const char* entity_class,
-                  const float position[3], std::uint8_t* params) {
-  if (!system || !natives.spawn_params_init) {
+                  const float position[3], std::uint8_t (&params)[kSpawnParamsSize]) {
+  if (!system || !natives.spawn_params_init || !entity_class || !position) {
     return false;
   }
   void* registry = at_offset<Get>(system, kClassRegistry)(system);
@@ -482,16 +529,15 @@ bool spawn_params(void* system, const std::string& name, const char* entity_clas
   }
   reinterpret_cast<SpawnParamsInit>(natives.spawn_params_init)(params);
   const char* name_text = name.c_str();
-  std::memcpy(params + kSpawnClass, &klass, sizeof(klass));
-  std::memcpy(params + kSpawnName, &name_text, sizeof(name_text));
-  std::uint32_t flags = 0;
-  std::memcpy(&flags, params + kSpawnFlags, sizeof(flags));
+  store_field<kSpawnClass>(params, klass);
+  store_field<kSpawnName>(params, name_text);
+  std::uint32_t flags = load_field<std::uint32_t, kSpawnFlags>(params);
   flags |= kSpawnScriptFlags;
-  std::memcpy(params + kSpawnFlags, &flags, sizeof(flags));
-  std::memcpy(&flags, params + kSpawnFlagsExtended, sizeof(flags));
+  store_field<kSpawnFlags>(params, flags);
+  flags = load_field<std::uint32_t, kSpawnFlagsExtended>(params);
   flags |= kSpawnScriptFlagsExtended;
-  std::memcpy(params + kSpawnFlagsExtended, &flags, sizeof(flags));
-  std::memcpy(params + kSpawnPosition, position, 3 * sizeof(float));
+  store_field<kSpawnFlagsExtended>(params, flags);
+  store_bytes<kSpawnPosition, 3 * sizeof(float)>(params, position);
   return true;
 }
 
@@ -501,8 +547,9 @@ bool set_script_flag_impl(void* entity, const char* key, bool flag) {
   if (!script) {
     return false;
   }
-  alignas(16) std::uint8_t value[kAnySize] = {};
-  std::memcpy(value, &kAnyBoolean, sizeof(kAnyBoolean));
+  alignas(kNativeBufferAlignment) std::uint8_t value[kAnySize] = {};
+  store_field<0>(value, kAnyBoolean);
+  static_assert(kAnyValue < kAnySize);
   value[kAnyValue] = flag ? 1 : 0;
   slot<SetValueAny>(script, kSetValueAny)(script, key, value, false);
   return true;
@@ -510,14 +557,12 @@ bool set_script_flag_impl(void* entity, const char* key, bool flag) {
 
 // The table of that key in a script table (a reference added for the caller), or null.
 void* table_in(void* table, const char* key) {
-  alignas(16) std::uint8_t holder[kAnySize] = {};
+  alignas(kNativeBufferAlignment) std::uint8_t holder[kAnySize] = {};
   if (!slot<GetValueAny>(table, kGetValueAny)(table, key, holder, false)) {
     return nullptr;
   }
-  int type = 0;
-  void* found = nullptr;
-  std::memcpy(&type, holder, sizeof(type));
-  std::memcpy(&found, holder + kAnyValue, sizeof(found));
+  const int type = load_field<int, 0>(holder);
+  void* found = load_field<void*, kAnyValue>(holder);
   return type == kAnyTable ? found : nullptr;
 }
 
@@ -528,35 +573,36 @@ bool set_properties(void* entity, const std::vector<ScriptProperty>& properties)
   if (!script) {
     return false;
   }
-  alignas(16) std::uint8_t holder[kAnySize] = {};
+  alignas(kNativeBufferAlignment) std::uint8_t holder[kAnySize] = {};
   if (!slot<GetValueAny>(script, kGetValueAny)(script, "Properties", holder, false)) {
     return false;
   }
-  int type = 0;
-  void* table = nullptr;
-  std::memcpy(&type, holder, sizeof(type));
-  std::memcpy(&table, holder + kAnyValue, sizeof(table));
+  const int type = load_field<int, 0>(holder);
+  void* table = load_field<void*, kAnyValue>(holder);
   if (type != kAnyTable || !table) {
     return false;
   }
   for (const ScriptProperty& property : properties) {
+    if (!property.key) {
+      continue;
+    }
     void* target = property.group ? table_in(table, property.group) : table;
     if (!target) {
       continue;
     }
-    alignas(16) std::uint8_t value[kAnySize] = {};
+    alignas(kNativeBufferAlignment) std::uint8_t value[kAnySize] = {};
     if (property.vector) {
-      std::memcpy(value, &kAnyVector, sizeof(kAnyVector));
-      std::memcpy(value + kAnyValue, property.vector, sizeof(float) * 3);
+      store_field<0>(value, kAnyVector);
+      store_bytes<kAnyValue, 3 * sizeof(float)>(value, property.vector);
     } else if (property.text) {
-      std::memcpy(value, &kAnyString, sizeof(kAnyString));
-      std::memcpy(value + kAnyValue, &property.text, sizeof(property.text));
+      store_field<0>(value, kAnyString);
+      store_field<kAnyValue>(value, property.text);
     } else if (property.boolean) {
-      std::memcpy(value, &kAnyBoolean, sizeof(kAnyBoolean));
+      store_field<0>(value, kAnyBoolean);
       value[kAnyValue] = property.number != 0.0f ? 1 : 0;
     } else {
-      std::memcpy(value, &kAnyNumber, sizeof(kAnyNumber));
-      std::memcpy(value + kAnyValue, &property.number, sizeof(property.number));
+      store_field<0>(value, kAnyNumber);
+      store_field<kAnyValue>(value, property.number);
     }
     slot<SetValueAny>(target, kSetValueAny)(target, property.key, value, false);
     if (target != table) {
@@ -572,7 +618,7 @@ bool set_properties(void* entity, const std::vector<ScriptProperty>& properties)
 
 void* spawn_class(const std::string& name, const char* entity_class, const float position[3]) {
   void* system = entities();
-  alignas(16) std::uint8_t params[kSpawnParamsSize];
+  alignas(kNativeBufferAlignment) std::uint8_t params[kSpawnParamsSize];
   if (!spawn_params(system, name, entity_class, position, params)) {
     return nullptr;
   }
@@ -583,12 +629,12 @@ void* spawn_class_with(const std::string& name, const char* entity_class, const 
                        const float rotation[4], const std::vector<ScriptProperty>& properties,
                        std::uint64_t guid) {
   void* system = entities();
-  alignas(16) std::uint8_t params[kSpawnParamsSize];
-  if (!spawn_params(system, name, entity_class, position, params)) {
+  alignas(kNativeBufferAlignment) std::uint8_t params[kSpawnParamsSize];
+  if (!rotation || !spawn_params(system, name, entity_class, position, params)) {
     return nullptr;
   }
-  std::memcpy(params + kSpawnRotation, rotation, 4 * sizeof(float));
-  std::memcpy(params + kSpawnGuid, &guid, sizeof(guid));
+  store_bytes<kSpawnRotation, 4 * sizeof(float)>(params, rotation);
+  store_field<kSpawnGuid>(params, guid);
   void* entity = at_offset<SpawnEntity>(system, kSpawnEntity)(system, params, false);
   if (!entity) {
     return nullptr;
@@ -829,7 +875,7 @@ std::vector<std::string> joint_names(void* entity) {
   }
   for (int id = 0; id < count; ++id) {
     const char* name = slot<JointName>(skeleton, kJointNameSlot)(skeleton, std::int16_t(id));
-    names.emplace_back(name ? name : "");
+    names.emplace_back(name ? std::string(name, strnlen(name, kMaxJointName)) : std::string());
   }
   return names;
 }
@@ -881,6 +927,10 @@ bool joint_pose_by_id(void* entity, int id, float position[3], float rotation[4]
 
 bool joint_places(void* entity, int count, float* positions, std::vector<bool>& known) {
   using AbsoluteJoint = const float*(__fastcall*)(void* pose, int id);
+  if (count > kMaxJoints || (count > 0 && !positions)) {
+    known.clear();
+    return false;
+  }
   known.assign(std::size_t(std::max(count, 0)), false);
   void* body = character(entity);
   void* pose = body ? slot<Get>(body, kSkeletonPose)(body) : nullptr;
@@ -914,7 +964,7 @@ bool default_joint(void* entity, const char* joint, int which, float position[3]
                    float rotation[4]) {
   using JointId = std::int16_t(__fastcall*)(void* skeleton, const char* name);
   using DefaultJoint = const float*(__fastcall*)(void* skeleton, std::int16_t id);
-  if (!entity || !joint) {
+  if (!entity || !joint || which < 0 || which > kMaxDefaultJointSlot) {
     return false;
   }
   void* character = slot<GetCharacter>(entity, kGetCharacter)(entity, kCharacterSlot);
@@ -989,16 +1039,14 @@ bool script_number(void* entity, const char* key, float& value) {
   if (!script) {
     return false;
   }
-  alignas(16) std::uint8_t holder[kAnySize] = {};
+  alignas(kNativeBufferAlignment) std::uint8_t holder[kAnySize] = {};
   if (!slot<GetValueAny>(script, kGetValueAny)(script, key, holder, false)) {
     return false;
   }
-  int type = 0;
-  std::memcpy(&type, holder, sizeof(type));
-  if (type != kAnyNumber) {
+  if (load_field<int, 0>(holder) != kAnyNumber) {
     return false;
   }
-  std::memcpy(&value, holder + kAnyValue, sizeof(value));
+  value = load_field<float, kAnyValue>(holder);
   return true;
 }
 
@@ -1011,9 +1059,9 @@ bool set_script_number(void* entity, const char* key, float value) {
   if (!script) {
     return false;
   }
-  alignas(16) std::uint8_t holder[kAnySize] = {};
-  std::memcpy(holder, &kAnyNumber, sizeof(kAnyNumber));
-  std::memcpy(holder + kAnyValue, &value, sizeof(value));
+  alignas(kNativeBufferAlignment) std::uint8_t holder[kAnySize] = {};
+  store_field<0>(holder, kAnyNumber);
+  store_field<kAnyValue>(holder, value);
   slot<SetValueAny>(script, kSetValueAny)(script, key, holder, false);
   return true;
 }

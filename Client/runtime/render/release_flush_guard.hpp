@@ -17,14 +17,14 @@
 // install: engine thread at startup; the hooks run on any render thread.
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 
 namespace kcds::runtime::render::release_flush_guard {
 
 using Logger = void (*)(const char* format, ...);
+using FindUnique = std::uint8_t* (*)(const char* name, const char* pattern);
 
-// Hooks the list flush and the release enqueue when both are where WHGame 1.5.5 has them.
-void install(std::uint8_t* image, std::size_t image_size, Logger logger);
+// The startup scanner must identify both functions before either hook is installed.
+void install(FindUnique find_unique, Logger logger);
 
 }  // namespace kcds::runtime::render::release_flush_guard

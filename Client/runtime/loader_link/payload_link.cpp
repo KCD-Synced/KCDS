@@ -24,6 +24,8 @@ namespace kcds::runtime::loader_link {
 namespace {
 
 Logger log_line = nullptr;
+std::atomic<UnloadGuard> unload_guard{nullptr};
+std::atomic<bool> unload_refused{false};
 std::atomic<bool> stop_requested{false};
 std::mutex threads_mutex;
 std::condition_variable threads_ended;
@@ -54,7 +56,23 @@ const KcdsLoaderApi* loader() {
   return api;
 }
 
+const KcdsPayloadApi payload_api = {KCDS_LOADER_API_VERSION, &prepare_unload};
+
+}  // namespace
+
+void set_unload_guard(UnloadGuard guard) {
+  unload_guard.store(guard);
+}
+
+bool take_unload_refusal() {
+  return unload_refused.exchange(false);
+}
+
 int prepare_unload() {
+  if (const auto guard = unload_guard.load(); guard && !guard(UnloadPhase::Prepare)) {
+    unload_refused.store(true);
+    return 1;
+  }
   // The client's threads first: each loop ends at its next turn.
   stop_requested.store(true);
   {
@@ -105,7 +123,7 @@ int prepare_unload() {
     }
     if (!it->second()) {
       if (log_line) {
-        log_line("PAYLOAD unload step failed: %s; the client keeps running", it->first.c_str());
+        log_line("PAYLOAD unload step failed: %s; the client stays mapped", it->first.c_str());
       }
       return 1;
     }
@@ -124,10 +142,6 @@ int prepare_unload() {
   }
   return 0;
 }
-
-const KcdsPayloadApi payload_api = {KCDS_LOADER_API_VERSION, &prepare_unload};
-
-}  // namespace
 
 bool stopping() {
   return stop_requested.load();
@@ -200,6 +214,9 @@ void on_unload(const char* name, std::function<bool()> step) {
 }
 
 bool request_swap(const std::wstring& path, const std::string& join) {
+  if (const auto guard = unload_guard.load(); guard && !guard(UnloadPhase::Check)) {
+    return false;
+  }
   if (!loader()) {
     return false;
   }

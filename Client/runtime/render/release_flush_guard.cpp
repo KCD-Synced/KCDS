@@ -1,6 +1,5 @@
 #include "release_flush_guard.hpp"
 
-#include <cstring>
 #include <vector>
 
 #include "MinHook.h"
@@ -8,16 +7,12 @@
 namespace kcds::runtime::render::release_flush_guard {
 namespace {
 
-// The list flush and the release enqueue, by their place in WHGame 1.5.5
-// and checked by their first bytes.
-constexpr std::size_t kFlushOffset = 0x1DEA930;
-constexpr std::size_t kEnqueueOffset = 0x7ABC50;
-constexpr std::uint8_t kFlushPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x6C,
-                                           0x24, 0x18, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56,
-                                           0x41, 0x57, 0x48, 0x83, 0xEC, 0x60};
-constexpr std::uint8_t kEnqueuePrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89,
-                                             0x74, 0x24, 0x18, 0x48, 0x89, 0x54, 0x24,
-                                             0x10, 0x57, 0x48, 0x83, 0xEC, 0x30};
+constexpr const char* kFlushPattern =
+    "48 89 5C 24 10 48 89 6C 24 18 56 57 41 54 41 56 41 57 48 83 EC 60 48 8B 01 48 8B F9 8B F2 "
+    "48 8D 2C F0 48 8D 8D A8 29 00 00";
+constexpr const char* kEnqueuePattern =
+    "48 89 5C 24 08 48 89 74 24 18 48 89 54 24 10 57 48 83 EC 30 48 8B 02 48 8B CA 48 8B 1D ?? "
+    "?? ?? ?? 48 8B FA FF 50 18 48 8B 8B F8 00 00 00";
 
 // The flush: the renderer's address (held), the list (0 or 1).
 using Flush = void(__fastcall*)(void** renderer, unsigned list);
@@ -64,37 +59,43 @@ void __fastcall guarded_flush(void** renderer, unsigned list) {
   }
 }
 
-bool matches(std::uint8_t* image, std::size_t image_size, std::size_t offset,
-             const std::uint8_t* prologue, std::size_t length) {
-  if (offset + length > image_size) {
-    return false;
-  }
-  return std::memcmp(image + offset, prologue, length) == 0;
-}
-
 }  // namespace
 
-void install(std::uint8_t* image, std::size_t image_size, Logger logger) {
-  log_line = logger;
-  if (!image || original_flush) {
+void install(FindUnique find_unique, Logger logger) {
+  if (!find_unique || original_flush || original_enqueue) {
     return;
   }
-  const bool found =
-      matches(image, image_size, kFlushOffset, kFlushPrologue, sizeof(kFlushPrologue)) &&
-      matches(image, image_size, kEnqueueOffset, kEnqueuePrologue, sizeof(kEnqueuePrologue));
-  if (!found) {
+  log_line = logger;
+  void* flush = find_unique("RenderReleaseFlush", kFlushPattern);
+  void* enqueue = find_unique("RenderReleaseEnqueue", kEnqueuePattern);
+  if (!flush || !enqueue) {
     if (log_line) {
-      log_line("RENDER release flush not where WHGame 1.5.5 has it: no guard");
+      log_line("RENDER release functions not uniquely identified: no guard");
     }
     return;
   }
-  void* flush = image + kFlushOffset;
-  void* enqueue = image + kEnqueueOffset;
-  const bool hooked = MH_CreateHook(enqueue, reinterpret_cast<void*>(&guarded_enqueue),
-                                    reinterpret_cast<void**>(&original_enqueue)) == MH_OK &&
-                      MH_CreateHook(flush, reinterpret_cast<void*>(&guarded_flush),
-                                    reinterpret_cast<void**>(&original_flush)) == MH_OK &&
-                      MH_EnableHook(enqueue) == MH_OK && MH_EnableHook(flush) == MH_OK;
+  // Enqueue passes through until flush starts collecting releases. Enable it first.
+  const bool enqueue_created = MH_CreateHook(enqueue, reinterpret_cast<void*>(&guarded_enqueue),
+                                             reinterpret_cast<void**>(&original_enqueue)) == MH_OK;
+  const bool flush_created =
+      enqueue_created && MH_CreateHook(flush, reinterpret_cast<void*>(&guarded_flush),
+                                       reinterpret_cast<void**>(&original_flush)) == MH_OK;
+  const bool enqueue_enabled = flush_created && MH_EnableHook(enqueue) == MH_OK;
+  const bool hooked = enqueue_enabled && MH_EnableHook(flush) == MH_OK;
+  if (!hooked) {
+    if (enqueue_enabled) {
+      MH_DisableHook(enqueue);
+    }
+    if (flush_created && MH_RemoveHook(flush) == MH_OK) {
+      original_flush = nullptr;
+    }
+    if (enqueue_created && MH_RemoveHook(enqueue) == MH_OK) {
+      original_enqueue = nullptr;
+    }
+    if (log_line && (original_flush || original_enqueue)) {
+      log_line("RENDER release flush guard rollback incomplete");
+    }
+  }
   if (log_line) {
     log_line("RENDER release flush guard hooked=%u", unsigned(hooked));
   }

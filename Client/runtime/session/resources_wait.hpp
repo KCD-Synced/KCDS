@@ -10,13 +10,13 @@ namespace kcds::game_client {
 class ResourcesWait {
  public:
   // Starts the wait when the world or the client is new; returns true when it started.
-  bool begin(std::uint32_t revision, std::uint64_t client, double now) {
-    if (started_ && revision == revision_ && client == client_) {
+  bool begin(std::uint32_t revision, std::uint64_t generation, double now) {
+    if (started_ && revision == revision_ && generation == client_) {
       return false;
     }
     started_ = true;
     revision_ = revision;
-    client_ = client;
+    client_ = generation;
     since_ = now;
     reported_ = false;
     return true;

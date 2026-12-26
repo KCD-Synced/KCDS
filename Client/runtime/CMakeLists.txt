@@ -49,6 +49,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES game_folder/tests/game_folder_test.cpp game_folder/game_folder.cpp)
   kcd2s_add_test(NAME runtime.table_patch TARGET test_runtime_table_patch
     SOURCES startup_tables/tests/table_patch_test.cpp startup_tables/table_patch.cpp)
+  kcd2s_add_test(NAME runtime.changed_files TARGET test_runtime_changed_files
+    SOURCES native_ui/tests/changed_files_test.cpp)
   kcd2s_add_test(NAME runtime.tree_merge TARGET test_runtime_tree_merge
     SOURCES startup_tables/tests/tree_merge_test.cpp startup_tables/tree_merge.cpp)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
@@ -235,8 +237,27 @@ if(KCD2S_BUILD_TESTS)
     SOURCES discord/discord_activity_test.cpp)
   kcd2s_add_test(NAME runtime.discord_login TARGET test_runtime_discord_login
     SOURCES identity/discord_callback_test.cpp)
+  kcd2s_add_test(NAME runtime.custom_map_state TARGET test_runtime_custom_map_state
+    SOURCES maps/tests/custom_map_state_test.cpp)
+  kcd2s_add_test(NAME runtime.navmesh_path_buffers TARGET test_runtime_navmesh_path_buffers
+    SOURCES world/tests/navmesh_path_buffers_test.cpp)
+  kcd2s_add_test(NAME runtime.crash_site TARGET test_runtime_crash_site
+    SOURCES crash/tests/crash_site_test.cpp)
+  kcd2s_add_test(NAME runtime.engine_stop TARGET test_runtime_engine_stop
+    SOURCES core/tests/engine_stop_test.cpp)
+  kcd2s_add_test(NAME runtime.navmesh_scheduler TARGET test_runtime_navmesh_scheduler
+    SOURCES world/tests/navmesh_scheduler_test.cpp)
+  kcd2s_add_test(NAME runtime.memory_pak_registry TARGET test_runtime_memory_pak_registry
+    SOURCES assets/tests/memory_pak_registry_test.cpp)
+  kcd2s_add_test(NAME runtime.level_marker TARGET test_runtime_level_marker
+    SOURCES maps/tests/level_marker_test.cpp files/stored_zip.cpp files/zip_read.cpp)
+  kcd2s_add_test(NAME runtime.studio_discovery TARGET test_runtime_studio_discovery
+    SOURCES studio/tests/studio_discovery_test.cpp)
 endif()
 if(WIN32 AND KCD2S_BUILD_TESTS)
+  kcd2s_add_test(NAME runtime.payload_link TARGET test_runtime_payload_link
+    SOURCES loader_link/tests/payload_link_test.cpp loader_link/payload_link.cpp
+    LIBS kcds::loader_abi kcd2s::bridge psapi)
   kcd2s_add_test(NAME runtime.player_stats TARGET test_runtime_player_stats
     SOURCES stats/player_stats_test.cpp stats/player_stats.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.human_overlay TARGET test_runtime_human_overlay

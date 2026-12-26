@@ -1,7 +1,6 @@
 // KCDS branding and startup settings applied at runtime; see runtime_branding.hpp.
 //
-// WHGame.dll 1.5.5 (sha256 bdf8f9e4...). The engine start sequence in
-// CSystem::Init that this file relies on:
+// The engine start sequence in CSystem::Init that this file relies on:
 //
 //  LoadUserConfigs: "Loading user cfg files...", tester.cfg,
 //                developer.cfg, user.cfg through CSystem::LoadConfiguration.
@@ -37,6 +36,7 @@
 #include "../maps/custom_maps.hpp"
 #include "../render/release_flush_guard.hpp"
 #include "../startup_tables/startup_tables.hpp"
+#include "../studio/studio_scene.hpp"
 #include "../testing/background_mode.hpp"
 #include "MinHook.h"
 #include "kcd2s/bridge/sigscan.hpp"
@@ -98,7 +98,13 @@ constexpr std::size_t kSystemGetPakSlot = 0x230;
 constexpr std::size_t kPakOpenPacksSlot = 0x48;
 constexpr unsigned kModPakFlags = 0x10400;
 
-// --- Signatures (original WHGame 1.5.5 bytes, RIP displacements wildcarded) ----------------------
+// --- Signatures (RIP displacements wildcarded) ---------------------------------------------------
+
+// The table patch listing loads the game's CryPak pointer before enumerating patches.
+constexpr const char* kPatchListPattern =
+    "48 89 5C 24 18 48 89 74 24 20 57 41 56 41 57 48 81 EC F0 01 00 00 48 8B 05 ?? ?? ?? ?? 48 "
+    "33 C4 48 89 84 24 E0 01 00 00";
+constexpr std::size_t kPatchListCryPakMov = 0xC3;
 
 // The lea at +18 references "Loading user cfg files...".
 constexpr const char* kLoadUserConfigsPattern =
@@ -492,6 +498,10 @@ void mount_branding_pak(void* mod_manager, const char* const* game_folder) {
   kcds::runtime::maps::custom::mount(pak, *game_folder, log_line);
   // The Kingdom Come: Deliverance map (kcd1/kcd1_map.hpp), from the player's own copy of KCD1.
   kcds::runtime::kcd1::mount(pak, *game_folder, log_line);
+  // The Asset/Animation Studio's level (studio/studio_scene.hpp): its marker pack lies in KCDS's
+  // own folder, so the game's scan lists the level on a read-only install too, for a start in the
+  // tool and one from the main menu.
+  kcds::runtime::studio::mount_marker(pak, *game_folder);
   // A server's own perks (startup_tables/startup_tables.hpp): read with the game's tables.
   kcds::runtime::startup_tables::mount(pak, *game_folder, log_line);
 }
@@ -637,6 +647,30 @@ void install_pak_hook() {
                reinterpret_cast<void**>(&original_open_mod_paks));
 }
 
+void install_table_load_hook() {
+  auto* patch_list = find_unique("TablePatchList", kPatchListPattern);
+  if (!patch_list) {
+    return;
+  }
+  if (!inside_image(patch_list, kPatchListCryPakMov + 7)) {
+    note("BRANDING TablePatchList CryPak load extends beyond the image");
+    return;
+  }
+  auto* instruction = patch_list + kPatchListCryPakMov;
+  constexpr std::uint8_t kMovRbxRip[] = {0x48, 0x8B, 0x1D};
+  if (std::memcmp(instruction, kMovRbxRip, sizeof(kMovRbxRip)) != 0) {
+    note("BRANDING TablePatchList unexpected CryPak load opcode");
+    return;
+  }
+  auto* global = rip_target(instruction, 3, 7);
+  if (!global || !inside_image(global, sizeof(void*))) {
+    note("BRANDING TablePatchList CryPak pointer outside the image");
+    return;
+  }
+  kcds::runtime::startup_tables::hook_table_loads(patch_list,
+                                                  reinterpret_cast<void* const*>(global), log_line);
+}
+
 void install_engine_hooks(HMODULE game, const char* trigger) {
   if (engine_hooks_attempted.exchange(true)) {
     return;
@@ -660,21 +694,9 @@ void install_engine_hooks(HMODULE game, const char* trigger) {
   install_loading_hint_hook();
   // The game's render-resource release lists, so unloading a custom map cannot hang the game
   // (render/release_flush_guard).
-  kcds::runtime::render::release_flush_guard::install(image, image_size, log_line);
-  // A server's own perks (startup_tables/): mounted at the game's first table patch listing,
-  // before the perk table's patches are listed. Taken by its place in WHGame 1.5.5 and checked by
-  // its first bytes, the game's CryPak global beside it.
-  constexpr std::uint8_t kPatchListPrologue[] = {0x48, 0x89, 0x5C, 0x24, 0x18, 0x48, 0x89, 0x74,
-                                                 0x24, 0x20, 0x57, 0x41, 0x56, 0x41, 0x57, 0x48,
-                                                 0x81, 0xEC, 0xF0, 0x01, 0x00, 0x00};
-  std::uint8_t* patch_list = image + 0x96D914;
-  if (image_size > 0x492D858 &&
-      std::memcmp(patch_list, kPatchListPrologue, sizeof(kPatchListPrologue)) == 0) {
-    kcds::runtime::startup_tables::hook_table_loads(
-        patch_list, reinterpret_cast<void* const*>(image + 0x492D850), log_line);
-  } else {
-    note("BRANDING table patch listing not where WHGame 1.5.5 has it: server perks unavailable");
-  }
+  kcds::runtime::render::release_flush_guard::install(find_unique, log_line);
+  // Mount server perks at the first table patch listing, before the perk table is read.
+  install_table_load_hook();
   engine_hooks_finished.store(true);
 }
 

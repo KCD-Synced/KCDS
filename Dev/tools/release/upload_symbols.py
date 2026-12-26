@@ -8,6 +8,10 @@ are never shipped. The upload uses the Sentry debug-file protocol that GlitchTip
 gzipped SHA-1-named chunks to the organization's chunk-upload endpoint, then difs/assemble per
 file; GlitchTip reads each file's debug id itself. Files the server already has are skipped.
 
+After the upload each binary's debug id (the GUID and age of its PE CodeView record: the id a crash
+report names the module by) is checked against the debug ids the server registered for the binary
+and for its PDB, so a release whose symbols cannot match its own crashes fails here.
+
 Token: ~/.kcds/glitchtip-symbols-token (project:write), or the file --token-file names (the
 release workflow's), read from the file and never printed.
 """
@@ -17,6 +21,8 @@ import gzip
 import hashlib
 import json
 from pathlib import Path
+import re
+import struct
 import sys
 import time
 import urllib.error
@@ -33,6 +39,8 @@ TOKEN = Path.home() / ".kcds/glitchtip-symbols-token"
 USER_AGENT = "kcds-release-symbols"
 # Seconds to wait for GlitchTip to finish assembling the uploaded files.
 ASSEMBLE_TIMEOUT = 120
+# Most listing pages to read when looking for the registered debug files.
+LISTING_PAGES = 60
 # Shipped third-party binaries (sentry-native's crash handler, Steam Audio's prebuilt phonon.dll):
 # uploaded when their PDB exists.
 THIRD_PARTY = {"crashpad_handler.exe", "phonon.dll"}
@@ -84,6 +92,133 @@ def symbol_files(build):
     return files
 
 
+def codeview_debug_id(path):
+    """The debug id of a PE file, "<guid>-<age in hex>" in lower case, from its CodeView (RSDS)
+    debug directory record; None when the file is not a PE with one."""
+    try:
+        with open(path, "rb") as file:
+            head = file.read(0x1000)
+            if len(head) < 0x40 or head[:2] != b"MZ":
+                return None
+            (pe,) = struct.unpack_from("<I", head, 0x3C)
+            file.seek(pe)
+            header = file.read(24 + 240)
+            if len(header) < 24 or header[:4] != b"PE\0\0":
+                return None
+            optional_size = struct.unpack_from("<H", header, 20)[0]
+            (magic,) = struct.unpack_from("<H", header, 24)
+            # The debug directory is data directory 6 (after the 16-byte entries 0-5).
+            directories = 24 + (112 if magic == 0x20B else 96)
+            if magic not in (0x10B, 0x20B) or optional_size < directories - 24 + 7 * 8:
+                return None
+            debug_rva, debug_size = struct.unpack_from("<II", header, directories + 6 * 8)
+            if debug_rva == 0 or debug_size == 0:
+                return None
+            sections = struct.unpack_from("<H", header, 6)[0]
+            file.seek(pe + 24 + optional_size)
+            table = file.read(40 * sections)
+            offset = None
+            for index in range(len(table) // 40):
+                virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from(
+                    "<IIII", table, index * 40 + 8
+                )
+                if virtual_address <= debug_rva < virtual_address + max(virtual_size, raw_size):
+                    offset = raw_pointer + debug_rva - virtual_address
+                    break
+            if offset is None:
+                return None
+            file.seek(offset)
+            entries = file.read(debug_size)
+            for start in range(0, len(entries) - 27, 28):
+                (kind,) = struct.unpack_from("<I", entries, start + 12)
+                (pointer,) = struct.unpack_from("<I", entries, start + 24)
+                if kind != 2:
+                    continue
+                file.seek(pointer)
+                record = file.read(24)
+                if len(record) == 24 and record[:4] == b"RSDS":
+                    guid = uuid.UUID(bytes_le=record[4:20])
+                    (age,) = struct.unpack_from("<I", record, 20)
+                    return f"{guid}-{age:x}" if age else str(guid)
+    except (OSError, struct.error):
+        return None
+    return None
+
+
+def expected_debug_ids(files):
+    """(name, debug id) pairs the server must register: each binary with a CodeView id, and its
+    PDB under the same id. A shipped binary of ours without one cannot be symbolicated: fatal."""
+    expected = []
+    pdb_names = {name for _, name in files if name.lower().endswith(".pdb")}
+    for path, name in files:
+        if path.suffix.lower() == ".pdb":
+            continue
+        debug_id = codeview_debug_id(path)
+        if debug_id is None:
+            if name in THIRD_PARTY:
+                print(f"{name}: no CodeView record (third-party build), not checked")
+                continue
+            fail(f"{path} has no CodeView debug id: its crashes could not be symbolicated")
+        expected.append((name, debug_id))
+        pdb = Path(name).with_suffix(".pdb").name
+        if pdb in pdb_names:
+            expected.append((pdb, debug_id))
+    return expected
+
+
+def next_page(link):
+    """The URL of the next listing page from a Link header, or None on the last page."""
+    for part in (link or "").split(","):
+        if 'rel="next"' in part and 'results="true"' in part:
+            found = re.search(r"<([^>]+)>", part)
+            if found:
+                return found.group(1)
+    return None
+
+
+def registered_debug_ids(wanted):
+    """The (name, debug id) pairs of `wanted` the server lists as debug files, reading listing
+    pages until every pair is found or the pages end."""
+    found = set()
+    url = f"{SERVER}/api/0/projects/{ORGANIZATION}/{PROJECT}/files/dsyms/"
+    for _ in range(LISTING_PAGES):
+        pairs, link = listing(url)
+        found.update(pair for pair in pairs if pair in wanted)
+        url = next_page(link)
+        if url is None or found == wanted:
+            break
+    return found
+
+
+def listing(url):
+    """One page of the server's debug files as ((name, debug id), ...) and its Link header."""
+    message = urllib.request.Request(url, method="GET")
+    message.add_header("Authorization", "Bearer " + token())
+    message.add_header("User-Agent", USER_AGENT)
+    try:
+        with urllib.request.urlopen(message, timeout=120) as response:
+            rows = json.loads(response.read().decode("utf8") or "[]")
+            link = response.headers.get("Link")
+    except urllib.error.HTTPError as error:
+        fail(f"GET {url} failed ({error.code}): {error.read(300).decode('utf8', 'replace')}")
+    pairs = [
+        (row.get("objectName"), str(row.get("debugId") or "").lower())
+        for row in rows
+        if isinstance(row, dict)
+    ]
+    return pairs, link
+
+
+def verify_registered(files):
+    """Fails unless the server registered every binary and PDB under the id the binary names."""
+    expected = {(name, debug_id.lower()) for name, debug_id in expected_debug_ids(files)}
+    missing = sorted(expected - registered_debug_ids(expected))
+    if missing:
+        listed = ", ".join(f"{name} ({debug_id})" for name, debug_id in missing)
+        fail(f"the server did not register these debug files under these ids: {listed}")
+    print(f"symbols: {len(expected)} debug id(s) verified on {SERVER}")
+
+
 def chunks_of(data, size):
     return [data[offset : offset + size] for offset in range(0, len(data), size)] or [b""]
 
@@ -118,6 +253,8 @@ def upload(build, dry_run):
                 request("POST", settings["url"], body, content_type)
         assemble[total] = {"name": name, "chunks": checksums}
     if dry_run:
+        for name, debug_id in expected_debug_ids(files):
+            print(f"{name}: debug id {debug_id}")
         return
     url = f"{SERVER}/api/0/projects/{ORGANIZATION}/{PROJECT}/files/difs/assemble/"
     body = json.dumps(assemble).encode("utf8")
@@ -134,6 +271,7 @@ def upload(build, dry_run):
             fail(f"{len(pending)} file(s) not assembled after {ASSEMBLE_TIMEOUT} s")
         time.sleep(3)
     print(f"symbols: {len(assemble)} file(s) on {SERVER} ({ORGANIZATION}/{PROJECT})")
+    verify_registered(files)
 
 
 def main():
