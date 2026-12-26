@@ -31,8 +31,10 @@
 // already has. Engine thread.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace kcds::runtime::terrain {
 
@@ -49,6 +51,10 @@ enum class Shape : std::uint8_t {
   // Every sample in the circle covered with the level's surface type `value` (its index in the
   // level's surface types), blended into the ground's look around over the falloff.
   Paint = 3,
+  // Every sample inside `polygon` (or the circle, without one) made a hole: the ground is neither
+  // drawn nor solid there (a cellar's way down). A sample's first local surface 15 is the
+  // terrain's hole.
+  Hole = 4,
 };
 
 struct Edit {
@@ -62,6 +68,8 @@ struct Edit {
   // Paint by a material's name: the level's surface type of that name (a game level numbers its
   // own); empty: the surface type number in `value`.
   std::string material;
+  // Hole: the outline (x, y) of the hole, inside the circle; empty: the circle.
+  std::vector<std::array<float, 2>> polygon;
 };
 
 struct Result {
