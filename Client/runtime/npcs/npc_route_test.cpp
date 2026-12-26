@@ -42,6 +42,27 @@ KCD2S_TEST(npc_route, every_corner_ends_a_leg_so_no_leg_bends) {
   }
 }
 
+KCD2S_TEST(npc_route, an_802_corner_route_keeps_every_leg_and_recognizes_a_cutoff) {
+  Planned path;
+  path.reaches = true;
+  for (int corner = 0; corner < 802; ++corner) {
+    path.points.push_back(Point{float(corner) * 2.0f, float(corner % 2), 0});
+  }
+  const Point goal = path.points.back();
+  KCD2S_CHECK(plan_of(path, goal, 1.0f) == Plan::Legs);
+  const auto legs = legs_of(path.points);
+  KCD2S_CHECK_EQ(legs.size(), 801u);
+  for (std::size_t at = 0; at < legs.size(); ++at) {
+    KCD2S_CHECK(same(legs[at].x, path.points.at(at + 1).x));
+    KCD2S_CHECK(same(legs[at].y, path.points.at(at + 1).y));
+  }
+
+  path.complete = false;
+  path.reaches = false;
+  path.points.pop_back();
+  KCD2S_CHECK(plan_of(path, goal, 1.0f) == Plan::Short);
+}
+
 KCD2S_TEST(npc_route, a_long_stretch_after_a_corner_is_cut_and_the_corners_kept) {
   const std::vector<Point> path{{0, 0, 10}, {3, 0, 10}, {3, 20, 12}, {1, 20, 12}};
   const auto legs = legs_of(path);
