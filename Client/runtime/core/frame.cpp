@@ -152,6 +152,19 @@ std::uint64_t current_connection() {
   return network_client_generation;
 }
 
+namespace {
+// The fault of the feature tick that ran into its handler last (engine thread only): the stage
+// it faulted in, kept for the stop when the fault left the network lock held.
+engine_stop::Fault feature_fault;
+
+int feature_exception(EXCEPTION_POINTERS* details) {
+  feature_fault = engine_stop::Fault{
+      details->ExceptionRecord->ExceptionCode, engine_stage,
+      reinterpret_cast<std::uintptr_t>(details->ExceptionRecord->ExceptionAddress)};
+  return engine_exception(details);
+}
+}  // namespace
+
 void feature_faulted(GuardedFeature& feature) {
   feature.off = true;
   if (network_mutex.try_lock()) {
@@ -160,11 +173,16 @@ void feature_faulted(GuardedFeature& feature) {
     return;
   }
   log("FEATURE %s faulted holding the network lock: the client stops", feature.name);
-  failed = true;
+  engine_stop::adapter_state.stop(feature_fault);
 }
 
 template <class Tick>
 void guarded(GuardedFeature& feature, Tick&& tick) {
+  // Before the network lock: a feature that faulted holding it stopped the adapter, and taking it
+  // again would hang the engine thread.
+  if (adapter_stopped()) {
+    return;
+  }
   const std::uint64_t connection = current_connection();
   if (feature.connection != connection) {
     feature.connection = connection;
@@ -176,7 +194,7 @@ void guarded(GuardedFeature& feature, Tick&& tick) {
   engine_stage = feature.name;
   __try {
     tick();
-  } __except (engine_exception(GetExceptionInformation())) {
+  } __except (feature_exception(GetExceptionInformation())) {
     feature_faulted(feature);
   }
 }
@@ -197,6 +215,8 @@ void frame() {
   namespace metrics = kcds::runtime::characters::frame_metrics;
   metrics::Phases phases;
   engine_update_thread.store(GetCurrentThreadId());
+  if (adapter_stopped())
+    return;
   install_pending_human_overlay();
   invalidate_human_overlays_after_pak_change();
   engine_stage = "frame start";
@@ -472,6 +492,8 @@ void frame() {
   local_rider_seated.store(native_human_mounted && native_human_mounted(local_actor) != 0);
   local_rider_mounted.store(local_rider_seated.load());
   guarded(knockout_feature, [&] { tick_knockout(local_actor); });
+  if (adapter_stopped())
+    return;
   engine_stage = "local actor ticks";
   tick_movement_mode(local_actor);
   tick_progression_orders(local_actor);
@@ -485,6 +507,8 @@ void frame() {
   guarded(placed_objects_feature, [] { tick_placed_objects(); });
   guarded(lights_feature, [] { tick_lights(); });
   guarded(carts_feature, [] { tick_carts(); });
+  if (adapter_stopped())
+    return;
   engine_stage = "previews";
   tick_previews(local_entity, now);
   engine_stage = "client resources";
@@ -593,12 +617,16 @@ void frame() {
   retire_native_npcs(entities, entity_system);
   retire_native_horses(entities, entity_system);
   phases.mark(metrics::Phase::Retirement);
+  if (adapter_stopped())
+    return;
   engine_stage = "native horses";
   // With riding off no horse is made, so none is retired or ridden either.
   if (riding_available.load()) {
     tick_native_horses(entities, actor_system, entity_system, now);
   }
   phases.mark(metrics::Phase::Horses);
+  if (adapter_stopped())
+    return;
   engine_stage = "native npcs";
   tick_native_npcs(entities, actor_system, entity_system,
                    view_matrix_valid ? view_matrix.data() : nullptr, now);
@@ -626,6 +654,8 @@ void frame() {
   // Bodies under a cutscene's clip kept where their players stand (pose_animation/clip_in_place).
   kcds::runtime::pose_animation::clip_in_place::tick(local_entity);
   phases.mark(metrics::Phase::Npcs);
+  if (adapter_stopped())
+    return;
   engine_stage = "world features";
   tick_ground_items(entities);
   tick_body_containers(frame);
@@ -647,7 +677,7 @@ void frame() {
   tick_doors(frame);
   tick_graves(frame);
   tick_smart_objects(frame);
-  if (failed)
+  if (adapter_stopped())
     return;
   bool replicas_finished = false;
   phases.mark(metrics::Phase::Features);
@@ -659,13 +689,19 @@ void frame() {
   // After the replicas: an attached body goes where its target is this frame.
   engine_stage = "attach";
   kcds::runtime::attach::frame(true);
+  if (adapter_stopped())
+    return;
   // Without combat's functions (a game patch) there is no combat between players to relay.
   if (combat_available.load()) {
     engine_stage = "combat relay";
     tick_combat_relay(frame);
   }
+  if (adapter_stopped())
+    return;
   engine_stage = "weapon hits";
   tick_weapon_hits(frame);
+  if (adapter_stopped())
+    return;
   engine_stage = "retain local input";
   retain_local_input(local_actor);
   engine_stage = "retain local view";
