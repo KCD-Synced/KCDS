@@ -21,6 +21,7 @@
 #include "../markers/blips.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "../quests/quests.hpp"
+#include "../studio/studio_scene.hpp"
 #include "../world_map/resource_world_map.hpp"
 #include "kcds/menu/compositor.hpp"
 #include "profile_settings.hpp"
@@ -31,6 +32,10 @@
 namespace kcds::game_client {
 
 namespace sdk = kcd2s::sdk;
+
+// The tool's start that could not go on (server_browser.cpp): back to the main menu, or closed when
+// the game started in the tool.
+void abort_tool_start();
 
 // How long a world waits for the server's client resources before it loads without them.
 constexpr double kResourcesWaitSeconds = 120;
@@ -92,6 +97,30 @@ void request_server_world(void* framework, void* entity_system,
   }
   if (!kcds::runtime::maps::dlc::owned(world.map)) {
     return;
+  }
+  // The studio's level only once it is confirmed Ready: listed by the game (its marker pack) and
+  // handed over from memory, as a custom map or KCD1's. A level that is still being listed is
+  // waited for a bounded time; a level that cannot be had ends the start with an error, once, not
+  // an endless loading screen.
+  if (kcds::runtime::studio::requested() && world.map == kcds::runtime::studio::kLevel) {
+    static std::uint32_t failed_revision = 0;
+    if (failed_revision == world.revision) {
+      return;
+    }
+    switch (kcds::runtime::studio::world_gate(now)) {
+      case kcds::runtime::studio::Gate::Ready:
+        break;
+      case kcds::runtime::studio::Gate::Waiting:
+        return;
+      case kcds::runtime::studio::Gate::Failed: {
+        failed_revision = world.revision;
+        const std::string why = kcds::runtime::studio::level_error();
+        kcds::runtime::studio::report_failure(
+            why.empty() ? std::string("the game did not list the studio's level in time") : why);
+        abort_tool_start();
+        return;
+      }
+    }
   }
   // A fast travel that takes the player to another map ends, and its map screen closes, before
   // the level loads.

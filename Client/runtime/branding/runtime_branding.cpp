@@ -36,6 +36,7 @@
 #include "../maps/custom_maps.hpp"
 #include "../render/release_flush_guard.hpp"
 #include "../startup_tables/startup_tables.hpp"
+#include "../studio/studio_scene.hpp"
 #include "../testing/background_mode.hpp"
 #include "MinHook.h"
 #include "kcd2s/bridge/sigscan.hpp"
@@ -497,6 +498,10 @@ void mount_branding_pak(void* mod_manager, const char* const* game_folder) {
   kcds::runtime::maps::custom::mount(pak, *game_folder, log_line);
   // The Kingdom Come: Deliverance map (kcd1/kcd1_map.hpp), from the player's own copy of KCD1.
   kcds::runtime::kcd1::mount(pak, *game_folder, log_line);
+  // The Asset/Animation Studio's level (studio/studio_scene.hpp): its marker pack lies in KCDS's
+  // own folder, so the game's scan lists the level on a read-only install too, for a start in the
+  // tool and one from the main menu.
+  kcds::runtime::studio::mount_marker(pak, *game_folder);
   // A server's own perks (startup_tables/startup_tables.hpp): read with the game's tables.
   kcds::runtime::startup_tables::mount(pak, *game_folder, log_line);
 }
