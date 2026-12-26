@@ -30,6 +30,7 @@
 #include "../files/base64.hpp"
 #include "../files/stored_zip.hpp"
 #include "../session/resource_cache.hpp"
+#include "changed_files.hpp"
 #include "menu_pages.hpp"
 
 namespace kcds::runtime::native_ui {
@@ -1551,6 +1552,7 @@ struct StreamMounted {
 std::vector<StreamRequest> stream_requests;
 std::vector<StreamMounted> streams_mounted;
 std::set<std::string> mounted_packs;  // "<resource>/<path>", engine thread only
+unsigned stream_mount_count = 0;      // packs mount_stream made, engine thread only
 
 using kcds::runtime::files::stored_zip;
 using kcds::runtime::files::stored_zip_entries;
@@ -1781,11 +1783,10 @@ bool game_file_is(void* pak, const std::string& path, const std::vector<std::uin
 }
 
 // Mounts a resource's streamed (or replacing) files as packs, one per top folder at that
-// folder's root; engine thread. Answers the paths the game's file system reads (for replacing
-// files, those it reads as the resource's).
+// folder's root; engine thread. A file the game reads as sent already stays as it is, so a rejoin
+// mounts only what changed since (changed_files.hpp). Answers the paths the game's file system
+// reads (for replacing files, those it reads as the resource's).
 std::vector<std::string> mount_stream(void* pak, const StreamRequest& request) {
-  std::map<std::string, std::vector<std::pair<std::string, std::vector<std::uint8_t>>>> folders;
-  std::vector<std::string> paths;
   std::map<std::string, std::vector<std::uint8_t>> contents;
   for (const std::string& file : request.files) {
     const std::string path =
@@ -1801,28 +1802,19 @@ std::vector<std::string> mount_stream(void* pak, const StreamRequest& request) {
     if (!read_shipped(request.resource + "/" + file, data)) {
       continue;
     }
-    const std::size_t top = path.find('/');
-    if (request.replace) {
-      contents[path] = data;
-    }
-    folders[path.substr(0, top + 1)].emplace_back(path.substr(top + 1), std::move(data));
-    paths.push_back(path);
+    contents[path] = std::move(data);
   }
-  for (auto& [folder, entries] : folders) {
+  const auto folders = files_to_mount(
+      contents, [pak](const std::string& path, const std::vector<std::uint8_t>& bytes) {
+        return game_file_is(pak, path, bytes);
+      });
+  for (const auto& [folder, entries] : folders) {
+    // A pack stays open until the game ends, so every mount gets a name of its own.
     const std::string key = request.resource + (request.replace ? "/replace-" : "/stream-") +
-                            folder.substr(0, folder.size() - 1);
-    if (mounted_packs.count(key) != 0) {
-      continue;
-    }
+                            folder.substr(0, folder.size() - 1) + "-" +
+                            std::to_string(++stream_mount_count);
     const std::string binding = lookup_root(pak, folder);
-    const std::string name =
-        binding.empty() ? std::string() : write_pack(key, stored_zip_entries(entries));
-    const bool mounted =
-        !name.empty() && slot<OpenPack>(pak, kPakOpenPack)(pak, binding.c_str(), name.c_str(),
-                                                           kOpenPackFlags, nullptr, nullptr);
-    if (mounted) {
-      mounted_packs.insert(key);
-    }
+    const bool mounted = mount_pack(pak, binding, key, stored_zip_entries(entries));
     if (log_line) {
       log_line("NATIVEUI %s %s %s: %zu files at %s", request.replace ? "replace" : "stream",
                request.resource.c_str(), mounted ? "mounted" : "not mounted", entries.size(),
@@ -1830,21 +1822,20 @@ std::vector<std::string> mount_stream(void* pak, const StreamRequest& request) {
     }
   }
   std::vector<std::string> read;
-  for (const std::string& path : paths) {
+  for (const auto& [path, data] : contents) {
     const bool reads =
-        request.replace ? game_file_is(pak, path, contents[path]) : game_file_exists(pak, path);
+        request.replace ? game_file_is(pak, path, data) : game_file_exists(pak, path);
     if (reads) {
       read.push_back(path);
       // A replacing file the game reads may be a patch of a recipe table.
       if (request.replace && natives.table_patch) {
-        const std::vector<std::uint8_t>& data = contents[path];
         natives.table_patch(path, std::string(data.begin(), data.end()));
       }
     }
   }
   if (request.replace && log_line) {
     log_line("NATIVEUI replace %s: the game reads %zu of %zu files as the resource's",
-             request.resource.c_str(), read.size(), paths.size());
+             request.resource.c_str(), read.size(), contents.size());
   }
   return read;
 }
