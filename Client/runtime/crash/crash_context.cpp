@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include "crash_site.hpp"
+
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -65,6 +67,22 @@ std::string where(DWORD64 address) {
     std::snprintf(text, sizeof(text), "0x%llx", static_cast<unsigned long long>(address));
   }
   return text;
+}
+
+// The faulting address as the stable "module+0xoffset" (crash_site.hpp): the same for every load
+// base of one build, so the crash site can be searched and grouped by.
+std::string site_of(DWORD64 address) {
+  HMODULE module = nullptr;
+  if (GetModuleHandleExA(
+          GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+          reinterpret_cast<LPCSTR>(address), &module) &&
+      module) {
+    char path[MAX_PATH] = "";
+    if (GetModuleFileNameA(module, path, MAX_PATH) != 0) {
+      return crash_site(path, address, reinterpret_cast<DWORD64>(module));
+    }
+  }
+  return crash_site("", address, 0);
 }
 
 // The first frames of the stack, "a < b < c", as many as fit in one tag.
@@ -168,6 +186,9 @@ void annotate(const void* exception_pointers,
   if (!pointers || !pointers->ContextRecord) {
     return;
   }
+  // Where the crash is, one string that does not change with the load base.
+  tags.emplace_back("kcds.crash_site",
+                    site_of(pointers->ContextRecord->Rip).substr(0, kMostTagBytes));
   // The crashing thread's own stack, walked with the modules' unwind tables.
   CONTEXT context = *pointers->ContextRecord;
   for (int frame = 0; frame < kMostFrames && context.Rip != 0; ++frame) {
