@@ -336,6 +336,8 @@ char __fastcall hooked_update(void* self, std::uintptr_t a, std::uintptr_t b, st
     tick_replica_held_items();
     engine_stage = "crowd trace";
     tick_crowd_trace();
+    // Both ran cleanly: what follows is the game's own frame, not a crowd trace fault.
+    engine_stage = "game frame";
   }
   return result;
 }
