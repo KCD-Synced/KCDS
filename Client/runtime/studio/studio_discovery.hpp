@@ -37,6 +37,8 @@ enum class LevelError {
   MemoryPaksUnavailable,
   // Neither the sealed copy nor the player's own game files give the level.
   LevelUnavailable,
+  // The bytes were built, but the memory pak registry did not accept them.
+  LevelPakRejected,
 };
 
 inline const char* describe(LevelError error) {
@@ -51,6 +53,9 @@ inline const char* describe(LevelError error) {
       return "the game's in-memory pak support is not available";
     case LevelError::LevelUnavailable:
       return "the studio's level could not be made from the game's files";
+    case LevelError::LevelPakRejected:
+      return "the memory pak registry rejected the studio's level. Restart the game to clear "
+             "mounted packs";
   }
   return "unknown error";
 }
@@ -107,7 +112,7 @@ class Discovery {
   // Makes the level Ready if it can be, in the order: the in-memory pak support (checked before
   // anything is made), the level's bytes, the marker's listing. `ops` offers:
   //   bool memory_paks_available();
-  //   bool provision_level();   // makes the bytes and hands them to memory_paks; false: no level
+  //   LevelError provision_level();  // None only after memory_paks accepts the level
   //   bool listed();            // the game lists the level (a late rescan came)
   //   bool listing_failed();    // the late listing failed for good
   //   void request_listing();   // asks for the marker to be mounted and the levels scanned again
@@ -125,8 +130,9 @@ class Discovery {
       return fail(LevelError::MemoryPaksUnavailable);
     }
     if (!level_) {
-      if (!ops.provision_level()) {
-        return fail(LevelError::LevelUnavailable);
+      const LevelError result = ops.provision_level();
+      if (result != LevelError::None) {
+        return fail(result);
       }
       level_ = true;
     }

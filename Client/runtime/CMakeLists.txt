@@ -255,6 +255,9 @@ if(KCD2S_BUILD_TESTS)
     SOURCES studio/tests/studio_discovery_test.cpp)
 endif()
 if(WIN32 AND KCD2S_BUILD_TESTS)
+  kcd2s_add_test(NAME runtime.payload_link TARGET test_runtime_payload_link
+    SOURCES loader_link/tests/payload_link_test.cpp loader_link/payload_link.cpp
+    LIBS kcds::loader_abi kcd2s::bridge psapi)
   kcd2s_add_test(NAME runtime.player_stats TARGET test_runtime_player_stats
     SOURCES stats/player_stats_test.cpp stats/player_stats.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.human_overlay TARGET test_runtime_human_overlay

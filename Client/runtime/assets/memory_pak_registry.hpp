@@ -142,6 +142,13 @@ class MemoryPakRegistry {
     return opened;
   }
 
+  // A swap request can still be refused by the loader. Leave the registry open until it
+  // actually asks the payload to stop.
+  bool can_unload() const {
+    std::lock_guard lock(mutex_);
+    return !opening_ && !has_live_blocks_;
+  }
+
   // Close the handoff window under the same lock as open(). A live archive can call the
   // payload's vtable even after the loader pauses its hooks.
   bool prepare_unload() {

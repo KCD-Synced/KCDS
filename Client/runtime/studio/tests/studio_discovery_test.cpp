@@ -16,7 +16,7 @@ namespace {
 // The game, as Discovery::provide sees it.
 struct FakeGame {
   bool paks = true;
-  bool level = true;
+  LevelError provision_result = LevelError::None;
   bool is_listed = false;
   bool listing_dead = false;
   int provisioned = 0;
@@ -27,9 +27,9 @@ struct FakeGame {
     ++paks_asked;
     return paks;
   }
-  bool provision_level() {
+  LevelError provision_level() {
     ++provisioned;
-    return level;
+    return provision_result;
   }
   bool listed() {
     return is_listed;
@@ -104,14 +104,35 @@ KCD2S_TEST(studio_discovery, fails_without_memory_paks_before_making_anything) {
 KCD2S_TEST(studio_discovery, fails_without_the_level) {
   studio::Discovery discovery;
   FakeGame game;
-  game.level = false;
+  game.provision_result = LevelError::LevelUnavailable;
   discovery.marker_result(true);
   KCD2S_CHECK(!discovery.provide(game));
   KCD2S_CHECK(discovery.state() == LevelState::Failed);
   KCD2S_CHECK(discovery.error() == LevelError::LevelUnavailable);
-  game.level = true;
+  game.provision_result = LevelError::None;
   KCD2S_CHECK(discovery.provide(game));
   KCD2S_CHECK(discovery.ready());
+}
+
+KCD2S_TEST(studio_discovery, rejected_level_pak_is_retried_even_with_a_mounted_marker) {
+  studio::Discovery discovery;
+  FakeGame game;
+  discovery.marker_result(true);
+  game.provision_result = LevelError::LevelPakRejected;
+  KCD2S_CHECK(!discovery.provide(game));
+  KCD2S_CHECK(discovery.state() == LevelState::Failed);
+  KCD2S_CHECK(discovery.error() == LevelError::LevelPakRejected);
+  KCD2S_CHECK(!discovery.ready());
+  // A repeated marker result cannot stand in for acceptance of the bytes.
+  discovery.marker_result(true);
+  KCD2S_CHECK(!discovery.provide(game));
+  KCD2S_CHECK_EQ(game.provisioned, 2);
+  game.provision_result = LevelError::None;
+  KCD2S_CHECK(discovery.provide(game));
+  KCD2S_CHECK(discovery.error() == LevelError::None);
+  KCD2S_CHECK(discovery.ready());
+  KCD2S_CHECK(discovery.provide(game));
+  KCD2S_CHECK_EQ(game.provisioned, 3);
 }
 
 KCD2S_TEST(studio_discovery, fails_without_a_marker_when_the_late_listing_failed) {
@@ -155,7 +176,7 @@ KCD2S_TEST(studio_discovery, ready_is_kept_and_repeated_entry_does_nothing) {
   const int paks_asked = game.paks_asked;
   // Even a game that lost its hooks is not asked again: the level was handed over for the session.
   game.paks = false;
-  game.level = false;
+  game.provision_result = LevelError::LevelUnavailable;
   for (int again = 0; again < 3; ++again) {
     KCD2S_CHECK(discovery.provide(game));
     KCD2S_CHECK(discovery.state() == LevelState::Ready);
@@ -173,9 +194,9 @@ KCD2S_TEST(studio_discovery, describes_every_state_and_error) {
                                  LevelState::Ready, LevelState::Failed}) {
     KCD2S_CHECK(std::string(studio::describe(state)).size() > 3);
   }
-  for (const LevelError error :
-       {LevelError::None, LevelError::ListingPending, LevelError::MarkerNotMounted,
-        LevelError::MemoryPaksUnavailable, LevelError::LevelUnavailable}) {
+  for (const LevelError error : {LevelError::None, LevelError::ListingPending,
+                                 LevelError::MarkerNotMounted, LevelError::MemoryPaksUnavailable,
+                                 LevelError::LevelUnavailable, LevelError::LevelPakRejected}) {
     KCD2S_CHECK(std::string(studio::describe(error)).size() > 3);
   }
 }

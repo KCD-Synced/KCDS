@@ -144,14 +144,17 @@ bool install(const Resolver& resolve, Logger logger) {
   }
   // Pausing hooks does not revoke a cache's direct calls through kBlockVtable. Until the
   // loader owns both callbacks and storage, unloading this DLL would strand those pointers.
-  loader_link::on_unload("memory paks", [] {
-    if (!registry.prepare_unload()) {
+  loader_link::set_unload_guard([](loader_link::UnloadPhase phase) {
+    const bool prepare = phase == loader_link::UnloadPhase::Prepare;
+    if (!(prepare ? registry.prepare_unload() : registry.can_unload())) {
       if (write_log) {
         write_log("ASSETS CryPak still uses memory paks. Restart the game to switch versions.");
       }
       return false;
     }
-    installed = false;
+    if (prepare) {
+      installed = false;
+    }
     return true;
   });
   installed = true;
@@ -176,11 +179,13 @@ void discard_virtual(const std::string& name) {
   registry.discard_virtual(name);
 }
 
-void provide(const std::string& path_end, std::vector<std::uint8_t> bytes) {
+bool provide(const std::string& path_end, std::vector<std::uint8_t> bytes) {
   const auto size = bytes.size();
   if (!registry.provide(path_end, std::move(bytes))) {
     log_rejection(path_end, size);
+    return false;
   }
+  return true;
 }
 
 }  // namespace kcds::runtime::assets::memory_paks

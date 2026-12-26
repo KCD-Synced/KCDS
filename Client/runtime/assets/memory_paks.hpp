@@ -47,7 +47,8 @@ bool available();
 // Serves `bytes` (a zip pak) whenever the game opens a pak whose path ends with `path_end`
 // (case and slashes do not matter, for example "levels/kcds_studio/level.pak"). The bytes stay
 // in memory for the rest of the game; a later pak of the same path end is served instead.
-void provide(const std::string& path_end, std::vector<std::uint8_t> bytes);
+// Returns false if the registry rejected the pak and left the path unchanged.
+[[nodiscard]] bool provide(const std::string& path_end, std::vector<std::uint8_t> bytes);
 
 // Serves `bytes` under a name of its own, "kcds-memory\<number>\<key>.pak", and gives that name
 // for ICryPak's OpenPack (which opens it from memory through the hook). The number is new for

@@ -335,12 +335,12 @@ Switching switching;
 // How long the launcher may take to download and verify a release.
 constexpr DWORD kFetchWaitMs = 15 * 60 * 1000;
 
-void switch_stage(const std::string& stage, bool failed) {
+void switch_stage(const std::string& stage, bool switch_failed) {
   std::lock_guard<std::mutex> lock(switching.mutex);
   switching.stage = stage;
-  switching.failed = failed;
+  switching.failed = switch_failed;
   switching.changed = true;
-  if (failed) {
+  if (switch_failed) {
     switching.running = false;
   }
 }
@@ -362,10 +362,10 @@ DWORD WINAPI run_switch(void*) {
   const std::wstring wide_version(version.begin(), version.end());
   const std::wstring installed = root + L"kcd2s-game-client-v4.dll";
   const std::wstring folder = root + L"versions\\" + wide_version;
-  std::wstring client = folder + L"\\kcd2s-game-client-v4.dll";
+  std::wstring client_path = folder + L"\\kcd2s-game-client-v4.dll";
   if (file_version(installed.c_str()) == version) {
-    client = installed;
-  } else if (GetFileAttributesW(client.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    client_path = installed;
+  } else if (GetFileAttributesW(client_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
     switch_stage("Downloading KCDS " + version + " (only what differs from yours)", false);
     std::wstring command = L"\"" + root + L"kcds-launcher.exe\" --version " + wide_version +
                            L" --fetch-into \"" + folder + L"\"";
@@ -384,7 +384,7 @@ DWORD WINAPI run_switch(void*) {
       CloseHandle(process.hProcess);
     }
     log("MENU switch: the launcher's fetch of %s ended with %lu", version.c_str(), exit_code);
-    if (exit_code != 0 || GetFileAttributesW(client.c_str()) == INVALID_FILE_ATTRIBUTES) {
+    if (exit_code != 0 || GetFileAttributesW(client_path.c_str()) == INVALID_FILE_ATTRIBUTES) {
       switch_stage("KCDS " + version +
                        " could not be downloaded. The launcher's log (launcher.log) tells why.",
                    true);
@@ -392,9 +392,9 @@ DWORD WINAPI run_switch(void*) {
     }
   }
   switch_stage("Loading KCDS " + version, false);
-  log("MENU switch to %s: loading %ls", version.c_str(), client.c_str());
-  if (!kcds::runtime::loader_link::request_swap(client, join)) {
-    switch_stage("KCDS could not switch versions in place here.", true);
+  log("MENU switch to %s: loading %ls", version.c_str(), client_path.c_str());
+  if (!kcds::runtime::loader_link::request_swap(client_path, join)) {
+    switch_stage("Restart the game to switch versions.", true);
     return 1;
   }
   return 0;
@@ -658,6 +658,10 @@ void serve_page(platform::MenuSession& session) {
     } else {
       close_game(true);
     }
+  }
+  // A pak may have opened between the request and the loader pausing the hooks.
+  if (kcds::runtime::loader_link::take_unload_refusal()) {
+    switch_stage("Restart the game to switch versions.", true);
   }
   // The switch's stage on the page.
   {

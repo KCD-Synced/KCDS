@@ -124,9 +124,8 @@ std::optional<std::vector<std::uint8_t>> level_from_game_files() {
 }
 
 // The level's bytes (a sealed copy of this machine's when there is one, else made from the
-// player's own game files) handed to the game from memory; false, with the reason in
-// error_detail, when neither can be had. Nothing is written to the game's folder.
-bool provision_bytes() {
+// player's own game files) handed to the game from memory. Nothing is written to the game's folder.
+LevelError provision_bytes() {
   // A sealed copy made on this machine (Dev/tools/assets/kcds_studio, kcds-asset-seal
   // --this-machine) when there is one: a developer's own.
   std::optional<std::vector<std::uint8_t>> pak;
@@ -154,14 +153,17 @@ bool provision_bytes() {
                        : log_path(base / L"Data" / L"Levels" / L"klaster" / L"level.pak");
       error_detail = expected + " is missing or does not read";
       game_client::log("STUDIO level could not be made: %s", error_detail.c_str());
-      return false;
+      return LevelError::LevelUnavailable;
     }
     game_client::log("STUDIO level made from the game's files, %zu bytes", pak->size());
   } else {
     game_client::log("STUDIO level opened in memory, %zu bytes", pak->size());
   }
-  assets::memory_paks::provide(std::string("levels/") + kLevel + "/level.pak", std::move(*pak));
-  return true;
+  if (!assets::memory_paks::provide(std::string("levels/") + kLevel + "/level.pak",
+                                    std::move(*pak))) {
+    return LevelError::LevelPakRejected;
+  }
+  return LevelError::None;
 }
 
 // What the discovery asks of the game (studio_discovery.hpp Discovery::provide).
@@ -169,7 +171,7 @@ struct GameOps {
   bool memory_paks_available() {
     return assets::memory_paks::available();
   }
-  bool provision_level() {
+  LevelError provision_level() {
     return provision_bytes();
   }
   bool listed() {

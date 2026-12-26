@@ -119,12 +119,29 @@ KCD2S_TEST(memory_pak_registry, blocks_and_names_have_independent_limits) {
   KCD2S_CHECK_EQ(registry.stats().blocks, std::size_t{1});
 }
 
+KCD2S_TEST(memory_pak_registry, a_swap_check_does_not_close_the_registry_or_commit_the_swap) {
+  MemoryPakRegistry registry({2});
+  const std::string path = "levels/studio/level.pak";
+  KCD2S_CHECK(!registry.provide(path, {1, 2, 3}));
+  KCD2S_CHECK(registry.provide(path, {1}));
+  KCD2S_CHECK(registry.can_unload());
+  // A mount between the initial check and the loader's callback must still veto the swap.
+  Block* live = mount(registry, path);
+  KCD2S_CHECK(live);
+  KCD2S_CHECK(!registry.can_unload());
+  KCD2S_CHECK(!registry.prepare_unload());
+  KCD2S_CHECK(registry.provide(path, {2}));
+  KCD2S_CHECK(mount(registry, path) != nullptr);
+  KCD2S_CHECK(registry.owns(live));
+}
+
 KCD2S_TEST(memory_pak_registry, failed_opens_return_their_budget_and_cancel_unused_names) {
   MemoryPakRegistry registry({2, 1, 1});
   const auto name = registry.provide_virtual("bad", {1, 2});
   const auto failed = registry.open(name, [&](Block* block) {
     KCD2S_CHECK(registry.owns(block));
     KCD2S_CHECK(!registry.discard_virtual(name));
+    KCD2S_CHECK(!registry.can_unload());
     KCD2S_CHECK(!registry.prepare_unload());
     return char{0};
   });
@@ -137,6 +154,7 @@ KCD2S_TEST(memory_pak_registry, failed_opens_return_their_budget_and_cancel_unus
   KCD2S_CHECK(name != next);
   KCD2S_CHECK(registry.discard_virtual(next));
   KCD2S_CHECK(!registry.discard_virtual(next));
+  KCD2S_CHECK(registry.can_unload());
   KCD2S_CHECK(registry.prepare_unload());
   KCD2S_CHECK(registry.provide_virtual("late", {1}).empty());
 }
