@@ -1,26 +1,18 @@
 #include "memory_paks.hpp"
 
 #include <atomic>
-#include <cctype>
+#include <charconv>
 #include <cstddef>
-#include <cstring>
-#include <memory>
-#include <mutex>
+#include <utility>
 
+#include "../loader_link/payload_link.hpp"
+#include "memory_pak_registry.hpp"
 #include "MinHook.h"
 
 namespace kcds::runtime::assets::memory_paks {
 namespace {
 
-// The game's IMemoryBlock as its own code reads it (see the header). The game counts references
-// at + 8; a block KCDS gives it starts with so many that it never deletes one.
-struct MemoryBlock {
-  void* const* vtable;
-  volatile long references;
-  std::uint32_t padding;
-  void* data;
-  std::int32_t size;
-};
+using MemoryBlock = MemoryPakRegistry::Block;
 static_assert(offsetof(MemoryBlock, references) == 8);
 static_assert(offsetof(MemoryBlock, data) == 0x10);
 static_assert(offsetof(MemoryBlock, size) == 0x18);
@@ -34,7 +26,7 @@ void __fastcall block_delete(MemoryBlock* block) {
   (void)block;
 }
 
-void* __fastcall block_data(MemoryBlock* block) {
+const void* __fastcall block_data(MemoryBlock* block) {
   return block->data;
 }
 
@@ -42,11 +34,9 @@ std::int32_t __fastcall block_size(MemoryBlock* block) {
   return block->size;
 }
 
-// The zip reader's read from memory copies through slot 4: destination, offset,
-// size (it keeps the size within the block itself).
 void __fastcall block_copy(MemoryBlock* block, void* destination, std::size_t offset,
                            std::size_t size) {
-  std::memcpy(destination, static_cast<const std::uint8_t*>(block->data) + offset, size);
+  block->copy(destination, offset, size);
 }
 
 void* const kBlockVtable[] = {
@@ -55,16 +45,23 @@ void* const kBlockVtable[] = {
     reinterpret_cast<void*>(&block_copy),
 };
 
-constexpr long kNeverDeleted = 0x3FFFFFFF;
+MemoryPakRegistry::Limits pak_limits() {
+  MemoryPakRegistry::Limits limits;
+  char value[24] = {};
+  const DWORD length = GetEnvironmentVariableA("KCDS_MEMORY_PAK_MIB", value, sizeof(value));
+  if (length && length < sizeof(value)) {
+    std::size_t mib = 0;
+    const auto parsed = std::from_chars(value, value + length, mib);
+    constexpr std::size_t kMiB = 1024 * 1024;
+    if (parsed.ec == std::errc{} && parsed.ptr == value + length && mib && mib <= SIZE_MAX / kMiB) {
+      limits.bytes = mib * kMiB;
+    }
+  }
+  return limits;
+}
 
-struct Provided {
-  std::string path_end;
-  std::vector<std::uint8_t> bytes;
-  MemoryBlock block{};
-};
-
-std::mutex provided_mutex;
-std::vector<std::unique_ptr<Provided>> provided;
+const auto limits = pak_limits();
+MemoryPakRegistry registry(limits, kBlockVtable);
 Logger write_log = nullptr;
 std::atomic<bool> installed{false};
 
@@ -73,42 +70,30 @@ using OpenPack = char(__fastcall*)(void* pak, const char* root, const char* name
 OpenPack original_open = nullptr;
 OpenPack inner_open = nullptr;
 
-// A path in one form: lower case, backslashes.
-std::string plain(const std::string& path) {
-  std::string out = path;
-  for (char& c : out) {
-    c = c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+void log_rejection(const std::string& key, std::size_t size) {
+  if (write_log) {
+    const auto used = registry.stats();
+    write_log(
+        "ASSETS refused memory pak %s (%zu bytes, maximum %d). Using %zu/%zu bytes, "
+        "%zu/%zu blocks, %zu/%zu names. Restart the game to clear mounted packs.",
+        key.c_str(), size, INT32_MAX, used.bytes, limits.bytes, used.blocks, limits.blocks,
+        used.generations, limits.generations);
   }
-  return out;
-}
-
-MemoryBlock* block_for(const char* name) {
-  if (!name) {
-    return nullptr;
-  }
-  const std::string wanted = plain(name);
-  std::lock_guard<std::mutex> lock(provided_mutex);
-  // The newest first: a pak provided again for the same path end stands in for the older one.
-  for (auto one = provided.rbegin(); one != provided.rend(); ++one) {
-    const std::string& end = (*one)->path_end;
-    if (wanted.size() >= end.size() &&
-        wanted.compare(wanted.size() - end.size(), end.size(), end) == 0) {
-      return &(*one)->block;
-    }
-  }
-  return nullptr;
 }
 
 char __fastcall hooked_open(void* pak, const char* root, const char* name, unsigned flags,
                             void* data) {
-  if (!data) {
-    if (MemoryBlock* block = block_for(name)) {
+  if (!data && name) {
+    const auto result = registry.open(name, [&](MemoryBlock* block) {
       const char opened = inner_open(pak, root, name, flags, block);
       if (write_log) {
         write_log("ASSETS pak %s opened from memory (%d bytes): %d", name, block->size,
                   int(opened));
       }
       return opened;
+    });
+    if (result) {
+      return *result;
     }
   }
   return original_open(pak, root, name, flags, data);
@@ -121,24 +106,8 @@ char __fastcall hooked_open(void* pak, const char* root, const char* name, unsig
 using UnloadFromMemory = void(__fastcall*)(std::uint8_t* cache);
 UnloadFromMemory original_unload = nullptr;
 
-// Whether the pointer is one of the blocks KCDS gave the game, by its address only: the
-// archive's + 64 is not read through (on the Microsoft Store build it held something else, and
-// reading its vtable crashed while a level loaded).
-bool provided_block(const void* pointer) {
-  if (!pointer) {
-    return false;
-  }
-  std::lock_guard<std::mutex> lock(provided_mutex);
-  for (const auto& one : provided) {
-    if (&one->block == pointer) {
-      return true;
-    }
-  }
-  return false;
-}
-
 void __fastcall hooked_unload(std::uint8_t* cache) {
-  if (provided_block(*reinterpret_cast<void* const*>(cache + 64))) {
+  if (registry.owns(*reinterpret_cast<void* const*>(cache + 64))) {
     return;
   }
   original_unload(cache);
@@ -173,6 +142,18 @@ bool install(const Resolver& resolve, Logger logger) {
     write_log("ASSETS memory paks hook failed");
     return false;
   }
+  // Pausing hooks does not revoke a cache's direct calls through kBlockVtable. Until the
+  // loader owns both callbacks and storage, unloading this DLL would strand those pointers.
+  loader_link::on_unload("memory paks", [] {
+    if (!registry.prepare_unload()) {
+      if (write_log) {
+        write_log("ASSETS CryPak still uses memory paks. Restart the game to switch versions.");
+      }
+      return false;
+    }
+    installed = false;
+    return true;
+  });
   installed = true;
   write_log("ASSETS memory paks installed");
   return true;
@@ -183,27 +164,23 @@ bool available() {
 }
 
 std::string provide_virtual(const std::string& key, std::vector<std::uint8_t> bytes) {
-  static std::atomic<unsigned> next{1};
-  std::string name = "kcds-memory\\" + std::to_string(next.fetch_add(1)) + "\\" + key + ".pak";
-  for (char& c : name) {
-    if (c == '/') {
-      c = '\\';
-    }
+  const auto size = bytes.size();
+  std::string name = registry.provide_virtual(key, std::move(bytes));
+  if (name.empty()) {
+    log_rejection(key, size);
   }
-  provide(name, std::move(bytes));
   return name;
 }
 
+void discard_virtual(const std::string& name) {
+  registry.discard_virtual(name);
+}
+
 void provide(const std::string& path_end, std::vector<std::uint8_t> bytes) {
-  auto one = std::make_unique<Provided>();
-  one->path_end = plain(path_end);
-  one->bytes = std::move(bytes);
-  one->block.vtable = kBlockVtable;
-  one->block.references = kNeverDeleted;
-  one->block.data = one->bytes.data();
-  one->block.size = static_cast<std::int32_t>(one->bytes.size());
-  std::lock_guard<std::mutex> lock(provided_mutex);
-  provided.push_back(std::move(one));
+  const auto size = bytes.size();
+  if (!registry.provide(path_end, std::move(bytes))) {
+    log_rejection(path_end, size);
+  }
 }
 
 }  // namespace kcds::runtime::assets::memory_paks

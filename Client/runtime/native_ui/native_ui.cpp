@@ -1,6 +1,7 @@
 #include "native_ui.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -1476,7 +1477,7 @@ std::shared_ptr<const std::vector<std::uint8_t>> shipped_file(const std::string&
 // The book screen loads <img src='name'> as img://Libs/UI/Textures/Books/Unique/<name>_ui.dds
 // (the UI picture loader, is asked for that), and the renderer loads it from the
 // mounted archives only. A shipped .dds is therefore stored in a small uncompressed zip
-// ("<path>.pak" in %TEMP%\kcds-book, see write_pack) and mounted with ICryPak OpenPack
+// (in memory or in %TEMP%\kcds-book, see mount_pack) and mounted with ICryPak OpenPack
 // (vtable +48, bindingRoot, path, flags; the game's own OpenCachePak, mounts
 // "%USER%/cache/..." the same way) at Libs/UI/Textures/Books/Unique/ as a lookup sees it
 // (lookup_root), where the entry is <name>_ui.dds (book_picture_name).
@@ -1552,7 +1553,7 @@ struct StreamMounted {
 std::vector<StreamRequest> stream_requests;
 std::vector<StreamMounted> streams_mounted;
 std::set<std::string> mounted_packs;  // "<resource>/<path>", engine thread only
-unsigned stream_mount_count = 0;      // packs mount_stream made, engine thread only
+unsigned stream_mount_count = 0;      // streamed files and table patches, engine thread only
 
 using kcds::runtime::files::stored_zip;
 using kcds::runtime::files::stored_zip_entries;
@@ -1613,46 +1614,42 @@ bool plain_ascii(const std::string& text) {
   return true;
 }
 
-// Gives a pack the name OpenPack opens it by: from memory, or, without the memory paks, written to
-// the temp folder; empty when neither can be done.
-std::string write_pack(const std::string& key, const std::vector<std::uint8_t>& bytes,
-                       bool own_name = false) {
-  // With the memory paks in (assets/memory_paks) nothing is written: the pack is
-  // served from memory under a name of its own, and no plain game file of a resource lies on
-  // disk.
-  if (kcds::runtime::assets::memory_paks::available()) {
-    return kcds::runtime::assets::memory_paks::provide_virtual(key, bytes);
-  }
-  const std::string temp = temp_pack_root();
-  // Another game on this PC may hold the pack of that key open (ICryPak keeps it): this one's
-  // then has the process id in its name.
-  const std::string own = key + "." + std::to_string(GetCurrentProcessId()) + ".pak";
-  std::vector<std::string> names;
-  if (!own_name) {
-    names.push_back(key + ".pak");
-  }
-  names.push_back(own);
-  for (const std::string& pack : names) {
-    if (!temp.empty() && plain_ascii(pack) && write_below(widen(temp), pack, bytes)) {
-      std::string name = temp + "\\" + pack;
-      std::replace(name.begin(), name.end(), '/', '\\');
-      return name;
-    }
-  }
-  return {};
-}
-
 bool mount_pack(void* pak, const std::string& binding, const std::string& key,
-                const std::vector<std::uint8_t>& zip) {
+                std::vector<std::uint8_t> zip, std::string* opened_name = nullptr) {
   if (binding.empty()) {
     return false;
   }
-  // Another game on this PC may be writing the shared pack right now: then this process's own.
-  for (const bool own_name : {false, true}) {
-    const std::string pack = write_pack(key, zip, own_name);
-    if (!pack.empty() && slot<OpenPack>(pak, kPakOpenPack)(pak, binding.c_str(), pack.c_str(),
-                                                           kOpenPackFlags, nullptr, nullptr)) {
+  const auto open = [&](const std::string& name) {
+    if (opened_name) {
+      *opened_name = name;
+    }
+    return slot<OpenPack>(pak, kPakOpenPack)(pak, binding.c_str(), name.c_str(), kOpenPackFlags,
+                                             nullptr, nullptr);
+  };
+  if (assets::memory_paks::available()) {
+    const std::string name = assets::memory_paks::provide_virtual(key, std::move(zip));
+    if (name.empty()) {
+      return false;
+    }
+    if (open(name)) {
       return true;
+    }
+    assets::memory_paks::discard_virtual(name);
+    return false;
+  }
+  // Only disk packs can collide with another process. Retry with a process-specific name.
+  const std::string temp = temp_pack_root();
+  if (temp.empty()) {
+    return false;
+  }
+  for (const std::string& pack :
+       {key + ".pak", key + "." + std::to_string(GetCurrentProcessId()) + ".pak"}) {
+    if (plain_ascii(pack) && write_below(widen(temp), pack, zip)) {
+      std::string name = temp + "\\" + pack;
+      std::replace(name.begin(), name.end(), '/', '\\');
+      if (open(name)) {
+        return true;
+      }
     }
   }
   return false;
@@ -1774,9 +1771,12 @@ bool game_file_is(void* pak, const std::string& path, const std::vector<std::uin
   }
   const std::size_t size = slot<PakSize>(pak, kPakSize)(pak, file);
   bool same = size == bytes.size();
-  if (same && size > 0) {
-    std::vector<std::uint8_t> read(size);
-    same = slot<PakRead>(pak, kPakRead)(pak, read.data(), 1, size, file) == size && read == bytes;
+  std::array<std::uint8_t, 16 * 1024> chunk;
+  for (std::size_t offset = 0; same && offset < size;) {
+    const std::size_t count = std::min(chunk.size(), size - offset);
+    const auto read = slot<PakRead>(pak, kPakRead)(pak, chunk.data(), 1, count, file);
+    same = read == count && std::memcmp(chunk.data(), bytes.data() + offset, count) == 0;
+    offset += count;
   }
   slot<PakClose>(pak, kPakClose)(pak, file);
   return same;
@@ -1900,11 +1900,8 @@ void mount_textures() {
       }
       binding = data.empty() ? std::string() : lookup_root(pak, root);
       if (!binding.empty()) {
-        name = write_pack(key, stored_zip(entry, data));
+        mounted = mount_pack(pak, binding, key, stored_zip(entry, data), &name);
       }
-      mounted =
-          !name.empty() && slot<OpenPack>(pak, kPakOpenPack)(pak, binding.c_str(), name.c_str(),
-                                                             kOpenPackFlags, nullptr, nullptr);
       if (mounted) {
         mounted_packs.insert(key);
       }
@@ -1955,11 +1952,7 @@ void mount_map_icon(void* pak, const std::string& resource, const std::string& p
     }
     const std::string entry = name + file.suffix;
     const std::string binding = lookup_root(pak, kMapIconRoot);
-    const std::string pack =
-        binding.empty() ? std::string() : write_pack(key, stored_zip(entry, data));
-    const bool mounted =
-        !pack.empty() && slot<OpenPack>(pak, kPakOpenPack)(pak, binding.c_str(), pack.c_str(),
-                                                           kOpenPackFlags, nullptr, nullptr);
+    const bool mounted = mount_pack(pak, binding, key, stored_zip(entry, data));
     if (mounted) {
       mounted_packs.insert(key);
     }
@@ -1996,11 +1989,8 @@ bool mount_shipped_entry(const std::string& resource, const std::string& path,
       return false;
     }
     const std::string binding = lookup_root(pak, root);
-    const std::string name =
-        binding.empty() ? std::string() : write_pack(key, stored_zip(entry, data));
-    const bool mounted =
-        !name.empty() && slot<OpenPack>(pak, kPakOpenPack)(pak, binding.c_str(), name.c_str(),
-                                                           kOpenPackFlags, nullptr, nullptr);
+    std::string name;
+    const bool mounted = mount_pack(pak, binding, key, stored_zip(entry, data), &name);
     if (log_line) {
       log_line("NATIVEUI shipped %s/%s %s at %s%s, root %s, pack %s", resource.c_str(),
                path.c_str(), mounted ? "mounted" : "not mounted", root.c_str(), entry.c_str(),
@@ -2480,20 +2470,16 @@ bool mount_table_patch(const std::string& path, const std::string& text) {
   if (!pak || !safe_relative(path) || top == std::string::npos || top == 0) {
     return false;
   }
-  const std::string key = "_kcds/tables/" + path;
   const std::vector<std::uint8_t> data(text.begin(), text.end());
-  bool mounted = mounted_packs.count(key) != 0;
-  if (!mounted) {
-    const std::string folder = path.substr(0, top + 1);
-    const std::string binding = lookup_root(pak, folder);
-    std::vector<std::pair<std::string, std::vector<std::uint8_t>>> entries;
-    entries.emplace_back(path.substr(top + 1), data);
-    mounted = mount_pack(pak, binding, key, stored_zip_entries(entries));
-    if (mounted) {
-      mounted_packs.insert(key);
-    }
+  bool reads = game_file_is(pak, path, data);
+  bool mounted = reads;
+  if (!reads) {
+    // Even the disk fallback needs a fresh name when reverting to a still-open older version.
+    const std::string key = "_kcds/tables/" + path + "-" + std::to_string(++stream_mount_count);
+    const std::string binding = lookup_root(pak, path.substr(0, top + 1));
+    mounted = mount_pack(pak, binding, key, stored_zip(path.substr(top + 1), data));
+    reads = mounted && game_file_is(pak, path, data);
   }
-  const bool reads = mounted && game_file_is(pak, path, data);
   if (reads && natives.table_patch) {
     natives.table_patch(path, text);
   }

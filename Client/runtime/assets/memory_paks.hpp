@@ -22,7 +22,9 @@
 // its memory block through the inner open, every other pak as before. It also hooks the unload
 // from memory, which leaves a KCDS block where it is (such a pak has no file to go back to).
 //
-// provide() any thread; the hook runs on the game's threads.
+// provide() any thread; the hook runs on the game's threads. Mounted blocks and their vtable
+// live in this payload, so switching versions after a mount needs a restart. KCDS_MEMORY_PAK_MIB
+// sets the backing byte budget at startup (default 512 MiB). Live blocks are never evicted.
 #pragma once
 
 #include <cstdint>
@@ -50,6 +52,11 @@ void provide(const std::string& path_end, std::vector<std::uint8_t> bytes);
 // Serves `bytes` under a name of its own, "kcds-memory\<number>\<key>.pak", and gives that name
 // for ICryPak's OpenPack (which opens it from memory through the hook). The number is new for
 // every call, so the game never takes an older pak of the same key it still has open.
+// An empty name means the registry refused the pack.
 std::string provide_virtual(const std::string& key, std::vector<std::uint8_t> bytes);
+
+// Cancels a publication if OpenPack failed before reaching the hook. The hook itself retires
+// failed virtual opens. It is safe to call this after either kind of failure.
+void discard_virtual(const std::string& name);
 
 }  // namespace kcds::runtime::assets::memory_paks
