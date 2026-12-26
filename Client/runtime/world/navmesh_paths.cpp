@@ -11,6 +11,7 @@
 #include "kcd2s/sdk/value.hpp"
 #include "navmesh_holes.hpp"
 #include "navmesh_path_buffers.hpp"
+#include "navmesh_scheduler.hpp"
 // Last: it brings Windows.h, whose min and max macros the headers above must not see.
 #include "MinHook.h"
 
@@ -21,19 +22,23 @@ namespace sdk = kcd2s::sdk;
 namespace integration = kcd2s::integration;
 using kcds::game_client::resolve_unique;
 
-// A script's question waiting for the engine thread, and the most that wait.
-struct Question {
-  std::int64_t id = 0;
-  bool nearest = false;
-  float from[3] = {};
-  float to[3] = {};
-  float reach = kNearReach;
-};
-constexpr std::size_t kMostQueued = 256;
 constexpr double kMostReach = 50.0;
-std::mutex queue_mutex;
-std::vector<Question> questions;
-std::vector<std::pair<std::int64_t, sdk::Value>> replies;
+Scheduler scheduler;
+
+struct Reply {
+  std::int64_t id;
+  Clock::time_point deadline;
+  sdk::Value value;
+};
+std::mutex reply_mutex;
+std::vector<Reply> replies;
+
+void queue_reply(const Request& request, sdk::Value value) {
+  std::lock_guard lock(reply_mutex);
+  if (replies.size() < kMostQueued) {
+    replies.push_back({request.id, request.deadline, std::move(value)});
+  }
+}
 
 double number(const sdk::Value* map, const char* name, double fallback) {
   const sdk::Value* field = map ? integration::script_field(*map, name) : nullptr;
@@ -105,12 +110,6 @@ constexpr char kStraightPath[] =
     "70 A8 0F 29 78 98 44 0F 29";
 
 constexpr std::size_t kQueryBytes = 184;
-// The search's node pool: 8192 ran out behind a fence in a village (an NPC's moveTo, KCDS issue
-// 10), the way ending at its start; Detour takes at most 65535. The steps leave room for every
-// node.
-constexpr int kQueryNodes = 32768;
-constexpr int kStepIterations = 4096;
-constexpr int kMostSteps = 16;
 constexpr std::uint32_t kFailure = 0x80000000u;
 constexpr std::uint32_t kSuccess = 0x40000000u;
 constexpr std::uint32_t kInProgress = 0x20000000u;
@@ -160,12 +159,28 @@ struct Goal {
   float point[3] = {};
   std::uint32_t polygon = 0;
 };
-Goal goal_now;
+
+// Detour can retain pointers into these fields until the last slice. The single query and
+// its inputs stay at fixed addresses, including while a result waits for the next frame.
+struct NativeSearch {
+  alignas(16) std::uint8_t filter[navmesh_holes::kFilterBytes];
+  float start[3] = {};
+  Goal goal;
+  std::uint32_t status = 0;
+  Path path;
+  std::vector<void*> navmeshes;
+
+  Phase failed(Path::Status why, const char* stage, std::uint32_t detail);
+  Phase initialize(const Request& request);
+  Phase step(int limit);
+  void finalize();
+};
+NativeSearch search;
 
 bool __fastcall reached(void* self, const float* entry) {
   (void)self;
-  const float to[3] = {goal_now.point[0] - entry[0], goal_now.point[1] - entry[1],
-                       goal_now.point[2] - entry[2]};
+  const float to[3] = {search.goal.point[0] - entry[0], search.goal.point[1] - entry[1],
+                       search.goal.point[2] - entry[2]};
   const float length = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
   if (length <= kGoalStep) {
     return true;
@@ -175,8 +190,8 @@ bool __fastcall reached(void* self, const float* entry) {
                            entry[2] + to[2] * kGoalStep / length};
   const float around[3] = {0.1f, 0.1f, 0.5f};
   float point[3] = {};
-  return navmesh_holes::nearest_polygon(goal_now.navmesh, inside, around, point) ==
-         goal_now.polygon;
+  return navmesh_holes::nearest_polygon(search.goal.navmesh, inside, around, point) ==
+         search.goal.polygon;
 }
 
 // The goal check as the game's agent objects look: a pointer to their function table.
@@ -238,92 +253,172 @@ bool install(Logger log) {
   return found;
 }
 
-Path find(const float from[3], const float to[3]) {
-  Path path;
-  const std::vector<void*> navmeshes = navmesh_holes::known_navmeshes();
-  alignas(16) std::uint8_t filter[navmesh_holes::kFilterBytes];
+namespace {
+
+Phase NativeSearch::failed(Path::Status why, const char* stage, std::uint32_t detail) {
+  static int failures_told = 0;
+  path.status = why;
+  if (log_line && failures_told < 8) {
+    ++failures_told;
+    log_line("NAVMESH path not found: %s (status 0x%08X, %zu navmesh(es))", stage, detail,
+             navmeshes.size());
+  }
+  return Phase::Deliver;
+}
+
+Phase NativeSearch::initialize(const Request& request) {
+  path = {};
+  goal = {};
+  if (request.nearest) {
+    const float reach[3] = {request.reach, request.reach, request.reach * 2.0f};
+    for (void* navmesh : navmeshes) {
+      float point[3] = {};
+      if (navmesh_holes::nearest_polygon(navmesh, request.from, reach, point) != 0) {
+        path.points.assign(point, point + 3);
+        break;
+      }
+    }
+    return Phase::Deliver;
+  }
+  std::copy_n(request.to, 3, path.destination);
+  if (request.order) {
+    // Include the simulator's goal snap in the frame budget, even in a burst of new orders.
+    const auto found =
+        navmesh_holes::nearest_walkable(request.to, kNpcGoalSnapHalf, path.destination);
+    if (found == navmesh_holes::Nearest::None) {
+      path.status = Path::Status::GoalOff;
+      return Phase::Deliver;
+    }
+  }
   if (!construct || navmeshes.empty() || !navmesh_holes::walk_filter(filter)) {
     path.status = Path::Status::NoNavmesh;
-    return path;
+    return Phase::Deliver;
   }
-  // A path that is not found says where and with what status, the first few times.
-  static int failures_told = 0;
-  const auto failed = [&path, &navmeshes](Path::Status why, const char* stage,
-                                          std::uint32_t status) {
-    path.status = why;
-    if (log_line && failures_told < 8) {
-      ++failures_told;
-      log_line("NAVMESH path not found: %s (status 0x%08X, %zu navmesh(es))", stage, status,
-               navmeshes.size());
-    }
-    return path;
-  };
   // The first navmesh both the start and the goal are on (a level may have several, one per
   // agent size).
   const float reach[3] = {kNearReach, kNearReach, kNearReach * 2.0f};
-  float start[3] = {};
-  float goal[3] = {};
-  void* navmesh = nullptr;
   std::uint32_t start_polygon = 0;
-  std::uint32_t goal_polygon = 0;
   bool start_found = false;
   for (void* candidate : navmeshes) {
-    start_polygon = navmesh_holes::nearest_polygon(candidate, from, reach, start);
+    start_polygon = navmesh_holes::nearest_polygon(candidate, request.from, reach, start);
     if (start_polygon == 0) {
       continue;
     }
     start_found = true;
-    goal_polygon = navmesh_holes::nearest_polygon(candidate, to, reach, goal);
-    if (goal_polygon != 0) {
-      navmesh = candidate;
+    goal.polygon = navmesh_holes::nearest_polygon(candidate, path.destination, reach, goal.point);
+    if (goal.polygon != 0) {
+      goal.navmesh = candidate;
       break;
     }
   }
   if (!start_found) {
     return failed(Path::Status::StartOff, "the start is off the navmesh", 0);
   }
-  if (!navmesh) {
+  if (!goal.navmesh) {
     return failed(Path::Status::GoalOff, "the goal is off the start's navmesh", 0);
   }
-  if (!ready_query(navmesh)) {
+  if (!ready_query(goal.navmesh)) {
     return failed(Path::Status::NoNavmesh, "query set-up", 0);
   }
   *reinterpret_cast<std::uint64_t*>(query + kQueryAgent) = kOwnAgent;
-  goal_now.navmesh = navmesh;
-  std::copy(goal, goal + 3, goal_now.point);
-  goal_now.polygon = goal_polygon;
-  std::uint32_t status =
-      init_sliced(query, start_polygon, goal_polygon, start, goal, filter, kNoLimit);
-  for (int step = 0; step < kMostSteps && (status & kInProgress) != 0; ++step) {
-    int done = 0;
-    status = update_sliced(query, kStepIterations, &done);
-    path.iterations += done;
-  }
-  if ((status & kFailure) != 0 || (status & kInProgress) != 0) {
+  status = init_sliced(query, start_polygon, goal.polygon, start, goal.point, filter, kNoLimit);
+  if ((status & kFailure) != 0) {
     return failed(Path::Status::Failed, "search", status);
   }
+  return (status & kInProgress) != 0 ? Phase::Step : Phase::Finalize;
+}
+
+Phase NativeSearch::step(int limit) {
+  int done = 0;
+  status = update_sliced(query, limit, &done);
+  if (done < 0 || done > limit || (status & kFailure) != 0) {
+    return failed(Path::Status::Failed, "search", status);
+  }
+  path.iterations += done;
+  return (status & kInProgress) != 0 ? Phase::Step : Phase::Finalize;
+}
+
+void NativeSearch::finalize() {
   static PathBuffers buffers;
   const std::uint32_t search_status = status;
   int count = 0;
   float end[3] = {};
   status = finalize_sliced(query, buffers.polygons.data(), &count, nullptr, end);
   if ((status & kSuccess) == 0) {
-    return failed(Path::Status::Failed, "finalize", status);
+    failed(Path::Status::Failed, "finalize", status);
+    return;
   }
-  const auto corridor = read_corridor(buffers, count, goal_polygon, search_status | status);
+  const auto corridor = read_corridor(buffers, count, goal.polygon, search_status | status);
   if (!corridor) {
-    return failed(Path::Status::Failed, "polygon count", status);
+    failed(Path::Status::Failed, "polygon count", status);
+    return;
   }
   // The way ends at the goal's point when it reaches it, else where the search ended.
-  const float* last = corridor->reaches ? goal : end;
+  const float* last = corridor->reaches ? goal.point : end;
   int point_count = 0;
   status = straight_path(query, start, last, buffers.polygons.data(), count, buffers.points.data(),
                          nullptr, buffers.refs.data(), &point_count, int(kEngineMaxPoints), 0);
   if ((status & kSuccess) == 0 ||
-      !copy_points(buffers, point_count, *corridor, status, goal, path)) {
-    return failed(Path::Status::Failed, "points", status);
+      !copy_points(buffers, point_count, *corridor, status, goal.point, path)) {
+    failed(Path::Status::Failed, "points", status);
   }
-  return path;
+}
+
+void answer(const Request& request, const Path& path) {
+  if (request.nearest) {
+    queue_reply(request, path.points.empty() ? sdk::Value() : point_value(path.points.data()));
+    return;
+  }
+  sdk::Value::Array points;
+  points.reserve(path.points.size() / 3);
+  for (std::size_t at = 0; at + 2 < path.points.size(); at += 3) {
+    points.push_back(point_value(&path.points[at]));
+  }
+  queue_reply(request, sdk::Value(sdk::Value::Map{
+                           {"status", sdk::Value(std::string(status_name(path.status)))},
+                           {"reaches", sdk::Value(path.reaches)},
+                           {"points", sdk::Value(std::move(points))},
+                       }));
+}
+
+// Newly discovered meshes are fine. Losing one invalidates both the retained query and any
+// routes awaiting collection. Never resume the search through a pointer from the old set.
+void refresh_navmeshes() {
+  auto known = navmesh_holes::known_navmeshes();
+  for (void* previous : search.navmeshes) {
+    if (std::find(known.begin(), known.end(), previous) == known.end()) {
+      reset();
+      break;
+    }
+  }
+  search.navmeshes = std::move(known);
+}
+
+}  // namespace
+
+Path find(const float from[3], const float to[3]) {
+  refresh_navmeshes();
+  scheduler.finish_active(search, answer);
+  Request request;
+  std::copy_n(from, 3, request.from);
+  std::copy_n(to, 3, request.to);
+  Phase phase = Phase::Initialize;
+  while (phase != Phase::Deliver) {
+    advance_search(search, request, phase);
+  }
+  return std::move(search.path);
+}
+
+bool request_route(NpcOrder order, const float from[3], const float to[3]) {
+  return scheduler.submit_npc(order, from, to);
+}
+
+std::optional<Path> take_route(NpcOrder order) {
+  return scheduler.take(order);
+}
+
+void cancel_route(std::uint32_t npc_id) {
+  scheduler.cancel(npc_id);
 }
 
 bool handle_runtime_message(const sdk::Value& message) {
@@ -337,7 +432,8 @@ bool handle_runtime_message(const sdk::Value& message) {
       (asked != "localNavmeshPath" && asked != "localNavmeshNearest")) {
     return false;
   }
-  Question question;
+  Request question;
+  const auto received = Clock::now();
   question.id = id->as_int();
   question.nearest = asked == "localNavmeshNearest";
   bool usable = false;
@@ -348,56 +444,36 @@ bool handle_runtime_message(const sdk::Value& message) {
   } else {
     usable = point_of(*request, "from", question.from) && point_of(*request, "to", question.to);
   }
-  std::lock_guard<std::mutex> lock(queue_mutex);
-  if (usable && questions.size() < kMostQueued) {
-    questions.push_back(question);
-  } else {
-    replies.emplace_back(question.id, sdk::Value());
+  if (!usable || !scheduler.submit_script(question, received)) {
+    question.deadline = received + kScriptTimeout;
+    queue_reply(question, sdk::Value());
   }
   return true;
 }
 
 void frame(bool in_world) {
-  std::vector<Question> asked;
-  {
-    std::lock_guard<std::mutex> lock(queue_mutex);
-    asked.swap(questions);
+  if (!in_world) {
+    reset();
+    return;
   }
-  for (const Question& question : asked) {
-    sdk::Value value;
-    if (in_world && question.nearest) {
-      const float reach[3] = {question.reach, question.reach, question.reach * 2.0f};
-      for (void* navmesh : navmesh_holes::known_navmeshes()) {
-        float point[3] = {};
-        if (navmesh_holes::nearest_polygon(navmesh, question.from, reach, point) != 0) {
-          value = point_value(point);
-          break;
-        }
-      }
-    } else if (in_world) {
-      const Path path = find(question.from, question.to);
-      sdk::Value::Array points;
-      for (std::size_t at = 0; at + 2 < path.points.size(); at += 3) {
-        points.push_back(point_value(&path.points[at]));
-      }
-      value = sdk::Value(sdk::Value::Map{
-          {"status", sdk::Value(std::string(status_name(path.status)))},
-          {"reaches", sdk::Value(path.reaches)},
-          {"points", sdk::Value(std::move(points))},
-      });
-    }
-    std::lock_guard<std::mutex> lock(queue_mutex);
-    replies.emplace_back(question.id, std::move(value));
+  const auto until = Clock::now() + kFrameBudget;
+  if (!scheduler.has_work()) {
+    return;
   }
+  refresh_navmeshes();
+  scheduler.frame(search, answer, Clock::now, until);
 }
 
 void pump(const std::function<bool(const sdk::Value&)>& send) {
-  std::vector<std::pair<std::int64_t, sdk::Value>> taken;
+  std::vector<Reply> taken;
   {
-    std::lock_guard<std::mutex> lock(queue_mutex);
+    std::lock_guard lock(reply_mutex);
     taken.swap(replies);
   }
-  for (auto& [id, value] : taken) {
+  for (auto& [id, deadline, value] : taken) {
+    if (Clock::now() >= deadline) {
+      continue;
+    }
     send(sdk::Value(sdk::Value::Map{{"op", sdk::Value(std::string("syncReply"))},
                                     {"id", sdk::Value(id)},
                                     {"value", std::move(value)}}));
@@ -405,6 +481,18 @@ void pump(const std::function<bool(const sdk::Value&)>& send) {
 }
 
 void reset() {
+  const auto cancelled = scheduler.reset();
+  {
+    std::lock_guard lock(reply_mutex);
+    for (auto& reply : replies) {
+      reply.value = sdk::Value();
+    }
+  }
+  for (const auto& request : cancelled) {
+    queue_reply(request, sdk::Value());
+  }
+  search.navmeshes.clear();
+  search.goal = {};
   // The node pool stays; the next world's navmesh sets the query up again.
   query_navmesh = nullptr;
 }
