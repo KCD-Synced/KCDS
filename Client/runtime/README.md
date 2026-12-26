@@ -1,7 +1,8 @@
 # Game client runtime
 
-The DLL the launcher injects into the game. It is pinned to WHGame.dll 1.5.5: engine functions
-resolve through unique byte signatures, and a mismatch stops initialization.
+The client DLL targets WHGame.dll 1.5.6 on Steam and Epic Games. It locates engine functions
+by byte signature and checks referenced data when several functions share the same code.
+If a target cannot be identified uniquely, the client skips the affected hook.
 
 Remote players are created by the native Player/C_Player factory. A per-instance remote virtual
 table keeps Player RTTI and factory allocation, while shared Actor lifecycle methods avoid local
@@ -27,8 +28,8 @@ hosted servers run the Linux server package or the Docker image). Then run
 
     kcd2s-launch-client.exe <KingdomCome.exe> <kcd2s-game-client.dll> 64001
 
-and the same command with 64002. Steam must be running with the licensed game. The launcher creates
-and injects only its own new suspended child process.
+and the same command with 64002. For a Steam copy, keep Steam running with the licensed game.
+The launcher creates and injects only its own new suspended child process.
 
 The launcher reads the user's persisted `eula_confirmed_version` from
 `Saved Games/kingdomcome2/profiles/default/attributes.xml` and restores only that version at
