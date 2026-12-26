@@ -215,6 +215,17 @@ void request_server_world(void* framework, void* entity_system,
   // The world loads now: the page hides (it stays loaded for a Disconnected popup).
   kcds::menu::set_visible(false);
   world_requested.store(true);
+  if (!accepted && kcds::runtime::studio::requested() &&
+      world.map == kcds::runtime::studio::kLevel) {
+    // The game refused the studio's level (its scan did not list it): no world is starting, and
+    // the client is not stopped for good (`failed` would freeze every frame, so no leave or
+    // timeout could run). The start ends with an error: from the main menu back to it, in a game
+    // started in the tool the error is shown and the game closes.
+    world_requested.store(false);
+    kcds::runtime::studio::report_failure("the game refused to load the studio's level");
+    abort_tool_start();
+    return;
+  }
   if (!accepted) {
     failed = true;
     log("Debug startup refused; no fallback to campaign");
