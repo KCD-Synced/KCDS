@@ -325,7 +325,7 @@ void resolve_item_effect_natives() {
       native_item_destroyed_effect_type);
   native_unconscious_params_type = resolve_unique(
       "NativeUnconsciousParamsType",
-      "48 8D 15 ?? ?? 1E 01 8B 0F F3 0F 11 40 08 48 89 10 89 48 0C C6 40 10 00", 3, 7);
+      "48 8D 15 ?? ?? ?? ?? 8B 0F F3 0F 11 40 08 48 89 10 89 48 0C C6 40 10 00", 3, 7);
   native_backoff_attack_type = static_cast<const unsigned*>(resolve_unique(
       "NativeBackoffAttackType", "3B 05 ?? ?? ?? 04 74 70 80 3F 00 0F 84 87 00 00 00", 2, 6));
 }
