@@ -1,5 +1,5 @@
 // Paths on the game's navmesh for scripts: whether a place can be walked to from another, and the
-// way as points (WHGame 1.5.5, wh::xgenaimodule's Detour).
+// way as points (WHGame, wh::xgenaimodule's Detour).
 //
 // The game plans its NPCs' paths with jobs that run a Detour query over several frames: a query
 // object (184 bytes; its pool holds 15, built by its constructor) is set up on the navmesh with a
@@ -22,7 +22,9 @@
 #include <functional>
 #include <vector>
 
-#include "kcd2s/sdk/value.hpp"
+namespace kcd2s::sdk {
+class Value;
+}
 
 namespace kcds::runtime::world::navmesh_paths {
 
@@ -31,25 +33,26 @@ using Logger = void (*)(const char* format, ...);
 // Finds the game's query functions; false when any is missing (paths are then unknown).
 bool install(Logger log);
 
+// On both Steam and Epic, findStraightPath can write 2048 corners and their references even
+// when given a smaller limit. The polygon search has its own fixed output capacity.
+inline constexpr std::size_t kEngineMaxPoints = 2048;
+inline constexpr std::size_t kEngineMaxPolygons = 2048;
+
 struct Path {
   enum class Status { Found, NoNavmesh, StartOff, GoalOff, Failed };
   Status status = Status::Failed;
-  // Whether the path ends at the goal (else it ends where the navmesh comes nearest to it).
+  // Whether the returned corners reach the goal on the navmesh.
   bool reaches = false;
-  // False when the search ran out of nodes or room for polygons: a path that does not reach the
-  // goal then says nothing about whether it can be reached.
+  // False when nodes ran out or the polygon or corner buffer may have cut the path short.
   bool complete = true;
-  // The search's iterations (one node each) and Detour's detail flags of its end (0x20 out of
-  // nodes, 0x40 partial: the goal not reached), for the log.
+  // Search iterations and Detour detail flags from the search and straight path, for the log.
   int iterations = 0;
   std::uint32_t detail = 0;
-  // The way from the start to its end: x, y, z each, at most kMostPoints.
+  // Up to kEngineMaxPoints corners, each stored as x, y, z.
   std::vector<float> points;
 };
 
-// The most points a path gives, and how far (metres each way, up and down twice that) a start or
-// goal may be from the navmesh.
-constexpr std::size_t kMostPoints = 256;
+// How far a start or goal may be from the navmesh in metres, twice that up and down.
 constexpr float kNearReach = 3.0f;
 
 // The way from `from` to `to`.
