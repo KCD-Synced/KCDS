@@ -133,6 +133,15 @@ void watch_player_page() {
   log("INPUT script Player page watch %s", hooked ? "on" : "unavailable");
 }
 
+static void* resolve_by_call_chain(const char* name, NativePattern callback, NativePattern wrapper,
+                                   NativePattern handler) {
+  void* move = resolve_unique(name, handler.pattern, handler.displacement, handler.length);
+  void* dispatch =
+      resolve_by_callee(name, wrapper.pattern, wrapper.displacement, wrapper.length, move);
+  return resolve_by_callee(name, callback.pattern, callback.displacement, callback.length,
+                           dispatch);
+}
+
 bool scripted_special(const char* action, unsigned mode) {
   watch_player_page();
   // player_tab_next: the Player page's tab_next key. Its callback marks the page to fill the new
@@ -274,12 +283,18 @@ bool scripted_special(const char* action, unsigned mode) {
   }
   if (move_item) {
     using KeyCallback = void(__fastcall*)(void* callback);
-    // The move_item key (X, Move to horse) on the selected item: its callback reads
-    // only its captured panel at + 8.
-    static auto move = reinterpret_cast<KeyCallback>(
-        resolve_unique("MoveItemKeyCallback",
-                       "48 8B 41 08 80 B8 1A 02 00 00 00 75 12 66 C7 80 1A 02 00 00 01 01 48 8B 49 "
-                       "08 E9 ?? ?? BB 00"));
+    // Several keys have the same callback and two also share the same wrapper code. Follow
+    // the tail jump and the wrapper's second call to the handler that picks the inventory.
+    static auto move = reinterpret_cast<KeyCallback>(resolve_by_call_chain(
+        "MoveItemKeyCallback",
+        {"48 8B 41 08 80 B8 1A 02 00 00 00 75 12 66 C7 80 1A 02 00 00 01 01 48 8B 49 08 E9 "
+         "?? ?? ?? ?? C3",
+         27, 31},
+        {"40 53 48 83 EC 40 0F 57 C0 48 C7 44 24 30 00 00 00 00 48 8D 54 24 20 48 8B D9 F3 "
+         "0F 7F 44 24 20 E8 ?? ?? ?? ?? 41 B0 01 48 8D 54 24 20 48 8B CB E8 ?? ?? ?? ??",
+         49, 53},
+        {"48 89 5C 24 08 57 48 83 EC 20 48 8B FA 48 8B D9 45 84 C0 74 0C 41 B0 01 E8 ?? ?? ?? "
+         "?? 84 C0 75 39 48 8B 8B E0 05 00 00"}));
     void* panel = inventory_panel(static_cast<std::uint8_t*>(owner));
     log("INPUT script move_selected_item panel=%p", panel);
     if (move && panel) {

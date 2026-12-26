@@ -69,7 +69,7 @@ void install_native_ui() {
   natives.menu_move = resolve_unique(
       "MenuMove", "48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 44 88 48 20 57 48 83 EC 20");
   natives.function_free =
-      resolve_unique("FunctionFree", "48 89 4C 24 08 48 83 EC 28 48 8B 4C 24 30 E8 ??");
+      resolve_unique("FunctionFree", "48 89 4C 24 08 48 83 EC 28 48 8B 4C 24 30 E8 ?? ?? ?? ??");
   if (auto open = static_cast<std::uint8_t*>(resolve_unique(
           "GFxFileOpen", "48 89 5C 24 08 57 48 83 EC 30 41 8B D8 48 8D 0D ?? ?? ?? ?? 48 8B FA"))) {
     natives.file_open = open;
@@ -107,34 +107,20 @@ void install_native_ui() {
       "LoadTableFile",
       "48 89 5C 24 08 48 89 6C 24 18 56 57 41 56 48 83 EC 30 41 8A E8 48 8B F2 4C 8B F1 E8 ?? ?? "
       "?? ?? 48 8B 88 70 01 00 00 48 8B 01 FF 90 20 04 00 00");
-  tables.databases[0] = resolve_any(
-      "BlacksmithRecipeDatabase",
-      {{"48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 83 EC 38 48 8D 15 72 4A 89 02", 148, 152},
-       // The Microsoft Store build.
-       {"48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 83 EC 38 48 8D 15 ?? ?? ?? 02 48 8D 48 10 "
-        "E8 55 16 22",
-        148, 152}});
-  tables.databases[1] = resolve_any(
-      "AlchemyRecipeDatabase",
-      {{"48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 83 EC 38 48 8D 15 3A 4C 89 02", 136, 140},
-       // The Microsoft Store build.
-       {"48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 83 EC 38 48 8D 15 ?? ?? ?? 02 48 8D 48 10 "
-        "E8 1D 18 22",
-        136, 140}});
-  // The workpieces' database: its static constructor is found by the table name it loads
-  // ("BlacksmithWorkpieces", the second string), and ends with the lea of the database (at + 148,
-  // ending at + 152).
-  if (std::uint8_t* constructor = static_cast<std::uint8_t*>(resolve_by_text(
-          "BlacksmithWorkpieceDatabase",
-          "48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 83 EC 38 48 8D 15 ?? ?? ?? ?? 48 8D 48 "
-          "10 E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 50 E8",
-          38, 42, "BlacksmithWorkpieces"))) {
-    std::int32_t displacement = 0;
-    std::memcpy(&displacement, constructor + 148, sizeof(displacement));
-    if (constructor[145] == 0x48 && constructor[146] == 0x8D && constructor[147] == 0x05) {
-      tables.databases[2] = constructor + 152 + displacement;
-    }
-  }
+  // The second string is the table name. The final lea returns the database, at a
+  // different position for the shorter alchemy constructor.
+  constexpr char kRecipeConstructor[] =
+      "48 8B C4 4C 89 48 20 4C 89 40 18 48 89 50 10 48 83 EC 38 48 8D 15 ?? ?? ?? ?? 48 8D 48 "
+      "10 E8 ?? ?? ?? ?? 48 8D 15 ?? ?? ?? ?? 48 8D 4C 24 50 E8";
+  tables.databases[0] = database_from_constructor(
+      resolve_by_text("BlacksmithRecipeDatabase", kRecipeConstructor, 38, 42, "BlacksmithRecipes"),
+      148);
+  tables.databases[1] = database_from_constructor(
+      resolve_by_text("AlchemyRecipeDatabase", kRecipeConstructor, 38, 42, "AlchemyRecipe"), 136);
+  tables.databases[2] =
+      database_from_constructor(resolve_by_text("BlacksmithWorkpieceDatabase", kRecipeConstructor,
+                                                38, 42, "BlacksmithWorkpieces"),
+                                148);
   tables.image = image;
   tables.image_size = image_size;
   tables.string_init = natives.string_init;
