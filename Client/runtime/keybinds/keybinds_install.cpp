@@ -30,7 +30,7 @@ void install_keybinds() {
   natives.string_from_text =
       resolve_unique("CryStringFromText",
                      "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 20 44 8B 05 ?? ?? "
-                     "?? 04 48 8B F1 65 48 8B 04 25 58 00 00 00 48 83 CB FF B9 18 00 00 00");
+                     "?? ?? 48 8B F1 65 48 8B 04 25 58 00 00 00 48 83 CB FF B9 18 00 00 00");
   const bool installed = kcds::runtime::keybinds::screen::install(natives, log);
   log("KEYBINDS %s", installed ? "installed" : "unavailable");
 }

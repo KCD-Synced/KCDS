@@ -23,8 +23,7 @@ using Close = void(__fastcall*)(void* screen, std::uint64_t how);
 using MoveTo = std::int64_t(__fastcall*)(void* screen, std::uint8_t page, std::uint8_t a,
                                          std::uint8_t b);
 
-// A page's key callback: the shared prologue with the page in its mov dl. 68 bytes: shorter, the
-// prologue is shared with other key callbacks.
+// A page's key callback: the shared prologue with the page in its mov dl.
 KeyCallback callback_of(std::uint8_t page) {
   static std::map<std::uint8_t, KeyCallback> known;
   const auto found = known.find(page);
@@ -36,8 +35,8 @@ KeyCallback callback_of(std::uint8_t page) {
       pattern, sizeof(pattern),
       "4C 8B DC 49 89 5B 10 57 48 81 EC D0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 C0 "
       "00 00 00 48 8B 79 08 49 8D 53 98 48 8D 4C 24 20 48 8B 47 10 49 C7 43 D8 00 00 00 00 48 8B "
-      "58 08 48 8B 05 ?? ?? ?? 03 49 89 43 98 E8 ?? ?? ?? FF 4C 8B C0 48 8D 4F 10 B2 %02X FF D3 48 "
-      "8D 4C 24 78 E8 ?? ?? 1E 00 48 8B",
+      "58 08 48 8B 05 ?? ?? ?? ?? 49 89 43 98 E8 ?? ?? ?? ?? 4C 8B C0 48 8D 4F 10 B2 %02X FF D3 48 "
+      "8D 4C 24 78 E8 ?? ?? ?? ?? 48 8B",
       unsigned(page));
   char name[32];
   std::snprintf(name, sizeof(name), "MenuPageKey%u", unsigned(page));

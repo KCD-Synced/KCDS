@@ -119,9 +119,11 @@ void* find_unique(const char* name, const char* pattern, int displacement, int l
 void* resolve_by_vtable_class(const char* name, const char* pattern, int displacement, int length,
                               const char* type_name, bool vtable) {
   auto sig = bridge::Signature::parse(pattern);
-  if (!sig) {
+  if (!sig || !type_name) {
     return nullptr;
   }
+  // Compare the entire template class name, including its terminator.
+  const std::size_t size = std::strlen(type_name) + 1;
   void* found = nullptr;
   std::size_t cursor = 0;
   while (cursor < image_size) {
@@ -144,12 +146,12 @@ void* resolve_by_vtable_class(const char* name, const char* pattern, int displac
         *reinterpret_cast<const std::uint32_t*>(locator) != 1) {
       continue;
     }
-    const auto descriptor = *reinterpret_cast<const std::uint32_t*>(locator + 12);
-    if (descriptor + 16 >= image_size) {
+    const std::size_t descriptor = *reinterpret_cast<const std::uint32_t*>(locator + 12);
+    if (descriptor + 16 + size > image_size) {
       continue;
     }
     const auto* type = reinterpret_cast<const char*>(image + descriptor + 16);
-    if (strncmp(type, type_name, 128) != 0) {
+    if (std::memcmp(type, type_name, size) != 0) {
       continue;
     }
     if (found) {
@@ -191,6 +193,24 @@ void* resolve_by_text(const char* name, const char* pattern, int displacement, i
   }
   return found;
 }
+
+std::uint8_t* database_from_constructor(void* constructor, std::size_t displacement) {
+  if (!constructor || displacement < 3 || image_size < 4 || displacement > image_size - 4) {
+    return nullptr;
+  }
+  const auto start = static_cast<std::uint8_t*>(constructor) - image;
+  if (start < 0 || std::size_t(start) > image_size - displacement - 4) {
+    return nullptr;
+  }
+  const auto operand = std::size_t(start) + displacement;
+  const auto* lea = image + operand - 3;
+  if (lea[0] != 0x48 || lea[1] != 0x8D || (lea[2] != 0x05 && lea[2] != 0x0D)) {
+    return nullptr;
+  }
+  const auto target = bridge::rip_target(image, image_size, operand, operand + 4);
+  return target == bridge::knpos ? nullptr : image + target;
+}
+
 // The match of a signature whose call (rel32 at + displacement, the instruction ending at +
 // length) goes to `callee`: factories the compiler made identical but for the constructor they
 // call. Null when no match or more than one calls it.
