@@ -235,6 +235,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES discord/discord_activity_test.cpp)
   kcd2s_add_test(NAME runtime.discord_login TARGET test_runtime_discord_login
     SOURCES identity/discord_callback_test.cpp)
+  kcd2s_add_test(NAME runtime.custom_map_state TARGET test_runtime_custom_map_state
+    SOURCES maps/tests/custom_map_state_test.cpp)
 endif()
 if(WIN32 AND KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.player_stats TARGET test_runtime_player_stats
