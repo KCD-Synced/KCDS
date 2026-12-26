@@ -219,11 +219,13 @@ void frame() {
     kcds::menu_native::request_kcds_page();
   }
   kcds::menu_native::frame();
+  engine_stage = "custom maps";
   // Custom maps a server's resource brought: listed while the join waits for them, before the
   // world loads.
   if (void* framework = *framework_slot) {
     kcds::runtime::maps::custom::frame(framework);
   }
+  engine_stage = "voice";
   kcds::runtime::voice::frame();
   kcds::runtime::voice::settings_page::frame();
   // The server browser picks the server first; the engine thread waits without blocking.
@@ -231,6 +233,7 @@ void frame() {
     kcds::runtime::branding::watermark::set_in_world(false);
     return;
   }
+  engine_stage = "chat input";
   tick_chat();
   sync_chat_input_gate();
   sync_web_pointer();
@@ -239,6 +242,7 @@ void frame() {
   // or less than the frame really lasted.
   const double now = engine_frame_started > 0.0 ? engine_frame_started : local::clock_seconds();
   phases.mark(metrics::Phase::Setup);
+  engine_stage = "network mirror";
   // The frame's own copy of the mirror: only what a snapshot changed is copied, since a whole copy
   // of a crowd's strings each frame cost more than some of the crowd's game work.
   static MirrorEntities entities;
@@ -275,6 +279,7 @@ void frame() {
     world_ready = kcds::runtime::architect::local_mode::world_ready();
   }
   const bool in_world = world_ready && (own != core::kInvalidEntity || local_mode);
+  engine_stage = "hud calls";
   run_hud_calls(in_world);
   // The watermark is for the loaded world only: not the menus over it, nor the game's loading
   // screen, which stays up for seconds after the world is ready and comes back with a teleport
@@ -283,6 +288,7 @@ void frame() {
                                                    loading_down_since_request.load() &&
                                                    !page_over_world.load());
   if (local_mode) {
+    engine_stage = "architect local mode";
     // The editor opens under the loading screen, so the player lands in it.
     const bool ready = in_world;
     std::lock_guard<std::mutex> lock(network_mutex);
@@ -292,16 +298,19 @@ void frame() {
         [](const kcd2s::sdk::Value& message) { return client->send_to_resource_runtime(message); });
     kcds::runtime::architect::world_look::frame(ready);
   }
+  engine_stage = "architect leave";
   // The editor's Leave: back to the main menu and its server list (session/server_browser.hpp).
   if (local_mode && kcds::runtime::architect::local_mode::take_leave()) {
     leave_tool();
   }
+  engine_stage = "first frame report";
   static bool first = true;
   if (first) {
     log("GAME UPDATE thread=%lu", GetCurrentThreadId());
     kcds::runtime::branding::report_applied_settings();
     first = false;
   }
+  engine_stage = "engine systems";
   void* framework = *framework_slot;
   if (!framework)
     return;
@@ -310,6 +319,7 @@ void frame() {
   if (!actor_system)
     return;
   auto entity_system = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor_system) + 48);
+  engine_stage = "spawn hook";
   bool spawn_hook_finished = false;
   install_spawn_hook(entity_system, spawn_hook_finished);
   if (!spawn_hook_finished)
@@ -317,6 +327,7 @@ void frame() {
   if (!config)
     return;
   const auto world = *config;
+  engine_stage = "world settings";
   // The level's own people (issue 016), before the level spawns them.
   kcds::runtime::npcs::set_level_people(world.level_people);
   // Horses kept from galloping in towns, or not (server.json horseTownLimit).
@@ -340,6 +351,7 @@ void frame() {
     if (local_mode && kcds::menu_native::first_time_overlay_open()) {
       return;
     }
+    engine_stage = "server world request";
     request_server_world(framework, entity_system, world, now);
     return;
   }
@@ -349,6 +361,7 @@ void frame() {
   // the authoritative WH local-player reference.
   if (!entity_system)
     return;
+  engine_stage = "local player lookup";
   auto services = get_services();
   auto game_interface = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(services) + 8);
   if (!game_interface)
@@ -368,10 +381,12 @@ void frame() {
   }
   if (!local_entity || get_entity(entity_system, local_id) != local_entity)
     return;
+  engine_stage = "architect player body";
   if (local_mode) {
     kcds::runtime::architect::player_body::frame(local_entity);
   }
   if (!world_ready) {
+    engine_stage = "world load";
     bool world_loaded = false;
     finish_world_load(framework, services, world, now, last_diag, local_id, world_loaded);
     if (!world_loaded)
@@ -395,6 +410,7 @@ void frame() {
       }
     }
   }
+  engine_stage = "studio";
   if (local_mode && kcds::runtime::studio::requested()) {
     kcds::runtime::studio::keep_light();
     kcds::runtime::studio::whip::tick(local_entity);
@@ -444,8 +460,10 @@ void frame() {
     // before their tick without a network player (someone to whip, a body in a lash's way).
     kcds::runtime::npcs::local::frame(actor_system, entity_system, nullptr, now);
   }
+  engine_stage = "gameplay ready";
   report_gameplay_ready(world, now);
   reveal_server_map(services, world);
+  engine_stage = "local player state";
   local_engine_id.store(local_id);
   local_combat_actor.store(local_actor);
   local_network_id.store(own);
@@ -454,6 +472,7 @@ void frame() {
   local_rider_seated.store(native_human_mounted && native_human_mounted(local_actor) != 0);
   local_rider_mounted.store(local_rider_seated.load());
   guarded(knockout_feature, [&] { tick_knockout(local_actor); });
+  engine_stage = "local actor ticks";
   tick_movement_mode(local_actor);
   tick_progression_orders(local_actor);
   tick_progression(local_actor);
@@ -466,7 +485,9 @@ void frame() {
   guarded(placed_objects_feature, [] { tick_placed_objects(); });
   guarded(lights_feature, [] { tick_lights(); });
   guarded(carts_feature, [] { tick_carts(); });
+  engine_stage = "previews";
   tick_previews(local_entity, now);
+  engine_stage = "client resources";
   // The client resources' sounds.
   kcds::runtime::audio::frame(entity_system, local_entity);
   // The client resources' Follow.
@@ -477,6 +498,7 @@ void frame() {
   kcds::runtime::weapons::set::frame(local_actor);
   // The lantern's hold (Player.setLantern).
   kcds::runtime::lanterns::pose::frame(local_actor, local_rider_seated.load());
+  engine_stage = "local diagnostics";
   tick_engine_ids();
   tick_body_tags(local_actor);
   if (combat_available.load()) {
@@ -488,8 +510,11 @@ void frame() {
   if (combat_available.load()) {
     tick_native_attack_test(local_actor, now);
   }
+  engine_stage = "scripted input";
   tick_scripted_input(local_actor, now);
+  engine_stage = "trample replay";
   tick_trample_replay();
+  engine_stage = "local look";
   LocalLookReading look;
   read_local_look(local_entity, look);
   // Free look: the head looks where the camera does, on every screen.
@@ -518,6 +543,7 @@ void frame() {
       .look_enabled = look.look_enabled,
       .look_valid = look.look_valid,
   };
+  engine_stage = "local reactions";
   note_crowd_trace_local(local_entity);
   // A woman player in a dress is not naked to the NPCs near her.
   kcds::runtime::npcs::reactions::dress_cover::tick(
@@ -531,6 +557,7 @@ void frame() {
     // level edits) never runs: its own level edits (hidden trees, bushes, houses) are applied here
     // (Del and Clear nature left the level's objects standing).
     if (kcds::runtime::architect::local_mode::enabled()) {
+      engine_stage = "architect level edits";
       // Its door and gate preview (open / close them from Details) adds the gates' level edits.
       auto level_edits = kcds::runtime::architect::level_edits::take();
       kcds::runtime::architect::level_doors::frame(true, level_edits);
@@ -554,29 +581,36 @@ void frame() {
   }
   bool local_state_sent = false;
   phases.mark(metrics::Phase::Local);
+  engine_stage = "local state send";
   send_local_state(frame, local_state_sent);
   phases.mark(metrics::Phase::LocalState);
   if (!local_state_sent)
     return;
+  engine_stage = "character retirement";
   begin_character_frame(frame);
   detach_retiring_riders(entities);
   retire_remote_players(frame);
   retire_native_npcs(entities, entity_system);
   retire_native_horses(entities, entity_system);
   phases.mark(metrics::Phase::Retirement);
+  engine_stage = "native horses";
   // With riding off no horse is made, so none is retired or ridden either.
   if (riding_available.load()) {
     tick_native_horses(entities, actor_system, entity_system, now);
   }
   phases.mark(metrics::Phase::Horses);
+  engine_stage = "native npcs";
   tick_native_npcs(entities, actor_system, entity_system,
                    view_matrix_valid ? view_matrix.data() : nullptr, now);
+  engine_stage = "lead ropes";
   // Led horses' ropes, once both ends' bodies moved this frame (Horse.follow with rope).
   tick_lead_ropes(now);
+  engine_stage = "npc bodies";
   // The two NPC steps after the network NPCs are timed too (frames of 16 and
   // 19 s in the NPC phase).
   const auto bodies_started = std::chrono::steady_clock::now();
   tick_npc_bodies();
+  engine_stage = "local npcs";
   const auto local_started = std::chrono::steady_clock::now();
   kcds::runtime::npcs::local::frame(actor_system, entity_system,
                                     view_matrix_valid ? view_matrix.data() : nullptr, now);
@@ -588,9 +622,11 @@ void frame() {
   if (bodies_ms > 300.0 || local_ms > 300.0) {
     log("NPC slow frame npc bodies %.0f ms, level people %.0f ms", bodies_ms, local_ms);
   }
+  engine_stage = "clip in place";
   // Bodies under a cutscene's clip kept where their players stand (pose_animation/clip_in_place).
   kcds::runtime::pose_animation::clip_in_place::tick(local_entity);
   phases.mark(metrics::Phase::Npcs);
+  engine_stage = "world features";
   tick_ground_items(entities);
   tick_body_containers(frame);
   tick_shots(entity_system);
@@ -615,18 +651,24 @@ void frame() {
     return;
   bool replicas_finished = false;
   phases.mark(metrics::Phase::Features);
+  engine_stage = "replicas";
   tick_replicas(frame, replicas_finished);
   phases.mark(metrics::Phase::Players);
   if (!replicas_finished)
     return;
   // After the replicas: an attached body goes where its target is this frame.
+  engine_stage = "attach";
   kcds::runtime::attach::frame(true);
   // Without combat's functions (a game patch) there is no combat between players to relay.
   if (combat_available.load()) {
+    engine_stage = "combat relay";
     tick_combat_relay(frame);
   }
+  engine_stage = "weapon hits";
   tick_weapon_hits(frame);
+  engine_stage = "retain local input";
   retain_local_input(local_actor);
+  engine_stage = "retain local view";
   retain_local_view();
   engine_stage = "test native body snapshot";
   tick_native_body_snapshot(entity_system, local_actor, local_id, own, world.revision);

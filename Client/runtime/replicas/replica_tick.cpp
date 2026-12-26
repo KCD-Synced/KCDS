@@ -1726,12 +1726,19 @@ void tick_replicas(const Frame& frame, bool& finished) {
   tick_native_riders(entities, own, local_actor, actor_system, now);
   engine_stage = "nameplates";
   keep_nameplates(entities, own, local_entity, entity_system);
+  engine_stage = "brands";
   keep_brands(entities, own, local_combat_actor.load());
+  engine_stage = "physical props";
   keep_physical_props(entities, own, local_combat_actor.load());
+  engine_stage = "head pieces";
   keep_head_pieces(entities, own, local_combat_actor.load());
+  engine_stage = "hand targets";
   keep_hand_targets(entities, own, local_entity, entity_system);
+  engine_stage = "lead ropes";
   keep_lead_ropes(entities);
+  engine_stage = "pose animations";
   keep_pose_animations(entities, own, local_combat_actor.load());
+  engine_stage = "npc nameplates";
   keep_npc_nameplates(entities, entity_system);
   finished = true;
 }
