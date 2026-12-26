@@ -21,7 +21,7 @@ PATTERN = re.compile(rf"\s*{BYTE}(?:\s+{BYTE})+\s*")
 OFFSET = re.compile(r"\b(?:\w*image(?:_?base)?\s*\+\s*|k\w*Rva\s*=\s*)0x[\da-f]+", re.I)
 CALL = re.compile(
     r"\b(resolve_unique|resolve_any|resolve_by_text|resolve_by_vtable_class|resolve_by_callee"
-    r"|find_unique|resolve|r\.add)\s*\(\s*(@\d+)\s*,\s*([^)]*)\)"
+    r"|resolve_by_call_chain|find_unique|resolve|r\.add)\s*\(\s*(@\d+)\s*,\s*([^)]*)\)"
 )
 # These constants tie the runtime's extraction sites and buffer sizes to the
 # independent instruction and RTTI checks below.
@@ -122,14 +122,23 @@ def extract(path, source, headers=None):
         name = strings[label]
         where = location(match.start())
         try:
-            if kind == "resolve_any":
+            if kind in ("resolve_any", "resolve_by_call_chain"):
                 choices = tuple(
                     candidate([a.strip() for a in entry.split(",")])
                     for entry in re.findall(r"\{([^{}]+)\}", args)
                 )
                 if not choices:
                     raise ValueError("unrecognized alternatives")
-                lookups.append(Lookup(name, where, choices))
+                if kind == "resolve_by_call_chain":
+                    if len(choices) != 3 or choices[-1].displacement != -1:
+                        raise ValueError("expected two branches and a handler entry")
+                    for branch in choices[:2]:
+                        operand = (branch.displacement, branch.end, "branch")
+                        if operand not in operands(branch.text.split()):
+                            raise ValueError("expected a relative branch in call chain")
+                    lookups.append(Lookup(name, where, choices, "call_chain"))
+                else:
+                    lookups.append(Lookup(name, where, choices))
                 continue
             args = [a.strip() for a in args.split(",")]
             if kind in ("resolve", "r.add", "find_unique") and not PATTERN.fullmatch(
@@ -498,6 +507,14 @@ def check_operands(image, at, tokens):
 
 
 def resolve(image, lookup, resolved):
+    if lookup.rule == "call_chain":
+        # Match the handler first, then require exactly one caller at each step.
+        callback, wrapper, handler = lookup.choices
+        target = resolve(image, Lookup(lookup.name, lookup.source, (handler,)), resolved)
+        for branch in (wrapper, callback):
+            caller = Lookup(lookup.name, lookup.source, (branch,), "callee", lookup.name)
+            target = resolve(image, caller, {lookup.name: target})
+        return target
     counts = []
     for pattern in lookup.choices:
         hits = image.matches(pattern.text)

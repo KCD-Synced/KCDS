@@ -96,6 +96,18 @@ class SourceTests(unittest.TestCase):
                 self.assertEqual(errors, [])
                 self.assertEqual(len(gate.lint(items)), 1)
 
+    def test_call_chain_requires_branch_operands(self):
+        source = """
+          resolve_by_call_chain("Key", {"E9 ?? ?? ?? ??", 1, 5},
+                                {"53 E8 ?? ?? ?? ??", 2, 6}, {"40 53 C3"});
+        """
+        for invalid in ("1, 5", "2, 7"):
+            items, errors = gate.extract("x.cpp", source.replace("2, 6", invalid))
+            self.assertIn("relative branch", errors[0])
+        items, errors = gate.extract("x.cpp", source.replace("E8 ??", "E8 03"))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(gate.lint(items)), 1)
+
     def test_stack_offsets_and_short_branches_are_not_rel32(self):
         items, errors = gate.extract(
             "x.cpp",
@@ -180,6 +192,34 @@ class BinaryTests(unittest.TestCase):
         pattern = gate.Pattern("48 8B 05 ?? ?? ?? ??", 3, 7)
         with self.assertRaisesRegex(ValueError, ".data"):
             gate.resolve(self.image, gate.Lookup("x", "test", (pattern,)), {})
+
+    def test_callback_follows_jump_and_wrapper_call(self):
+        items, errors = gate.extract(
+            "x.cpp",
+            """
+            resolve_by_call_chain("Key", {"E9 ?? ?? ?? ?? C3", 1, 5},
+                                  {"53 E8 ?? ?? ?? ??", 2, 6}, {"40 53 C3"});
+            """,
+        )
+        self.assertEqual(errors, [])
+        (lookup,) = items
+        put(self.data, 0x1050, b"\x40\x53\xc3")
+        for at, wrapper, handler in [(0x1100, 0x1300, 0x1080), (0x1200, 0x1400, 0x1050)]:
+            relative(self.data, at, b"\xe9", wrapper)
+            put(self.data, at + 5, b"\xc3")
+            relative(self.data, wrapper, b"\x53\xe8", handler)
+        self.assertEqual(gate.resolve(self.image, lookup, {}), 0x1200)
+        self.data[0x1206] = 0x90
+        self.assertEqual(gate.resolve(self.image, lookup, {}), 0x1200)
+        relative(self.data, 0x1100, b"\xe9", 0x1400)
+        with self.assertRaisesRegex(ValueError, "one match"):
+            gate.resolve(self.image, lookup, {})
+        relative(self.data, 0x1300, b"\x53\xe8", 0x1050)
+        with self.assertRaisesRegex(ValueError, "one match"):
+            gate.resolve(self.image, lookup, {})
+        self.data[0x1050] = 0
+        with self.assertRaisesRegex(ValueError, "one match"):
+            gate.resolve(self.image, lookup, {})
 
     def test_wildcarded_call_inside_entry_must_reach_code(self):
         relative(self.data, 0x1000, b"\x53\xe8", 0x3000)
