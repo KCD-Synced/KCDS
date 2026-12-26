@@ -10,8 +10,8 @@
 // nearest to it. Warhorse's search asks the agent it plans for (the query's + 128, an entity id)
 // whether each step is at the goal and fails without one: KCDS's searches name an id of their own,
 // which the game's agent lookup answers with KCDS's goal check (a hook). KCDS keeps a query
-// object of its own (the game's pool is shared with its AI) and runs the same steps at once, on
-// the engine thread, on the first of the navmeshes the game's AI asks of that has both ends
+// object of its own (the game's pool is shared with its AI) and runs the steps over engine
+// frames, on the first of the navmeshes the game's AI asks of that has both ends
 // (navmesh_holes.hpp).
 //
 // Engine thread.
@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace kcd2s::sdk {
@@ -48,6 +49,11 @@ struct Path {
   // Search iterations and Detour detail flags from the search and straight path, for the log.
   int iterations = 0;
   std::uint32_t detail = 0;
+  // Time spent working on the query, excluding waits between frames.
+  double search_ms = 0;
+  // The requested destination after snapping an NPC walk to walkable ground. A partial
+  // path can end short of this, and a walk planned by the game still needs this goal.
+  float destination[3] = {};
   // Up to kEngineMaxPoints corners, each stored as x, y, z.
   std::vector<float> points;
 };
@@ -55,8 +61,25 @@ struct Path {
 // How far a start or goal may be from the navmesh in metres, twice that up and down.
 constexpr float kNearReach = 3.0f;
 
-// The way from `from` to `to`.
+// Synchronous, engine thread only. Frame work uses the scheduler below.
 Path find(const float from[3], const float to[3]);
+
+// How far a walk's goal can move to reach walkable ground, in metres along each axis.
+inline constexpr float kNpcGoalSnapHalf[3] = {2.0f, 2.0f, 2.5f};
+
+struct NpcOrder {
+  std::uint32_t npc_id;
+  std::uint32_t epoch;
+  std::uint32_t order_sequence;
+
+  bool operator==(const NpcOrder&) const = default;
+};
+
+// Engine thread only. A route stays here until the simulator checks its current order and
+// takes it. A replacement or cancellation also discards a finished route awaiting collection.
+bool request_route(NpcOrder order, const float from[3], const float to[3]);
+std::optional<Path> take_route(NpcOrder order);
+void cancel_route(std::uint32_t npc_id);
 
 // A client script's question (Client/resources/terrain.cjs), a syncRequest: any thread; it is
 // answered on the engine thread (frame) and the reply sent with pump.
