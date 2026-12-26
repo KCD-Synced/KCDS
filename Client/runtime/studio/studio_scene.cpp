@@ -305,8 +305,12 @@ Gate world_gate(double now) {
 
 void report_failure(const std::string& reason) {
   game_client::log("STUDIO start failed: %s", reason.c_str());
+  post_notice("The Asset/Animation Studio could not start: " + reason + ".");
+}
+
+void post_notice(const std::string& message) {
   std::lock_guard<std::mutex> lock(discovery_mutex);
-  notice = "The Asset/Animation Studio could not start: " + reason + ".";
+  notice = message;
 }
 
 std::string take_notice() {

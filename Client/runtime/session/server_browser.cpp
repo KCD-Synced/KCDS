@@ -106,6 +106,23 @@ void show_tool_notice() {
               MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
 }
 
+// The tool's start from the main menu failed after the local mode was on (the offline client did
+// not open): the local mode goes off and gives back what it changed, the tool is not started, the
+// page shows again and the loading screen ends with the local mode (its predicate), and the
+// player is told why. Browser thread.
+void abort_menu_start(bool studio, const char* reason) {
+  kcds::runtime::architect::local_mode::stop_from_menu();
+  tool_started.store(false);
+  if (studio) {
+    kcds::runtime::studio::leave();
+  }
+  kcds::menu::set_visible(true);
+  kcds::runtime::studio::post_notice(
+      std::string(studio ? "The Asset/Animation Studio" : "World Architect") +
+      " could not start: " + reason + ".");
+  show_tool_notice();
+}
+
 // The main menu's tool in this game: the local mode on (developer mode, the tool's
 // variables), the page down, and the offline client the local mode runs its resources in, as a
 // start in the tool opens it (network_session.cpp open_network). The engine thread then loads the
@@ -136,6 +153,9 @@ void start_tool(bool studio) {
   }
   if (!open_client("127.0.0.1:9")) {
     log("MENU tool: the offline client did not open");
+    // The menu's start is undone as a failed level check undoes it: the local mode off, the
+    // settings given back, the page up again over the main menu, and the player told why.
+    abort_menu_start(studio, "the offline session did not open");
     return;
   }
   {

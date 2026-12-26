@@ -210,3 +210,20 @@ KCD2S_TEST(level_marker, place_works_past_the_260_character_limit) {
   KCD2S_CHECK(!fs::exists(marker::io_path(placed.file), error));
 }
 #endif
+
+KCD2S_TEST(level_marker, place_reports_a_bad_folder_instead_of_throwing) {
+  const Bytes bytes = marker::pack_bytes({"kcds_studio"});
+  // A name Windows refuses (and a folder under a file): reasons to report, never exceptions out of
+  // the game's start.
+  const fs::path bad = fs::temp_directory_path() / L"kcds-marker-test-bad|name?" / L"studio";
+  const marker::Placement placed = marker::place(bad, L"studio", 1, 1, bytes);
+  KCD2S_CHECK(placed.ok() != !placed.error.empty());
+  if (placed.ok()) {
+    std::error_code error;
+    fs::remove_all(bad.parent_path(), error);
+  }
+  // A folder that is not there is walked as an empty one.
+  marker::remove_earlier(fs::temp_directory_path() / L"kcds-marker-test-none-such" / L"x",
+                         L"studio");
+  marker::remove_earlier(fs::path(), L"studio");
+}

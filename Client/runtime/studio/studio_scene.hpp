@@ -58,6 +58,8 @@ Gate world_gate(double now);
 // A start of the studio failed: logs the reason and leaves a notice for the player (take_notice),
 // shown once by the server browser.
 void report_failure(const std::string& reason);
+// Leaves any notice for the player (a tool of the menu that could not start), shown once.
+void post_notice(const std::string& message);
 std::string take_notice();
 
 // Puts the local player in the middle of the studio's floor, once per world.

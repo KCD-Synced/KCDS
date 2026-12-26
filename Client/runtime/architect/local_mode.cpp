@@ -42,6 +42,8 @@ namespace sdk = kcd2s::sdk;
 // The seconds after the world is ready before the editor opens: none, so it is built (hidden)
 // while the game's loading screen is still up and the player lands in it.
 constexpr double kOpenDelaySeconds = 0.0;
+// How long the studio's world may take to stand once the game was asked to load it.
+constexpr double kStudioLoadSeconds = 120.0;
 // The game's system (services + 0x170, the ISystem that ISystem::Quit is called on) and its
 // developer mode flags (CSystem::SetDevMode).
 constexpr std::size_t kServicesSystem = 0x170;
@@ -486,6 +488,18 @@ void frame(bool in_world, unsigned runtime, const std::function<bool(const sdk::
     ready_since = -1.0;
   }
   open_bridge();
+  // The studio's world must stand within the limit of its request: a level the game's scan missed
+  // (a marker pack mounted is no proof it listed the level) never loads, and the loading screen
+  // would stay for good. The start ends with an error and, from the main menu, back to the menu:
+  // the world counts as not requested (a world still starting cannot be left) and the tool's Leave
+  // is served as the editor's own is (take_leave, frame.cpp leave_tool).
+  static studio::LoadWatch load_watch(kStudioLoadSeconds);
+  if (load_watch.timed_out(studio::requested() && kcds::game_client::world_requested.load(),
+                           in_world && loaded.load(), GetTickCount64() / 1000.0)) {
+    studio::report_failure("the game did not finish loading the studio's level in time");
+    kcds::game_client::world_requested.store(false);
+    leave_frames.store(2);
+  }
   // The world as this frame found it, and still loaded now: a map switch clears `loaded` before it
   // asks for the reopen, so the editor does not open again in the world being left (live
   // it opened at once, then not again in the new map, its camera off).

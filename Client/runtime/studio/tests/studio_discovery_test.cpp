@@ -275,3 +275,33 @@ KCD2S_TEST(studio_discovery, a_world_waits_a_bounded_time_and_asks_once_a_second
   wait.reset();
   KCD2S_CHECK(wait.step(500.0) == Step::Retry);
 }
+
+KCD2S_TEST(studio_discovery, a_world_that_never_stands_times_out_once) {
+  studio::LoadWatch watch(120.0);
+  // Not requested yet: nothing counts.
+  KCD2S_CHECK(!watch.timed_out(false, false, 0.0));
+  KCD2S_CHECK(!watch.timed_out(false, false, 500.0));
+  // Requested: the count starts, a marker that was mounted but never listed leaves the world
+  // loading and this ends it.
+  KCD2S_CHECK(!watch.timed_out(true, false, 1000.0));
+  KCD2S_CHECK(!watch.timed_out(true, false, 1119.0));
+  KCD2S_CHECK(watch.timed_out(true, false, 1120.0));
+  // Once: the start is given up, not reported every frame.
+  KCD2S_CHECK(!watch.timed_out(true, false, 1121.0));
+  KCD2S_CHECK(!watch.timed_out(true, false, 2000.0));
+  // The next request (after the world was left) starts a new count.
+  KCD2S_CHECK(!watch.timed_out(false, false, 2001.0));
+  KCD2S_CHECK(!watch.timed_out(true, false, 3000.0));
+  KCD2S_CHECK(watch.timed_out(true, false, 3120.0));
+}
+
+KCD2S_TEST(studio_discovery, a_world_that_stands_never_times_out) {
+  studio::LoadWatch watch(120.0);
+  KCD2S_CHECK(!watch.timed_out(true, false, 10.0));
+  KCD2S_CHECK(!watch.timed_out(true, true, 100.0));
+  KCD2S_CHECK(!watch.timed_out(true, true, 5000.0));
+  // Standing resets the count: a later world that does not stand counts from its own request.
+  KCD2S_CHECK(!watch.timed_out(true, false, 5001.0));
+  KCD2S_CHECK(!watch.timed_out(true, false, 5100.0));
+  KCD2S_CHECK(watch.timed_out(true, false, 5121.0));
+}

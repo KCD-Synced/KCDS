@@ -227,11 +227,15 @@ inline std::wstring pack_name(const std::wstring& stem, unsigned long process, u
 inline void remove_earlier(const std::filesystem::path& folder, const std::wstring& stem) {
   std::error_code error;
   std::vector<std::filesystem::path> earlier;
-  for (const auto& entry : std::filesystem::directory_iterator(io_path(folder), error)) {
-    const std::wstring name = entry.path().filename().wstring();
-    if (name.rfind(stem + L"-", 0) == 0 && entry.path().extension() == L".pak") {
-      earlier.push_back(entry.path());
+  std::filesystem::directory_iterator at(io_path(folder), error);
+  const std::filesystem::directory_iterator end;
+  // Stepped with the non-throwing increment: a folder that stops being readable ends the walk.
+  while (!error && at != end) {
+    const std::wstring name = at->path().filename().wstring();
+    if (name.rfind(stem + L"-", 0) == 0 && at->path().extension() == L".pak") {
+      earlier.push_back(at->path());
     }
+    at.increment(error);
   }
   for (const auto& old : earlier) {
     std::error_code ignored;
@@ -252,7 +256,10 @@ inline Placement place(const std::filesystem::path& folder, const std::wstring& 
   }
   std::error_code error;
   std::filesystem::create_directories(io_path(folder), error);
-  if (error && !std::filesystem::is_directory(io_path(folder))) {
+  // Never the throwing forms: a file system error here is a reason to report, not an exception out
+  // of the game's start.
+  std::error_code probe;
+  if (error && !std::filesystem::is_directory(io_path(folder), probe)) {
     placed.error = "the marker folder could not be created: " + error.message();
     return placed;
   }

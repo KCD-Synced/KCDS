@@ -10,7 +10,10 @@
 //           (maps/custom_maps.hpp request_listing);
 //   level   the level's own bytes, handed to the game from memory (assets/memory_paks).
 //
-// The level is Ready only when both are done. The states, with the reason of the last failure:
+// The level is Ready when both are done. Ready is as far as the game can be asked: a mounted marker
+// pack is not proof that the game's scan listed the level, so a world that never stands is caught
+// by the load watch (LoadWatch) and ends with an error, never an endless loading screen. The
+// states, with the reason of the last failure:
 //
 //   Uninitialized  neither is known yet (or the marker's late listing is still on its way);
 //   MarkerMounted  the marker lists the level, the level's bytes are not provided yet;
@@ -208,6 +211,39 @@ class ReadyWait {
   bool begun_ = false;
   double began_ = 0;
   double last_ = 0;
+};
+
+// How long a studio world may take to stand once it was requested (the game loads its level)
+// before the start is given up with an error: a level the game's scan missed never loads, and no
+// other signal says so.
+class LoadWatch {
+ public:
+  explicit LoadWatch(double limit_seconds) : limit_(limit_seconds) {
+  }
+
+  // True once, when the world has been requested for the limit and still does not stand. A world
+  // that is not requested, or that stands, starts the count over.
+  bool timed_out(bool requested, bool standing, double now) {
+    if (!requested || standing) {
+      since_ = -1.0;
+      fired_ = false;
+      return false;
+    }
+    if (since_ < 0.0) {
+      since_ = now;
+      return false;
+    }
+    if (fired_ || now - since_ < limit_) {
+      return false;
+    }
+    fired_ = true;
+    return true;
+  }
+
+ private:
+  double limit_;
+  double since_ = -1.0;
+  bool fired_ = false;
 };
 
 }  // namespace kcds::runtime::studio
