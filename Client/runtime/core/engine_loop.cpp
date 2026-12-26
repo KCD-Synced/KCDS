@@ -289,11 +289,21 @@ void end_flight_after_failure() {
     log("NOCLIP could not end after the adapter stopped (0x%lx)", GetExceptionCode());
   }
 }
+// The frame's exception filter: the report, and the stop's first fault (the stage as it was when
+// the fault happened, which the report above names too).
+int frame_exception(EXCEPTION_POINTERS* details) {
+  const char* stage = engine_stage;
+  const int handled = engine_exception(details);
+  engine_stop::adapter_state.stop(engine_stop::Fault{
+      details->ExceptionRecord->ExceptionCode, stage,
+      reinterpret_cast<std::uintptr_t>(details->ExceptionRecord->ExceptionAddress)});
+  return handled;
+}
 void guarded_frame() {
   __try {
     if (!failed)
       frame();
-  } __except (engine_exception(GetExceptionInformation())) {
+  } __except (frame_exception(GetExceptionInformation())) {
     log("Engine adapter exception 0x%lx; stopped", GetExceptionCode());
     failed = true;
   }
@@ -327,6 +337,7 @@ char __fastcall hooked_update(void* self, std::uintptr_t a, std::uintptr_t b, st
     log("Adapter stopped: %s", e.what());
     discard_held_hits("engine adapter exception");
     authoritative_replica_soul = nullptr;
+    engine_stop::adapter_state.stop(engine_stop::Fault{0, engine_stage, 0});
     failed = true;
   }
   kcds::runtime::characters::frame_metrics::finish(update_start, native_end, failed);

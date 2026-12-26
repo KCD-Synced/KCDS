@@ -76,7 +76,7 @@ std::uint32_t revealed_map_revision = 0;
 
 std::uint32_t load_counter_before;
 void* hud_text_localize = nullptr;
-bool failed = false;
+engine_stop::Flag failed{engine_stop::adapter_state};
 const char* engine_stage = "idle";
 std::atomic<bool> multiplayer_world{false};
 // True only after the server world finished loading (WORLD READY) until the next world request.

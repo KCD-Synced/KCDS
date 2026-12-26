@@ -25,6 +25,7 @@
 
 #include "../../../Backend/integration/local/runtime.hpp"
 #include "../knockout/knockout.hpp"
+#include "engine_stop.hpp"
 #include "kcd2s/integration/combat.hpp"
 
 namespace kcds::game_client {
@@ -75,8 +76,11 @@ extern std::atomic<bool> network_worker_running;
 void pump_web_views();
 // The local player is in a server's world (the game's own single-player systems step aside).
 extern std::atomic<bool> multiplayer_world;
-// The adapter stopped after an exception.
-extern bool failed;
+// The adapter stopped after an exception (or a hook that did not install). It reads as a bool and
+// ailed = true stops it; the state behind it is atomic and keeps the first fault, and the game's
+// hooks ask it with adapter_stopped() (core/engine_stop.hpp).
+extern engine_stop::Flag failed;
+using engine_stop::adapter_stopped;
 
 // Quitting: the game's native environment getter (its exit path), the player's quit and when they
 // chose it; the process ends after kQuitFallbackMs if the engine thread never serves it.

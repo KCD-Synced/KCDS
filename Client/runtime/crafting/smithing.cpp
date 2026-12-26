@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../animation/animation_props.hpp"
+#include "../core/engine_stop.hpp"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
 #include "MinHook.h"
@@ -31,6 +32,7 @@ namespace {
 
 namespace wire = kcd2s::integration;
 namespace entity = props::entity;
+namespace engine_stop = kcds::game_client::engine_stop;
 
 // The model a workpiece is forged in: one of the game's, or one a resource defined
 // (Crafting.defineWorkpiece, loaded from its table patch by every client); "" for neither.
@@ -481,6 +483,13 @@ std::uint64_t minigame_seen = 0;
 wire::StationAction published;
 
 void __fastcall hooked_update(void* object) {
+  // A stopped adapter touches no multiplayer state: the game's update runs alone.
+  if (engine_stop::adapter_stopped()) {
+    if (original_update) {
+      original_update(object);
+    }
+    return;
+  }
   original_update(object);
   if (object && local_actor && read<void*>(object, kActor) == local_actor) {
     minigame = object;
@@ -499,6 +508,9 @@ bool struck = false;
 std::string last_switched;
 
 void* __fastcall hooked_particle_enable(void* component, bool on) {
+  if (engine_stop::adapter_stopped()) {
+    return original_particle_enable ? original_particle_enable(component, on) : nullptr;
+  }
   void* result = original_particle_enable(component, on);
   if (!smithing_now() || !component) {
     return result;

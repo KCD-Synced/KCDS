@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../core/engine_stop.hpp"
 #include "../core/game_layouts.hpp"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
@@ -28,6 +29,7 @@ namespace {
 
 namespace wire = kcd2s::integration;
 namespace entity = props::entity;
+namespace engine_stop = kcds::game_client::engine_stop;
 
 // C_Alchemy (see alchemy.hpp).
 constexpr char kMinigameType[] = ".?AVC_Alchemy@playermodule@wh@@";
@@ -317,6 +319,13 @@ void* minigame = nullptr;
 std::uint64_t minigame_seen = 0;
 
 void __fastcall hooked_update(void* object) {
+  // A stopped adapter touches no multiplayer state: the game's update runs alone.
+  if (engine_stop::adapter_stopped()) {
+    if (original_update) {
+      original_update(object);
+    }
+    return;
+  }
   original_update(object);
   if (object && local_actor && read<void*>(object, kActor) == local_actor) {
     minigame = object;
@@ -372,6 +381,9 @@ constexpr char kResourceName[] = "AlchemyResource";
 
 int __fastcall hooked_load_geometry(void* thing, int slot, const char* file, const char* geometry,
                                     int flags) {
+  if (engine_stop::adapter_stopped()) {
+    return original_load_geometry ? original_load_geometry(thing, slot, file, geometry, flags) : -1;
+  }
   const int result = original_load_geometry(thing, slot, file, geometry, flags);
   if (!thing || !file || own_table == 0 || !at_table_now()) {
     return result;
