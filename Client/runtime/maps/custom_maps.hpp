@@ -64,8 +64,11 @@ bool keep_next_navmesh(const std::string& level, const std::vector<std::uint8_t>
 // True when the message was a custom map's file piece from a resource (it is taken).
 bool handle_runtime_message(const kcd2s::sdk::Value& message);
 
-// Lists the maps that came from a server since the last frame and has the level system scan its
-// levels again; `framework` is CCryAction.
+// Takes the maps that came from a server through their steps (custom_map_state.hpp): mounts the
+// marker pack of the new ones, then has the level system scan its levels again
+// (CLevelSystem::Rescan, found by its bytes in the Steam and Epic builds); `framework` is
+// CCryAction. A map is the game's (listed, names) only once the rescan succeeded; a failing step is
+// tried again a few times, then the map fails for good with a line in the log.
 void frame(void* framework);
 
 // Puts the local player in the middle of a custom map's ground, once per world (the map has no
