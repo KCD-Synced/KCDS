@@ -241,6 +241,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES maps/tests/custom_map_state_test.cpp)
   kcd2s_add_test(NAME runtime.navmesh_path_buffers TARGET test_runtime_navmesh_path_buffers
     SOURCES world/tests/navmesh_path_buffers_test.cpp)
+  kcd2s_add_test(NAME runtime.crash_site TARGET test_runtime_crash_site
+    SOURCES crash/tests/crash_site_test.cpp)
 endif()
 if(WIN32 AND KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.player_stats TARGET test_runtime_player_stats
