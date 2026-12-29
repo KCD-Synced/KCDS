@@ -999,6 +999,7 @@ class BrowserResourceRuntime {
     this.actionMenus.removeOwner(name);
     this.actionHints.removeOwner(name);
     this.nativeUI.removeOwner(name);
+    this.assets.forgetMount(name);
     this.characterCreator.removeOwner(name);
     this.tutorialHint.removeOwner(name);
     this.inventory.removeOwner(name);
