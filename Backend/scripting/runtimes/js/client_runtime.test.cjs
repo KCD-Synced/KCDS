@@ -84,6 +84,70 @@ test('the animation clips a resource ships go to the game client once', async (t
   assert.equal(f.messages.filter((m) => m.op === 'nativeFile').length, 1);
 });
 
+test('a restarted resource mounts its new stream and changed replacement once', async (t) => {
+  const f = fixture(t);
+  const coat = 'replace/objects/coat.mtl';
+  const first = 'objects/kcds/mode/one.txt';
+  const second = 'objects/kcds/mode/two.txt';
+  const version = (path, value) => {
+    const mode = f.resource('mode', '', {}, path);
+    mode.files.push({ name: 'stream/' + path }, { name: coat });
+    f.files.set('mode/stream/' + path, new Uint8Array([1]));
+    f.files.set('mode/' + coat, new Uint8Array([value]));
+    return mode;
+  };
+  const other = f.resource('other', '');
+  const chair = 'objects/kcds/other/chair.cgf';
+  other.files.push({ name: 'stream/' + chair });
+  f.files.set('other/stream/' + chair, new Uint8Array([3]));
+  await f.runtime.apply({ resources: [version(first, 1), other] }, f.read);
+  const assets = f.runtime.assets;
+  assets.receiveMounted({ resource: 'mode', paths: [first] });
+  assets.receiveMounted({ resource: 'other', paths: [chair] });
+  assert.equal(assets.has(first), true);
+
+  f.messages.length = 0;
+  const catalog = { resources: [version(second, 2), other] };
+  await f.runtime.apply(catalog, f.read);
+  await f.runtime.apply(catalog, f.read);
+  assert.deepEqual(
+    f.messages
+      .filter((m) => m.op === 'nativeFile')
+      .map((m) => [m.path, atob(m.data).charCodeAt(0)]),
+    [
+      ['stream/' + second, 1],
+      [coat, 2],
+    ],
+  );
+  assert.deepEqual(
+    f.messages.filter((m) => m.op === 'assetsMount'),
+    [
+      { op: 'assetsMount', resource: 'mode', files: ['stream/' + second] },
+      { op: 'assetsMount', resource: 'mode', files: [coat], replace: true },
+    ],
+  );
+  assert.equal(assets.has(chair), true);
+  assert.equal(assets.has(first), false);
+  assert.equal(assets.has(second), false);
+  assets.receiveMounted({ resource: 'mode', paths: [first] });
+  assert.equal(assets.has(first), false);
+  assets.receiveMounted({ resource: 'mode', paths: [second] });
+  assert.equal(assets.has(second), true);
+});
+
+test('rejoining requests the mount again without resending unchanged bytes', async (t) => {
+  const f = fixture(t);
+  const file = 'stream/objects/kcds/mode/chair.cgf';
+  const mode = f.resource('mode', '');
+  mode.files.push({ name: file });
+  f.files.set('mode/' + file, new Uint8Array([1]));
+  await f.runtime.apply({ resources: [mode] }, f.read);
+  await f.runtime.disconnect();
+  await f.runtime.apply({ resources: [mode] }, f.read);
+  assert.equal(f.messages.filter((m) => m.op === 'nativeFile').length, 1);
+  assert.equal(f.messages.filter((m) => m.op === 'assetsMount').length, 2);
+});
+
 test('relative CommonJS resolves extensions and never escapes the delivered resource', async (t) => {
   const f = fixture(t);
   const mode = f.resource(

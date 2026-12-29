@@ -44,7 +44,7 @@ class ResourceAssets {
     this.log = log;
     // resource -> the paths the game reads from its stream, lower case
     this.mounted = new Map();
-    // resource -> the files asked to be mounted
+    // resource -> the stream paths the current run asked to mount (empty for replacements alone)
     this.asked = new Map();
     // resources whose custom maps were sent
     this.mapsSent = new Set();
@@ -106,7 +106,10 @@ class ResourceAssets {
         this.log(resource, String(error));
       }
     }
-    this.asked.set(resource, [...streamed, ...replacing]);
+    this.asked.set(
+      resource,
+      new Set(streamed.map((file) => file.slice(STREAM_FOLDER.length).toLowerCase())),
+    );
     if (streamed.length > 0) {
       this.send({ op: 'assetsMount', resource, files: streamed });
     }
@@ -116,14 +119,27 @@ class ResourceAssets {
     }
   }
 
+  // The next run can ship different files under the same resource name.
+  forgetMount(resource) {
+    this.asked.delete(resource);
+    this.mounted.delete(resource);
+  }
+
   receiveMounted(message) {
-    if (typeof message.resource !== 'string' || !Array.isArray(message.paths)) {
+    const asked = this.asked.get(message.resource);
+    if (!asked || !Array.isArray(message.paths)) {
       return;
     }
-    const paths = new Set(
-      message.paths.filter((path) => typeof path === 'string').map((path) => path.toLowerCase()),
-    );
-    this.mounted.set(message.resource, paths);
+    // A reply from the previous run may still be on its way.
+    const paths = new Set();
+    for (const path of message.paths) {
+      if (typeof path === 'string' && asked.has(path.toLowerCase())) {
+        paths.add(path.toLowerCase());
+      }
+    }
+    if (paths.size > 0) {
+      this.mounted.set(message.resource, paths);
+    }
   }
 
   has(path) {
