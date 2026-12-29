@@ -130,8 +130,9 @@ class ResourceAssets {
     if (!asked || !Array.isArray(message.paths)) {
       return;
     }
-    // A reply from the previous run may still be on its way.
-    const paths = new Set();
+    // A late reply can share paths with this run. Keep the paths already confirmed
+    // for this run and ignore any that the resource no longer ships.
+    const paths = this.mounted.get(message.resource) ?? new Set();
     for (const path of message.paths) {
       if (typeof path === 'string' && asked.has(path.toLowerCase())) {
         paths.add(path.toLowerCase());
