@@ -104,6 +104,19 @@ test('a package.json page shows before the resources run, hears the download, an
   );
 });
 
+test('a resource reload after ready leaves the loading page closed until the next join', () => {
+  const { screen, calls } = fixture();
+  screen.ready();
+  screen.showManifestPage('mode', 'page.html');
+  screen.download({ resourcesDone: 1, resourcesTotal: 1, bytesDone: 4, bytesTotal: 4 });
+  screen.resourcesStarting();
+  assert.deepEqual(calls, []);
+
+  screen.reset();
+  screen.showManifestPage('mode', 'page.html');
+  assert.deepEqual(calls[0], ['create', 'mode', 'kcds://resources/mode/page.html']);
+});
+
 test('a world ready during the download keeps the page until the download is over', () => {
   const calls = [];
   const web = {
@@ -152,6 +165,7 @@ test('a player the server holds out of the world keeps the page until let in', (
   screen.ready();
   assert.equal(calls.length, 0, 'held: the page stays at ready');
   assert.equal(screen.facade('mode').show('kcds://resources/mode/creator.html'), true);
+  screen.showManifestPage('mode', 'page.html');
   screen.setLobby(false);
   assert.equal(calls.filter(([what]) => what === 'destroy').length, 2, 'let in: the page goes');
 });
