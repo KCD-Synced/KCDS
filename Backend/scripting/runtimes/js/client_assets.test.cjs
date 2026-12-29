@@ -41,6 +41,23 @@ test('client Assets: stream files go to the game once and has() answers what it 
   assert.throws(() => api.has(5), /takes a path/);
 });
 
+test('a late mount reply cannot hide a new path or restore a removed one', () => {
+  const assets = new ResourceAssets({ send() {}, sendFile() {}, log() {} });
+  const common = 'objects/kcds/mode/common.cgf';
+  const old = 'objects/kcds/mode/old.cgf';
+  const added = 'objects/kcds/mode/added.cgf';
+  const read = () => new Uint8Array([1]);
+  assets.ship('mode', ['stream/' + common, 'stream/' + old], read);
+  assets.forgetMount('mode');
+  assets.ship('mode', ['stream/' + common, 'stream/' + added], read);
+
+  assets.receiveMounted({ resource: 'mode', paths: [common, added] });
+  assets.receiveMounted({ resource: 'mode', paths: [common, old] });
+  assert.equal(assets.has(common), true);
+  assert.equal(assets.has(added), true);
+  assert.equal(assets.has(old), false);
+});
+
 test('client Assets: replace/ files ship and mount as replacements, apart from the stream', () => {
   const sent = [];
   const assets = new ResourceAssets({
