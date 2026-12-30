@@ -31,6 +31,7 @@
 #include "kcd2s/integration/player_animation.hpp"
 #include "../replicas/motion_capture.hpp"
 #include "npc_route.hpp"
+#include "npc_state_cache.hpp"
 #include "npc_walk.hpp"
 #include "combat_mode.hpp"
 
@@ -220,6 +221,8 @@ struct NativeNpc {
   std::string appearance;
   // The name last handed to the HUD's corner (Npc.name).
   std::string hud_name;
+  // Revision-keyed cache of the latest decoded NpcState and AnimationState for replicas.
+  kcds::runtime::npcs::NpcStateCache state_cache;
   double next_outfit{};
   core::Vec3 followed_position{};
   double followed_at{};

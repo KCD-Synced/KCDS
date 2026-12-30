@@ -269,3 +269,135 @@ KCD2S_TEST(npc_ui_restore, unhide_with_pending_skeleton_waits_until_skeleton_is_
   KCD2S_CHECK(can_drive_npc_animation(true, action.body_hidden, true, false));
   KCD2S_CHECK(can_update_replica_transform(true, action.body_hidden, false, true));
 }
+
+KCD2S_TEST(npc_ui_restore, delayed_screen_open_clear_preserves_screen_closed_signal) {
+  UiRestoreState state;
+
+  // Screen opens and covers the world while body is hidden.
+  auto action = evaluate_body_visibility(state, true, true, true, true, false, 10.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.screen_closed);
+
+  // world_covered clears two frames before screen_open clears.
+  action = evaluate_body_visibility(state, true, true, true, false, false, 12.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  KCD2S_CHECK(!action.screen_closed);
+  KCD2S_CHECK(state.pending_screen_close);
+
+  action = evaluate_body_visibility(state, true, true, true, false, false, 12.02);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  KCD2S_CHECK(state.pending_screen_close);
+
+  // When screen_open finally clears, the latched screen_closed edge fires together with unhide.
+  action = evaluate_body_visibility(state, true, true, false, false, false, 12.04);
+  KCD2S_CHECK(!action.body_hidden);
+  KCD2S_CHECK(action.unhide);
+  KCD2S_CHECK(action.restored_visible);
+  KCD2S_CHECK(action.screen_closed);
+  KCD2S_CHECK(!state.pending_screen_close);
+
+  // Following visible tick does not repeat screen_closed.
+  action = evaluate_body_visibility(state, true, false, false, false, false, 12.06);
+  KCD2S_CHECK(!action.screen_closed);
+  KCD2S_CHECK(!action.restored_visible);
+}
+
+KCD2S_TEST(npc_ui_restore, failed_screen_unhide_preserves_state_and_retries_with_backoff) {
+  UiRestoreState state;
+
+  evaluate_body_visibility(state, true, true, true, true, false, 1.0);
+
+  // Screen closes and unhide is requested, but the engine keeps the entity hidden on tick 1.
+  auto action = evaluate_body_visibility(state, true, true, false, false, false, 2.0);
+  KCD2S_CHECK(action.unhide);
+  KCD2S_CHECK(action.screen_closed);
+  note_unhide_result(state, action, 2.0, false);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.restored_visible);
+  KCD2S_CHECK(!action.screen_closed);
+  KCD2S_CHECK(state.hidden_during_screen);
+  KCD2S_CHECK(state.pending_screen_close);
+
+  // Immediate next frame waits for the retry interval instead of spamming Hide(false).
+  action = evaluate_body_visibility(state, true, true, false, false, false, 2.01);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+
+  // After the retry interval elapses, unhide fires again with screen_closed still preserved.
+  action = evaluate_body_visibility(state, true, true, false, false, false,
+                                    2.0 + kScreenUnhideRetrySeconds);
+  KCD2S_CHECK(action.unhide);
+  KCD2S_CHECK(action.restored_visible);
+  KCD2S_CHECK(action.screen_closed);
+  note_unhide_result(state, action, 2.0 + kScreenUnhideRetrySeconds, true);
+  KCD2S_CHECK(!action.body_hidden);
+  KCD2S_CHECK_EQ(state.unhide_attempts, 0u);
+  KCD2S_CHECK(!state.pending_screen_close);
+}
+
+KCD2S_TEST(npc_ui_restore, level_npc_recovers_after_post_screen_grace_with_bounded_attempts) {
+  UiRestoreState state;
+
+  // Level NPC hidden without a screen is never forced visible.
+  auto action = evaluate_body_visibility(state, true, true, false, false, true, 1.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  action = evaluate_body_visibility(state, true, true, false, false, true, 20.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+
+  // Hidden during a screen: waits out kLevelNpcHiddenGraceSeconds after screen closes.
+  action = evaluate_body_visibility(state, true, true, true, true, true, 21.0);
+  KCD2S_CHECK(action.body_hidden);
+  action = evaluate_body_visibility(state, true, true, false, false, true, 22.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  action = evaluate_body_visibility(state, true, true, false, false, true,
+                                    22.0 + kLevelNpcHiddenGraceSeconds - 0.1);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+
+  // After grace elapses, fallback unhide fires and stays bounded if it keeps failing.
+  double now = 22.0 + kLevelNpcHiddenGraceSeconds;
+  for (unsigned attempt = 0; attempt < kMaxLevelNpcUnhideAttempts; ++attempt) {
+    action = evaluate_body_visibility(state, true, true, false, false, true, now);
+    KCD2S_CHECK(action.unhide);
+    KCD2S_CHECK(action.screen_closed);
+    note_unhide_result(state, action, now, false);
+    KCD2S_CHECK(action.body_hidden);
+    now += kLevelNpcHiddenGraceSeconds;
+  }
+
+  // Once the cap is reached, no further unhide attempts are issued.
+  action = evaluate_body_visibility(state, true, true, false, false, true, now + 10.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+}
+
+KCD2S_TEST(npc_ui_restore, vendor_shop_haggle_close_transition_restores_vendor_animation) {
+  UiRestoreState state;
+
+  // Vendor shop screen opens (ItemTransfer covers world, pointer shown).
+  auto action = evaluate_body_visibility(state, true, true, true, true, false, 50.0);
+  KCD2S_CHECK(action.body_hidden);
+
+  // Haggle dialogue temporarily hides ItemTransfer while screen_open remains true.
+  action = evaluate_body_visibility(state, true, true, true, false, false, 52.0);
+  KCD2S_CHECK(action.body_hidden);
+  KCD2S_CHECK(!action.unhide);
+  KCD2S_CHECK(state.pending_screen_close);
+
+  // Closing the haggle/shop sequence clears screen_open, triggering unhide and screen_closed.
+  action = evaluate_body_visibility(state, true, true, false, false, false, 55.0);
+  KCD2S_CHECK(!action.body_hidden);
+  KCD2S_CHECK(action.unhide);
+  KCD2S_CHECK(action.restored_visible);
+  KCD2S_CHECK(action.screen_closed);
+
+  // Reapply loop fires once after settle delay.
+  action = evaluate_body_visibility(state, true, false, false, false, false,
+                                    55.0 + kRestoreReapplyDelaySeconds);
+  KCD2S_CHECK(action.reapply_loop);
+}

@@ -5,6 +5,7 @@
 
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
+#include "../npcs/npc_health.hpp"
 #include "../replicas/remote.hpp"
 #include "player_damage.hpp"
 
@@ -49,6 +50,7 @@ thread_local void* replicated_opponent_actor = nullptr;
 
 std::atomic<core::EntityId> local_network_id{core::kInvalidEntity};
 std::atomic<core::EntityId> local_requested_target{core::kInvalidEntity};
+std::atomic<core::EntityId> local_requested_npc_target{core::kInvalidEntity};
 // The player the local fighter's game has selected, locked or not (0 for none): the opponent the
 // server reports a swing at.
 std::atomic<core::EntityId> local_selected_target{core::kInvalidEntity};
@@ -310,22 +312,55 @@ void relay_native_target(void* actor) {
   auto controller = movement ? *reinterpret_cast<std::uint8_t**>(movement + 1104) : nullptr;
   const bool hard = controller && controller[192];
   core::EntityId target = 0;
-  std::vector<core::EntityId> recipients;
+  std::uint64_t fingerprint = 0;
   {
     std::lock_guard<std::mutex> lock(combat_identity_mutex);
+    fingerprint = remote_combat_souls.size();
     for (const auto& entry : remote_combat_souls) {
-      recipients.push_back(entry.second);
-      if (entry.first == soul)
+      fingerprint += std::uint64_t(entry.second) * 0x9E3779B97F4A7C15ULL;
+      if (entry.first == soul) {
         target = entry.second;
+      }
+    }
+  }
+  core::EntityId npc_target = 0;
+  if (!target && soul) {
+    if (const auto npc_body = kcds::runtime::npcs::health::body_of_soul(soul)) {
+      npc_target = npc_body->npc;
     }
   }
   local_selected_target.store(target);
-  if (hard && target)
+  if (hard && target) {
     local_requested_target.store(target);
-  if (!hard)
+    local_requested_npc_target.store(0);
+  } else if (hard && npc_target) {
     local_requested_target.store(0);
+    local_requested_npc_target.store(npc_target);
+  } else if (!hard) {
+    local_requested_target.store(0);
+    local_requested_npc_target.store(0);
+  }
   // What each recipient last got: the selected player's id (0 for nobody).
   static std::unordered_map<core::EntityId, core::EntityId> last;
+  static core::EntityId last_target = 0;
+  static std::uint64_t last_fingerprint = 0;
+  static std::uint32_t last_revision = 0;
+  if (target == last_target && fingerprint == last_fingerprint &&
+      requested_revision == last_revision) {
+    return;
+  }
+  if (requested_revision != last_revision) {
+    last.clear();
+  }
+  std::vector<core::EntityId> recipients;
+  {
+    std::lock_guard<std::mutex> lock(combat_identity_mutex);
+    recipients.reserve(remote_combat_souls.size());
+    for (const auto& entry : remote_combat_souls) {
+      recipients.push_back(entry.second);
+    }
+  }
+  bool all_sent = true;
   for (auto id : recipients) {
     const bool locked = id == target;
     if (last.count(id) && last.at(id) == target)
@@ -334,12 +369,14 @@ void relay_native_target(void* actor) {
     if (!client->peer().send_combat_action(local_network_id.load(), id,
                                            {integration::CombatAction::Target,
                                             std::uint8_t(locked ? 1 : 2), locked ? 1.f : 0.f})) {
+      all_sent = false;
       continue;
     }
     // A client the lock is not on learns whom it is on, for its replica of this player.
     if (!locked && !client->peer().send_combat_action(
                        local_network_id.load(), id,
                        {integration::CombatAction::TargetOther, 1, float(target)})) {
+      all_sent = false;
       continue;
     }
     last[id] = target;
@@ -351,5 +388,10 @@ void relay_native_target(void* actor) {
       it = last.erase(it);
     else
       ++it;
+  if (all_sent) {
+    last_target = target;
+    last_fingerprint = fingerprint;
+    last_revision = requested_revision;
+  }
 }
 }  // namespace kcds::game_client

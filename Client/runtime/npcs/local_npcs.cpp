@@ -10,9 +10,11 @@
 
 #include "../animation/player_animation.hpp"
 #include "../body_state/body_readings.hpp"
+#include "../native_ui/native_ui.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 #include "npc_body.hpp"
 #include "npc_speech.hpp"
+#include "npc_ui_restore.hpp"
 #include "npc_walk.hpp"
 
 namespace kcds::runtime::npcs::local {
@@ -21,10 +23,13 @@ namespace {
 namespace sdk = kcd2s::sdk;
 
 // IEntitySystem GetEntity (slot 14) and RemoveEntity (slot 19); IEntity SetWorldTM (slot 30);
-// IActorSystem GetActor (slot 3).
+// Hide (slot 63), IsHidden (slot 64), GetCharacter (slot 101); IActorSystem GetActor (slot 3).
 constexpr std::size_t kGetEntitySlot = 14;
 constexpr std::size_t kRemoveEntitySlot = 19;
 constexpr std::size_t kSetWorldTmSlot = 30;
+constexpr std::size_t kHideSlot = 63;
+constexpr std::size_t kIsHiddenSlot = 64;
+constexpr std::size_t kGetCharacterSlot = 101;
 constexpr std::size_t kGetActorSlot = 3;
 // The entity id's place in an IEntity.
 constexpr std::size_t kEntityIdOffset = 12;
@@ -55,11 +60,15 @@ struct Request {
 struct Body {
   std::uint32_t engine_id{};
   void* actor{};
+  void* skeleton{};
   std::string name;
   std::string appearance;
+  std::string animation;
   Speech speech;
+  UiRestoreState ui_restore;
   // A fragment plays: watched once a frame, so a loop goes on.
   bool fragment = false;
+  bool animation_pending = false;
   std::uint32_t walk_sequence = 0;
 };
 
@@ -92,6 +101,58 @@ void* entity_of(void* entity_system, std::uint32_t engine_id) {
   }
   return slot<void*(__fastcall*)(void*, std::uint32_t)>(entity_system, kGetEntitySlot)(
       entity_system, engine_id);
+}
+
+bool is_entity_hidden(void* entity) {
+  return !entity || slot<bool(__fastcall*)(void*)>(entity, kIsHiddenSlot)(entity);
+}
+
+void* skeleton_of(void* entity) {
+  if (!entity) {
+    return nullptr;
+  }
+  void* character = slot<void*(__fastcall*)(void*, unsigned)>(entity, kGetCharacterSlot)(entity, 0);
+  return character ? slot<void*(__fastcall*)(void*)>(character, 5)(character) : nullptr;
+}
+
+void refresh_body_skeleton(std::int64_t id, Body& body, void* entity) {
+  void* skeleton = skeleton_of(entity);
+  if (skeleton == body.skeleton) {
+    return;
+  }
+  body.skeleton = skeleton;
+  if (!skeleton && body.fragment) {
+    player_animation::forget_body(fragment_key(id));
+    body.fragment = false;
+  }
+  if (!body.animation.empty()) {
+    body.animation_pending = true;
+  }
+}
+
+void play_body_animation(std::int64_t id, Body& body, void* entity) {
+  player_animation::stop_on_body(fragment_key(id));
+  body.fragment = false;
+  body.animation_pending = false;
+  FragmentField fragment;
+  if (fragment_field_of(body.animation, fragment)) {
+    apply_animation_field(entity, std::string());
+    body.fragment = player_animation::play_on_body(
+        fragment_key(id), body_state::action_controller(body.actor), fragment.fragment,
+        fragment.tags, fragment.loop, fragment.sequence);
+    if (log_line) {
+      log_line("LOCAL NPC animation id=%lld fragment %s tags '%s' %s", static_cast<long long>(id),
+               fragment.fragment.c_str(), fragment.tags.c_str(),
+               body.fragment ? "queued" : "refused (no such fragment)");
+    }
+    return;
+  }
+  const bool played = apply_animation_field(entity, body.animation);
+  if (log_line) {
+    log_line("LOCAL NPC animation id=%lld %s %s", static_cast<long long>(id),
+             body.animation.empty() ? "stop" : body.animation.c_str(),
+             played ? "plays" : "not in the body's animations");
+  }
 }
 
 double number(const sdk::Value* value) {
@@ -176,6 +237,7 @@ void create(void* actor_system, const Request& request) {
   body.actor = actor_system ? slot<void*(__fastcall*)(void*, std::uint32_t)>(
                                   actor_system, kGetActorSlot)(actor_system, body.engine_id)
                             : nullptr;
+  body.skeleton = skeleton_of(entity);
   body.name = request.name;
   bodies[request.id] = body;
   if (log_line) {
@@ -208,32 +270,21 @@ void apply(void* actor_system, void* entity_system, const Request& request, doub
   } else if (request.operation == "localNpcAppearance") {
     body.appearance = request.text;
     const bool built = apply_appearance_field(body.actor, request.text);
+    refresh_body_skeleton(request.id, body, entity);
     if (log_line) {
       log_line("LOCAL NPC appearance id=%lld %s %s", static_cast<long long>(request.id),
                request.text.c_str(), built ? "built" : "refused");
     }
   } else if (request.operation == "localNpcAnimation" && entity) {
-    player_animation::stop_on_body(fragment_key(request.id));
-    body.fragment = false;
-    FragmentField fragment;
-    if (fragment_field_of(request.text, fragment)) {
-      apply_animation_field(entity, std::string());
-      body.fragment = player_animation::play_on_body(
-          fragment_key(request.id), body_state::action_controller(body.actor), fragment.fragment,
-          fragment.tags, fragment.loop, fragment.sequence);
-      if (log_line) {
-        log_line("LOCAL NPC animation id=%lld fragment %s tags '%s' %s",
-                 static_cast<long long>(request.id), fragment.fragment.c_str(),
-                 fragment.tags.c_str(), body.fragment ? "queued" : "refused (no such fragment)");
-      }
+    body.animation = request.text;
+    refresh_body_skeleton(request.id, body, entity);
+    const bool world_covered = native_ui::world_covered_by_screen();
+    if (!can_drive_npc_animation(entity != nullptr, is_entity_hidden(entity),
+                                 body.skeleton != nullptr, world_covered)) {
+      body.animation_pending = true;
       return;
     }
-    const bool played = apply_animation_field(entity, request.text);
-    if (log_line) {
-      log_line("LOCAL NPC animation id=%lld %s %s", static_cast<long long>(request.id),
-               request.text.empty() ? "stop" : request.text.c_str(),
-               played ? "plays" : "not in the body's animations");
-    }
+    play_body_animation(request.id, body, entity);
   } else if (request.operation == "localNpcSay") {
     take_speech(body.speech, request.text, body.name, now);
   } else if (request.operation == "localNpcWalk" && entity) {
@@ -325,23 +376,51 @@ void frame(void* actor_system, void* entity_system, const float* view, double no
   for (const Request& request : requests) {
     apply(actor_system, entity_system, request, now);
   }
+  const bool world_covered = native_ui::world_covered_by_screen();
   for (auto it = bodies.begin(); it != bodies.end();) {
-    void* entity = entity_of(entity_system, it->second.engine_id);
+    Body& body = it->second;
+    void* entity = entity_of(entity_system, body.engine_id);
     if (!entity) {
       // The game removed the body itself.
-      end_speech(it->second.speech);
+      end_speech(body.speech);
       player_animation::forget_body(fragment_key(it->first));
       it = bodies.erase(it);
       continue;
     }
-    if (it->second.fragment) {
-      // A loop is queued again; a one-shot that ended stays ended (local NPCs raise no events).
-      void* controller = body_state::action_controller(it->second.actor);
-      if (player_animation::watch_body(fragment_key(it->first), controller)) {
-        it->second.fragment = false;
+    const bool hidden = is_entity_hidden(entity);
+    auto action = evaluate_body_visibility(body.ui_restore, true, hidden, world_covered,
+                                           world_covered, false, now);
+    if (action.unhide) {
+      slot<void(__fastcall*)(void*, bool)>(entity, kHideSlot)(entity, false);
+      const bool succeeded = !is_entity_hidden(entity);
+      note_unhide_result(body.ui_restore, action, now, succeeded);
+    }
+    refresh_body_skeleton(it->first, body, entity);
+    if (action.restored_visible || action.screen_closed || action.reapply_loop) {
+      const bool should_reapply =
+          action.restored_visible || is_looping_animation_field(body.animation);
+      if (should_reapply && !body.animation.empty()) {
+        if (body.fragment && !body.skeleton) {
+          player_animation::forget_body(fragment_key(it->first));
+          body.fragment = false;
+        }
+        body.animation_pending = true;
       }
     }
-    show_speech(it->second.speech, entity, view, now);
+    if (can_drive_npc_animation(true, action.body_hidden, body.skeleton != nullptr,
+                                world_covered)) {
+      if (body.animation_pending) {
+        play_body_animation(it->first, body, entity);
+      }
+      if (body.fragment) {
+        // A loop is queued again; a one-shot that ended stays ended (local NPCs raise no events).
+        void* controller = body_state::action_controller(body.actor);
+        if (player_animation::watch_body(fragment_key(it->first), controller)) {
+          body.fragment = false;
+        }
+      }
+    }
+    show_speech(body.speech, entity, view, now);
     ++it;
   }
 }

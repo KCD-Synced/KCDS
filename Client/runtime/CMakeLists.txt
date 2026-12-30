@@ -35,6 +35,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES npcs/combat_mode_test.cpp)
   kcd2s_add_test(NAME runtime.npc_ui_restore TARGET test_runtime_npc_ui_restore
     SOURCES npcs/npc_ui_restore_test.cpp)
+  kcd2s_add_test(NAME runtime.npc_combat_logic TARGET test_runtime_npc_combat_logic
+    SOURCES npcs/tests/npc_combat_logic_test.cpp npcs/npc_health.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.npc_route TARGET test_runtime_npc_route
     SOURCES npcs/npc_route_test.cpp)
   kcd2s_add_test(NAME runtime.package_manifest TARGET test_runtime_package_manifest

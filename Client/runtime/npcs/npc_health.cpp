@@ -44,6 +44,8 @@ std::unordered_set<std::uint32_t> nameless;
 // The names the HUD gives NPCs in its corner (Npc.name), by NPC.
 std::unordered_map<std::uint32_t, std::string> hud_names;
 std::unordered_set<std::uint32_t> closed_carcasses;
+std::unordered_set<std::uint32_t> fighting_npcs;
+std::unordered_set<std::uint32_t> dead_npcs;
 std::vector<kcd2s::integration::NpcHit> queued_hits;
 std::vector<kcd2s::integration::NpcBlow> queued_blows;
 thread_local bool dealing_lethal_damage = false;
@@ -75,9 +77,18 @@ bool install(const Natives& resolved) {
 void track(std::uint32_t engine_id, void* soul, const Body& body) {
   std::lock_guard<std::mutex> lock(bodies_mutex);
   erase_npc(body.npc);
-  by_entity[engine_id] = body;
+  Body tracked = body;
+  tracked.fighting = body.fighting || fighting_npcs.count(body.npc) != 0;
+  tracked.alive = body.alive && dead_npcs.count(body.npc) == 0;
+  if (tracked.fighting) {
+    fighting_npcs.insert(tracked.npc);
+  }
+  if (!tracked.alive) {
+    dead_npcs.insert(tracked.npc);
+  }
+  by_entity[engine_id] = tracked;
   if (soul) {
-    by_soul[soul] = body;
+    by_soul[soul] = tracked;
   }
 }
 
@@ -86,9 +97,61 @@ void forget(std::uint32_t npc) {
   erase_npc(npc);
   damage_shares.erase(npc);
   untargetable.erase(npc);
+  unattackable.erase(npc);
+  closed.erase(npc);
   nameless.erase(npc);
   hud_names.erase(npc);
   closed_carcasses.erase(npc);
+  fighting_npcs.erase(npc);
+  dead_npcs.erase(npc);
+}
+
+void set_fighting(std::uint32_t npc, bool is_fighting) {
+  std::lock_guard<std::mutex> lock(bodies_mutex);
+  if (is_fighting) {
+    fighting_npcs.insert(npc);
+  } else {
+    fighting_npcs.erase(npc);
+  }
+  for (auto& [engine_id, entry] : by_entity) {
+    if (entry.npc == npc) {
+      entry.fighting = is_fighting;
+    }
+  }
+  for (auto& [soul, entry] : by_soul) {
+    if (entry.npc == npc) {
+      entry.fighting = is_fighting;
+    }
+  }
+}
+
+bool is_fighting(std::uint32_t npc) {
+  std::lock_guard<std::mutex> lock(bodies_mutex);
+  return fighting_npcs.count(npc) != 0;
+}
+
+void set_alive(std::uint32_t npc, bool is_alive) {
+  std::lock_guard<std::mutex> lock(bodies_mutex);
+  if (is_alive) {
+    dead_npcs.erase(npc);
+  } else {
+    dead_npcs.insert(npc);
+  }
+  for (auto& [engine_id, entry] : by_entity) {
+    if (entry.npc == npc) {
+      entry.alive = is_alive;
+    }
+  }
+  for (auto& [soul, entry] : by_soul) {
+    if (entry.npc == npc) {
+      entry.alive = is_alive;
+    }
+  }
+}
+
+bool is_alive(std::uint32_t npc) {
+  std::lock_guard<std::mutex> lock(bodies_mutex);
+  return dead_npcs.count(npc) == 0;
 }
 
 void set_carcass_closed(std::uint32_t npc, bool closed) {
@@ -228,8 +291,13 @@ void clear() {
   by_soul.clear();
   damage_shares.clear();
   untargetable.clear();
+  unattackable.clear();
+  closed.clear();
   nameless.clear();
   hud_names.clear();
+  closed_carcasses.clear();
+  fighting_npcs.clear();
+  dead_npcs.clear();
   queued_hits.clear();
   queued_blows.clear();
 }
