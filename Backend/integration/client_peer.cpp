@@ -1217,6 +1217,26 @@ bool ClientPeer::send_chat(core::EntityId player, const std::string& text) {
   return true;
 }
 
+namespace {
+bool is_mirror_diffable_player_field(core::FieldId id) {
+  switch (id) {
+    case local::Outfit:
+    case local::Appearance:
+    case local::BodyParts:
+    case local::ReplicaSoul:
+    case local::ReplicaBuffs:
+    case local::Stats:
+    case local::Abilities:
+    case local::Grime:
+    case local::Language:
+    case local::Disguise:
+      return true;
+    default:
+      return false;
+  }
+}
+}  // namespace
+
 void ClientPeer::send_input(
     core::EntityId e,
     const std::vector<std::pair<core::FieldId, replication::FieldValue>>& updates) {
@@ -1248,22 +1268,52 @@ void ClientPeer::send_input(
                   [&](const auto& update) { return update.first >= td->fields.size(); })) {
     return;
   }
-  if (it != owned_.end() && type == core::type_id("NetworkPlayer") &&
-      !player_input_publications_[e].publish(
-          *td, updates, {e, 0, epoch, world_config_ ? world_config_->revision : 0},
-          player_input_clock_)) {
+  const bool own_player = it != owned_.end() && type == core::type_id("NetworkPlayer");
+  if (own_player && !player_input_publications_[e].publish(
+                        *td, updates, {e, 0, epoch, world_config_ ? world_config_->revision : 0},
+                        player_input_clock_)) {
     return;
+  }
+
+  // Omit slow string fields only once the mirror confirms the same encoded value at this epoch.
+  // Motion fields and fields inspected by PlayerInputPublication::idle() are always sent, and any
+  // packet loss keeps the mirror stale so the client automatically resends until confirmed.
+  const replication::Mirror::Entity* mirrored = own_player ? mirror_.get(e) : nullptr;
+  const bool can_diff_mirror = mirrored && mirrored->type == type && mirrored->epoch == epoch;
+  auto omit_unchanged = [&](core::FieldId fid, const replication::FieldValue& val) {
+    return can_diff_mirror && is_mirror_diffable_player_field(fid) &&
+           fid < mirrored->fields.size() &&
+           replication::same_encoding(td->fields[fid], mirrored->fields[fid], val);
+  };
+  std::size_t send_count = updates.size();
+  if (can_diff_mirror) {
+    for (const auto& [fid, val] : updates) {
+      if (omit_unchanged(fid, val)) {
+        --send_count;
+      }
+    }
   }
 
   core::BitWriter w;
   w.write_varuint(e);
   w.write_bits(epoch, 8);
-  w.write_bits(updates.size(), 16);
+  w.write_bits(send_count, 16);
   for (const auto& [fid, val] : updates) {
+    if (omit_unchanged(fid, val)) {
+      continue;
+    }
     w.write_bits(fid, 16);
     replication::encode_field(w, td->fields[fid], val);
   }
-  conn_.queue(static_cast<std::uint8_t>(wire::Channel::Upstream), w.bytes());
+  // High-FPS clients may queue multiple inputs for the same entity before the next flush; keep
+  // only the newest unsent upstream payload for that entity.
+  const auto matches_entity = [e](const std::vector<std::uint8_t>& pending_bytes) {
+    core::BitReader r(pending_bytes);
+    const auto pending_entity = r.read_varuint();
+    return !r.overrun() && pending_entity == e;
+  };
+  conn_.replace_pending(static_cast<std::uint8_t>(wire::Channel::Upstream), w.bytes(),
+                        matches_entity);
 }
 
 bool ClientPeer::queue_combat(MeleeEvent& event) {

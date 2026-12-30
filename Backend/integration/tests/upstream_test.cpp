@@ -803,3 +803,134 @@ KCD2S_TEST(upstream, native_force_rotation_wire_rejects_malformed_and_non_unit) 
   KCD2S_CHECK(!decode_force_rotation(encode_force_transform(e, 9, Vec3{}), de, dep, dq));
   KCD2S_CHECK(!decode_force_rotation(encode_force_rotation(e, 9, Quat{0, 0, 0, 3}), de, dep, dq));
 }
+
+KCD2S_TEST(upstream, pending_upstream_coalescing_replaces_stale_without_dropping_reliable) {
+  SchemaRegistry reg = schema();
+  Server server(reg);
+  auto& w = server.world();
+  const auto avatar_t = reg.get("Avatar")->id;
+
+  w.set_tick(1);
+  const EntityId first = w.spawn(avatar_t);
+  const EntityId second = w.spawn(avatar_t);
+  w.write(first, 0, Vec3{0, 0, 0});
+  w.write(second, 0, Vec3{0, 0, 0});
+
+  auto links = make_sim_pair({}, {});
+  const PeerId pid = server.add_client(links.first.get(), first, 1000.0f);
+  server.configure_world(pid, WorldConfig{1u, "trosecko"});
+  server.set_owner(first, pid);
+  server.set_owner(second, pid);
+  ClientPeer peer(reg, links.second.get());
+
+  kcd2s::core::Tick frame = 1;
+  auto pump = [&](int n) {
+    for (int i = 0; i < n; ++i) {
+      w.set_tick(++frame);
+      server.tick(0.0);
+      peer.tick(0.0);
+    }
+  };
+  pump(3);
+  KCD2S_CHECK(peer.mark_world_ready(1u));
+  pump(3);
+  KCD2S_CHECK(peer.owns(first) && peer.owns(second));
+
+  // Queue a reliable chat message and multiple unsent upstream updates before one flush.
+  KCD2S_CHECK(peer.send_chat(first, "keep me"));
+  peer.send_input(first, {{FieldId{0}, FieldValue{Vec3{1, 0, 0}}}});
+  peer.send_input(second, {{FieldId{0}, FieldValue{Vec3{9, 0, 0}}}});
+  peer.send_input(first, {{FieldId{0}, FieldValue{Vec3{2, 0, 0}}}});
+  peer.send_input(first, {{FieldId{0}, FieldValue{Vec3{3, 0, 0}}}});
+  peer.tick(0.0);
+
+  // Inspect the flushed datagrams on the server link before server.tick drains them.
+  std::size_t upstream_first = 0;
+  std::size_t upstream_second = 0;
+  std::size_t chat_messages = 0;
+  Vec3 received_first{};
+  Vec3 received_second{};
+  kcd2s::transport::Datagram raw;
+  while (links.first->recv(raw)) {
+    kcd2s::wire::Packet packet;
+    KCD2S_CHECK(kcd2s::wire::read_packet(raw, packet));
+    for (const auto& block : packet.channels) {
+      kcd2s::core::BitReader r(block.bytes);
+      const std::uint64_t count = r.read_bits(16);
+      KCD2S_CHECK(!r.overrun());
+      for (std::uint64_t i = 0; i < count; ++i) {
+        (void)r.read_bits(16);
+        const std::uint64_t len = r.read_bits(16);
+        std::vector<std::uint8_t> body(static_cast<std::size_t>(len));
+        r.read_byte_run(body.data(), body.size());
+        if (block.channel == static_cast<std::uint8_t>(kcd2s::wire::Channel::Upstream)) {
+          kcd2s::core::BitReader ur(body);
+          const auto ent = static_cast<EntityId>(ur.read_varuint());
+          (void)ur.read_bits(8);
+          const auto field_count = ur.read_bits(16);
+          KCD2S_CHECK_EQ(field_count, std::uint64_t{1});
+          const auto fid = static_cast<FieldId>(ur.read_bits(16));
+          const auto val = kcd2s::replication::decode_field(ur, reg.get("Avatar")->fields.at(fid));
+          if (ent == first) {
+            ++upstream_first;
+            received_first = std::get<Vec3>(val);
+          } else if (ent == second) {
+            ++upstream_second;
+            received_second = std::get<Vec3>(val);
+          }
+        } else if (block.channel == kChatChannel) {
+          ++chat_messages;
+        }
+      }
+    }
+  }
+  KCD2S_CHECK_EQ(upstream_first, std::size_t{1});
+  KCD2S_CHECK_EQ(upstream_second, std::size_t{1});
+  KCD2S_CHECK((received_first == Vec3{3, 0, 0}));
+  KCD2S_CHECK((received_second == Vec3{9, 0, 0}));
+  KCD2S_CHECK_EQ(chat_messages, std::size_t{1});
+}
+
+KCD2S_TEST(upstream, dirty_grid_sync_tracks_spawn_direct_move_and_world_despawn) {
+  SchemaRegistry reg = schema();
+  Server server(reg);
+  auto& w = server.world();
+  const auto avatar_t = reg.get("Avatar")->id;
+
+  w.set_tick(1);
+  const EntityId viewer = w.spawn(avatar_t);
+  const EntityId other = w.spawn(avatar_t);
+  w.write(viewer, 0, Vec3{0, 0, 0});
+  w.write(other, 0, Vec3{10, 0, 0});
+
+  auto links = make_sim_pair({}, {});
+  const PeerId pid = server.add_client(links.first.get(), viewer, 50.0f);
+  ClientPeer peer(reg, links.second.get());
+  auto pump = [&](kcd2s::core::Tick tick, int n = 3) {
+    for (int i = 0; i < n; ++i) {
+      w.set_tick(tick + static_cast<kcd2s::core::Tick>(i));
+      server.tick(0.0);
+      peer.tick(0.0);
+    }
+  };
+  pump(1);
+  auto vis = server.visible_entities(pid);
+  KCD2S_CHECK(std::find(vis.begin(), vis.end(), other) != vis.end());
+
+  // Direct slot position mutation outside World::write must still update the grid.
+  w.slot(other)->position = Vec3{500, 0, 0};
+  pump(10);
+  vis = server.visible_entities(pid);
+  KCD2S_CHECK(std::find(vis.begin(), vis.end(), other) == vis.end());
+
+  // Move back inside range after DESTRUCT ACK, then remove directly through World::despawn.
+  w.slot(other)->position = Vec3{5, 0, 0};
+  pump(20);
+  vis = server.visible_entities(pid);
+  KCD2S_CHECK(std::find(vis.begin(), vis.end(), other) != vis.end());
+
+  w.despawn(other);
+  pump(30);
+  vis = server.visible_entities(pid);
+  KCD2S_CHECK(std::find(vis.begin(), vis.end(), other) == vis.end());
+}

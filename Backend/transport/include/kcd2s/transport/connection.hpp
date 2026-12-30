@@ -88,6 +88,32 @@ class Connection {
     queue(channel, v.data(), v.size());
   }
 
+  // Replace the most recent unsent unreliable message on `channel` matching `predicate`, or append
+  // a new message if none matches. Returns true when an existing pending message was replaced.
+  // Reliable channels and already-transmitted messages are never modified.
+  template <class Match>
+  bool replace_pending(std::uint8_t channel, const std::uint8_t* data, std::size_t len,
+                       Match&& predicate) {
+    if (len > kMaxMessageBytes || is_reliable_tier(tier_[channel])) {
+      queue(channel, data, len);
+      return false;
+    }
+    ChannelOut& co = out(channel);
+    for (auto it = co.pending.rbegin(); it != co.pending.rend(); ++it) {
+      if (predicate(it->bytes)) {
+        it->bytes.assign(data, data + len);
+        return true;
+      }
+    }
+    queue(channel, data, len);
+    return false;
+  }
+  template <class Match>
+  bool replace_pending(std::uint8_t channel, const std::vector<std::uint8_t>& v,
+                       Match&& predicate) {
+    return replace_pending(channel, v.data(), v.size(), std::forward<Match>(predicate));
+  }
+
   // Send due payloads/retransmits immediately. Without a payload, send a fresh transport ACK,
   // the first keep-alive, or a keep-alive after 250 ms of silence. Header-only packets do not
   // elicit another ACK. Suppressed flushes consume no packet sequence or sent-history entry.
@@ -208,6 +234,10 @@ class Connection {
       found = &in_[ch];
     }
     return *found;
+  }
+
+  static bool is_reliable_tier(DeliveryTier t) {
+    return t == DeliveryTier::ReliableUnordered || t == DeliveryTier::ReliableOrdered;
   }
 
   void deliver_inbound(std::uint8_t channel, std::uint16_t seq, std::vector<std::uint8_t>&& bytes,
