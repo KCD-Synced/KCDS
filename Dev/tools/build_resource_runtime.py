@@ -151,6 +151,8 @@ def generate(version=""):
             modules[name] = (ROOT / name).read_text(encoding="utf8")
     bootstrap = """
 'use strict';
+// Report liveness before loading the bundled SDK modules and WebAssembly runtime.
+self.postMessage({ op: 'heartbeat' });
 // The KCDS version of this build (Runtime.serverVersion and apiVersion in client scripts).
 const KCDS_BUILD_VERSION = STAMPED_VERSION_TEXT;
 const sources = SOURCES;
@@ -208,6 +210,9 @@ const worker = new Worker(
   URL.createObjectURL(new Blob([BOOTSTRAP], { type: 'text/javascript' }))
 );
 let heartbeat = Date.now();
+let ready = false;
+const COLD_START_TIMEOUT_MS = 30000;
+const HEARTBEAT_TIMEOUT_MS = 15000;
 // Synchronous requests (Client/resources/sync_channel.cjs): the worker waits on this buffer
 // while the game client answers; this page is cross-origin isolated so it can share it.
 const syncBuffer = self.crossOriginIsolated ? new SharedArrayBuffer(8 + 262144) : null;
@@ -254,20 +259,47 @@ function attachHost() {
   }
 }
 worker.onmessage = ({ data }) => {
-  if (data.op === 'heartbeat') {
+  if (data && data.op === 'heartbeat') {
     heartbeat = Date.now();
     return;
+  }
+  if (data && data.op === 'runtimeReady') {
+    heartbeat = Date.now();
+    ready = true;
   }
   toHost(data);
 };
 worker.onerror = (event) => {
-  toHost({ op: 'log', resource: 'host', text: event.message });
+  const details = {
+    type: event && event.type ? event.type : 'error',
+    message: event && event.message ? event.message : '',
+    filename: event && event.filename ? event.filename : '',
+    lineno: event && event.lineno ? event.lineno : 0,
+    colno: event && event.colno ? event.colno : 0,
+  };
+  toHost({ op: 'log', resource: 'host', text: 'Worker error: ' + JSON.stringify(details) });
+};
+worker.onmessageerror = (event) => {
+  const details = {
+    type: event && event.type ? event.type : 'messageerror',
+    message: event && event.message ? event.message : '',
+  };
+  toHost({
+    op: 'log',
+    resource: 'host',
+    text: 'Worker message error: ' + JSON.stringify(details),
+  });
 };
 attachHost();
-setInterval(() => {
-  if (Date.now() - heartbeat > 10000) {
+const watchdog = setInterval(() => {
+  const timeoutMs = ready ? HEARTBEAT_TIMEOUT_MS : COLD_START_TIMEOUT_MS;
+  if (Date.now() - heartbeat > timeoutMs) {
+    clearInterval(watchdog);
     worker.terminate();
-    toHost({ op: 'runtimeFailed', text: 'Client resource worker stalled' });
+    toHost({
+      op: 'runtimeFailed',
+      text: ready ? 'Client resource worker stalled' : 'Client resource worker failed to start',
+    });
   }
 }, 1000);
 </script>""".replace(

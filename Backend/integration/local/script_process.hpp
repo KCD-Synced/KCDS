@@ -173,6 +173,11 @@ class ScriptProcess {
   bool alive() const {
     return process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
   }
+  // Ends the child immediately instead of waiting for stdin EOF when it already reported failure.
+  void terminate() {
+    if (process_)
+      TerminateProcess(process_, 1);
+  }
   bool send(const sdk::Value& value) {
     inbox_.check();
     if (!input_ || !alive())

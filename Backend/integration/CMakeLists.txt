@@ -26,6 +26,15 @@ if(KCD2S_BUILD_TESTS)
   target_compile_definitions(test_integration_script_inbox PRIVATE
     KCDS_SCRIPT_TEST_CHILD="$<TARGET_FILE:test_integration_script_child>")
   set_tests_properties(integration.script_inbox PROPERTIES TIMEOUT 60)
+  add_executable(test_integration_failing_runtime_child tests/failing_runtime_child.cpp)
+  target_link_libraries(test_integration_failing_runtime_child PRIVATE kcd2s::sdk kcd2s::flags)
+  kcd2s_add_test(NAME integration.resource_runtime_recovery
+                TARGET test_integration_resource_runtime_recovery
+                SOURCES tests/resource_runtime_recovery_test.cpp LIBS kcd2s::integration)
+  add_dependencies(test_integration_resource_runtime_recovery test_integration_failing_runtime_child)
+  target_compile_definitions(test_integration_resource_runtime_recovery PRIVATE
+    KCDS_FAILING_RUNTIME_CHILD="$<TARGET_FILE:test_integration_failing_runtime_child>")
+  set_tests_properties(integration.resource_runtime_recovery PROPERTIES TIMEOUT 30)
   kcd2s_add_test(NAME integration.player_input_publication TARGET test_integration_player_input_publication
                 SOURCES tests/player_input_publication_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME integration.body_state_publication TARGET test_integration_body_state_publication

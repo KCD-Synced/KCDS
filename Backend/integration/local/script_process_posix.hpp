@@ -143,6 +143,14 @@ class ScriptProcess {
   bool alive() {
     return process_ > 0 && !reaped();
   }
+  // Ends the child immediately instead of waiting for stdin EOF when it already reported failure.
+  void terminate() {
+    if (process_ > 0 && !reaped()) {
+      kill(process_, SIGKILL);
+      waitpid(process_, nullptr, 0);
+      exited_ = true;
+    }
+  }
   bool send(const sdk::Value& value) {
     inbox_.check();
     if (input_ < 0 || !alive()) {

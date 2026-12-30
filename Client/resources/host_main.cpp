@@ -14,6 +14,7 @@
 #include <string>
 #include <thread>
 #include "WebView2.h"
+#include "WebView2EnvironmentOptions.h"
 #include "kcd2s/sdk/marshal.hpp"
 #include "kcd2s/sdk/nui.hpp"
 #include "resource_runtime_html.hpp"
@@ -295,8 +296,18 @@ void setup_browser() {
                 const auto text = utf8(json);
                 if (text.size() <= 65536) {
                   const auto value = kcd2s::sdk::json_to_value(text);
-                  if (value.ok)
+                  if (value.ok) {
                     send(value.value);
+                    if (value.value.tag() == kcd2s::sdk::Tag::Map) {
+                      for (const auto& entry : value.value.as_map()) {
+                        if (entry.first == "op" && entry.second.tag() == kcd2s::sdk::Tag::Str &&
+                            entry.second.as_str() == "runtimeFailed") {
+                          PostMessageW(window, WM_CLOSE, 0, 0);
+                          break;
+                        }
+                      }
+                    }
+                  }
                 }
               } catch (const std::exception&) {
               }
@@ -327,8 +338,15 @@ int main() {
   GetEnvironmentVariableW(L"LOCALAPPDATA", root, MAX_PATH);
   // This runtime's own WebView2 profile, removed when it ends.
   const auto profile = kcds::resources::profiles::open(root);
+  // Disable background throttling so the hidden runtime window keeps its worker timers running.
+  auto options = Make<CoreWebView2EnvironmentOptions>();
+  if (options) {
+    options->put_AdditionalBrowserArguments(
+        L"--disable-background-timer-throttling --disable-renderer-backgrounding "
+        L"--disable-backgrounding-occluded-windows");
+  }
   CreateCoreWebView2EnvironmentWithOptions(
-      nullptr, profile.c_str(), nullptr,
+      nullptr, profile.c_str(), options.Get(),
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [](HRESULT status, ICoreWebView2Environment* value) -> HRESULT {
             if (FAILED(status) || !value) {
