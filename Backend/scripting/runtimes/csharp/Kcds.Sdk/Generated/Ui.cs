@@ -901,15 +901,18 @@ public static class Compass
 /// Client only. Keyboard, mouse and controller buttons. Keys are named by position on a US
 /// keyboard, whatever the layout: a to z and 0 to 9, f1 to f24 (f13 to f24 are what mouse software
 /// often sends for side buttons; the game's key settings take f16 to f24 for KCDS actions only,
-/// such as Keybinds and voice chat), numpad0 to numpad9 (or num0 to num9), up, down, left, right,
+/// such as Keybinds and voice chat), numpad0 to numpad9 (or num0 to num9; with Num Lock on),
+/// numpadadd, numpadsubtract, numpadmultiply, numpaddivide, numpadperiod, up, down, left, right,
 /// shift, ctrl, alt and their l or r forms, space, enter, escape, tab, backspace, insert, delete,
-/// home, end, pageup, pagedown, capslock, mouse1 to mouse5, grave, minus, equals, lbracket,
-/// rbracket, backslash, semicolon, apostrophe, comma, period and slash. Connected XInput
-/// controllers use the engine's names: xi_a, xi_b, xi_x, xi_y, xi_dpad_up, xi_dpad_down,
-/// xi_dpad_left, xi_dpad_right, xi_shoulderl and xi_shoulderr (LB, RB), xi_triggerl_btn and
-/// xi_triggerr_btn (LT, RT), xi_thumbl and xi_thumbr (sticks pressed), xi_start and xi_back. Binds
-/// fire only in a world, with the game window active and no chat or web view taking typed text. For
-/// keys players can change themselves in the game's settings, see Keybinds. (Client only.)
+/// home, end, pageup, pagedown, capslock, numlock, scrolllock, pause, print, mouse1 to mouse5,
+/// mwheel_up and mwheel_down (each notch goes down and up at once), grave, minus, equals, lbracket,
+/// rbracket, backslash, semicolon, apostrophe, comma, period, slash and oem_102 (the key left of Z
+/// that US keyboards lack). Connected XInput controllers use the engine's names: xi_a, xi_b, xi_x,
+/// xi_y, xi_dpad_up, xi_dpad_down, xi_dpad_left, xi_dpad_right, xi_shoulderl and xi_shoulderr (LB,
+/// RB), xi_triggerl_btn and xi_triggerr_btn (LT, RT), xi_thumbl and xi_thumbr (sticks pressed),
+/// xi_start and xi_back. Binds fire only in a world, with the game window active and no chat or web
+/// view taking typed text. For keys players can change themselves in the game's settings, see
+/// Keybinds. (Client only.)
 /// </summary>
 public static class Key
 {
@@ -1043,11 +1046,12 @@ public static class Controls
 /// 'chat', 'qam', 'gui', 'photomode' or 'other', or your own, and players rebind it like a game
 /// action. The game keeps all actions on separate keys. Choices are saved on the player's computer
 /// per server, in %LOCALAPPDATA%\KCDS\keybinds, never in the game's profile, and return when they
-/// rejoin. The screen lists only keyboard and mouse keys, so a controller button is the default, or
-/// what your script sets with set(). Handlers fire as for Key.bind: in a world, with the game
-/// window active and no chat or web view taking typed text. Key names are those of Key. The mouse
-/// wheel and keys KCDS does not poll can be chosen but fire nothing. A stopping resource's actions
-/// leave the screen. (Client only.)
+/// rejoin. The screen has one column, for keyboard and mouse; a controller button pressed while it
+/// waits for a key (any but B, which cancels) is taken as one of the action's keys. The action's
+/// own controller button is the default, or what your script sets with set(). Handlers fire as for
+/// Key.bind: in a world, with the game window active and no chat or web view taking typed text. Key
+/// names are those of Key. A mouse button beyond the fifth can be chosen but fires nothing. A
+/// stopping resource's actions leave the screen. (Client only.)
 /// </summary>
 public static class Keybinds
 {

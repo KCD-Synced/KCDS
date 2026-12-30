@@ -6,9 +6,10 @@
 // bindings among the game's own, in a game category or in the resource's, and the player rebinds
 // them there like any game action. The game client keeps the player's choices on this computer for
 // each server (%LOCALAPPDATA%\KCDS\keybinds), never in the game's profile. The game's screen has
-// keyboard and mouse only; an action's controller button is set by scripts (Keybinds.set) and kept
-// the same way. Handlers fire through the Key path: in a world, game window in front, nothing
-// taking typed input.
+// one column, for keyboard and mouse; a controller button pressed while it waits for a key is taken
+// there too. An action's own controller button is set by scripts (Keybinds.set) and kept the same
+// way. Handlers fire through the Key path: in a world, game window in front, nothing taking typed
+// input.
 //
 //   runtime -> game:  { op: 'keybinds', groups: [{ name, label }],
 //                       actions: [{ name, group, label, key, controller }] }
@@ -41,20 +42,22 @@ const KIND = new Map(KEYS.map(([name, kind]) => [name, kind]));
 const TO_ENGINE = { grave: 'tilde', pageup: 'pgup', pagedown: 'pgdn', shift: 'lshift' };
 TO_ENGINE.ctrl = 'lctrl';
 TO_ENGINE.alt = 'lalt';
-for (let n = 0; n <= 9; n++) {
-  TO_ENGINE[`numpad${n}`] = `np_${n}`;
+for (const key of [...'0123456789', 'add', 'subtract', 'multiply', 'divide', 'period']) {
+  TO_ENGINE[`numpad${key}`] = `np_${key}`;
 }
 const FROM_ENGINE = Object.fromEntries(
   Object.entries(TO_ENGINE)
     .filter(([name]) => !['shift', 'ctrl', 'alt'].includes(name))
     .map(([name, engine]) => [engine, name]),
 );
+// Windows does not tell the two Enter keys apart.
+FROM_ENGINE.np_enter = 'enter';
 
 function toEngine(name) {
   return TO_ENGINE[name] ?? name;
 }
 
-// The KCDS key name of an engine input, or null for one KCDS does not poll (mouse wheel, ...).
+// The KCDS key name of an engine input, or null for one KCDS does not poll (mouse6, ...).
 function fromEngine(input) {
   const name = FROM_ENGINE[input] ?? input;
   return KIND.has(name) ? name : null;
@@ -173,7 +176,7 @@ class ResourceKeybinds {
     if (!choice) {
       return { keys: action?.key ? [action.key] : [], controller: action?.controller ?? null };
     }
-    const keys = choice.keys.map(fromEngine).filter((key) => key && KIND.get(key) !== 'pad');
+    const keys = choice.keys.map(fromEngine).filter(Boolean);
     const controller = choice.controller ? fromEngine(choice.controller) : null;
     return { keys, controller: controller && KIND.get(controller) === 'pad' ? controller : null };
   }
@@ -186,7 +189,7 @@ class ResourceKeybinds {
       return;
     }
     const { keys, controller } = this.bound(name);
-    const pressed = controller ? [...keys, controller] : keys;
+    const pressed = new Set(controller ? [...keys, controller] : keys);
     for (const key of pressed) {
       this.input.binds.push({
         owner: action.owner,
@@ -196,7 +199,7 @@ class ResourceKeybinds {
         handler: (_key, edge) => this.fire(name, edge),
       });
     }
-    if (pressed.length > 0) {
+    if (pressed.size > 0) {
       this.input.ensureTable();
     }
   }

@@ -50,6 +50,8 @@ std::atomic<bool> overlay_visible{true};
 std::atomic<ULONGLONG> damage_flash{0};
 // The wheel turned since take_wheel last read it (WM_MOUSEWHEEL deltas).
 std::atomic<int> wheel_turned{0};
+// All of it since the start (wheel_total).
+std::atomic<std::int64_t> wheel_all{0};
 constexpr int kMostWheel = 120 * 1000;
 constexpr ULONGLONG kDamageFlashMs = 1200;
 // The chat's state is also locked inside the window procedure, and a Windows call made under it
@@ -307,6 +309,7 @@ void keep_keyboard_focus(HWND window) {
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
   keep_keyboard_focus(window);
   if (message == WM_MOUSEWHEEL) {
+    wheel_all.fetch_add(GET_WHEEL_DELTA_WPARAM(w));
     // Counted for the editors' scrolling (take_wheel); kept small when nobody reads it.
     const int turned = wheel_turned.load() + GET_WHEEL_DELTA_WPARAM(w);
     wheel_turned.store(turned > kMostWheel || turned < -kMostWheel ? 0 : turned);
@@ -1122,6 +1125,9 @@ void* window() {
 }
 int take_wheel() {
   return wheel_turned.exchange(0);
+}
+std::int64_t wheel_total() {
+  return wheel_all.load();
 }
 void flash_damage() {
   damage_flash.store(GetTickCount64());

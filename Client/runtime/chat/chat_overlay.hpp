@@ -75,4 +75,7 @@ void* window();
 // The mouse wheel turned over the game window since the last call (WM_MOUSEWHEEL deltas, 120 a
 // notch, away from you positive); the game still gets every message.
 int take_wheel();
+// All the wheel turned over the game window so far, in the same units: each reader keeps what it
+// saw last, so reading takes nothing from the others. Any thread.
+std::int64_t wheel_total();
 }  // namespace kcd2s::native_chat

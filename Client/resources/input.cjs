@@ -25,7 +25,7 @@ function actionName(action, where) {
   return action;
 }
 
-// [name, kind, code, label]: kind 'scan' (set 1 scan code), 'vk' (virtual key) or 'pad'.
+// [name, kind, code, label]: kind 'scan' (set 1 scan code), 'vk' (virtual key), 'pad' or 'wheel'.
 const KEYS = [];
 const ALIASES = {
   control: 'ctrl',
@@ -79,6 +79,8 @@ for (const [name, scan, label] of [
   ['comma', 0x33, ','],
   ['period', 0x34, '.'],
   ['slash', 0x35, '/'],
+  // The key between the left Shift and Z that US keyboards lack.
+  ['oem_102', 0x56, '\\'],
 ]) {
   KEYS.push([name, 'scan', scan, label]);
 }
@@ -92,6 +94,11 @@ for (let n = 0; n <= 9; n++) {
   ALIASES[`num${n}`] = `numpad${n}`;
 }
 for (const [name, vk, label] of [
+  ['numpadadd', 0x6b, 'Numpad +'],
+  ['numpadsubtract', 0x6d, 'Numpad -'],
+  ['numpadmultiply', 0x6a, 'Numpad *'],
+  ['numpaddivide', 0x6f, 'Numpad /'],
+  ['numpadperiod', 0x6e, 'Numpad .'],
   ['up', 0x26, 'Up'],
   ['down', 0x28, 'Down'],
   ['left', 0x25, 'Left'],
@@ -117,6 +124,10 @@ for (const [name, vk, label] of [
   ['pageup', 0x21, 'Page Up'],
   ['pagedown', 0x22, 'Page Down'],
   ['capslock', 0x14, 'Caps Lock'],
+  ['numlock', 0x90, 'Num Lock'],
+  ['scrolllock', 0x91, 'Scroll Lock'],
+  ['pause', 0x13, 'Pause'],
+  ['print', 0x2c, 'Print Screen'],
   ['mouse1', 0x01, 'Mouse 1'],
   ['mouse2', 0x02, 'Mouse 2'],
   ['mouse3', 0x04, 'Mouse 3'],
@@ -125,6 +136,8 @@ for (const [name, vk, label] of [
 ]) {
   KEYS.push([name, 'vk', vk, label]);
 }
+// The mouse wheel by the engine's names: each notch is a press and its release.
+KEYS.push(['mwheel_up', 'wheel', 1, 'Wheel Up'], ['mwheel_down', 'wheel', 2, 'Wheel Down']);
 // Controller buttons by the engine's names: kind 'pad', code an XInput button bit,
 // the triggers 0x10000 (left) and 0x20000 (right).
 for (const [name, bit, label] of [
