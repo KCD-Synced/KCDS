@@ -65,6 +65,11 @@ class LoadingScreen {
 
   // A resource's kcds.loadingScreen: its own files have arrived.
   showManifestPage(owner, page) {
+    // A resource reload can deliver the page again after the join. There is no second
+    // ready event to close it, and a script may already be showing its own lobby page.
+    if (this.stage === 'ready') {
+      return;
+    }
     this.open(owner, `kcds://resources/${owner}/${page}`);
     this.tellPage();
   }

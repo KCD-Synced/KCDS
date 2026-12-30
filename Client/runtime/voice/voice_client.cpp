@@ -400,23 +400,17 @@ void take_state() {
   engine->set_deaf(state.deaf);
 }
 
-// The view voice is heard from (listener_place.hpp): the camera's, but not the studio of the
-// game's inventory, Player or map screen (the camera kilometres away while one is open).
+// The view voice is heard from (listener_place.hpp): from the local player's head, facing as the
+// camera does.
 std::mutex listener_mutex;
 kcds::runtime::voice::ListenerPlace listener_place;
 
 void listener_view(float out[12]) {
-  // The local player's body (local_player/local_body.hpp), the reference the camera is judged by.
   const auto body = kcds::runtime::local_body::latest();
-  float at[3] = {};
-  if (body) {
-    at[0] = body->position.x;
-    at[1] = body->position.y;
-    at[2] = body->position.z;
-  }
   std::lock_guard<std::mutex> lock(listener_mutex);
   const float* view = kcds::runtime::voice::listen_from(
-      listener_place, kcds::game_client::view_matrix.data(), body ? at : nullptr);
+      listener_place, kcds::game_client::view_matrix.data(), body ? &body->position : nullptr,
+      body ? body->head : std::nullopt);
   std::copy(view, view + 12, out);
 }
 
@@ -446,8 +440,8 @@ void update_positions() {
     float rotation[4];
     kcds::runtime::props::entity::world_pose(body, position, rotation);
     // At the head: the body's place is at its feet.
-    engine->set_talker_position(talker,
-                                kcds::voice::Vec3{position[0], position[1], position[2] + 1.65f});
+    engine->set_talker_position(
+        talker, kcds::voice::Vec3{position[0], position[1], position[2] + kStandingHeadMetres});
   }
 }
 
@@ -563,7 +557,7 @@ void update_effects() {
     float position[3];
     float rotation[4];
     kcds::runtime::props::entity::world_pose(body, position, rotation);
-    position[2] += 1.65f;
+    position[2] += kStandingHeadMetres;
     kcds::voice::TalkerEffect effect;
     // A cart's parts are no wall: a seated listener's own cart covered every voice.
     float wall_at = 0.0f;
@@ -613,7 +607,9 @@ void update_keys() {
   const bool hooked_test = std::getenv("KCDS_TEST_VOICE_FILE") != nullptr;
   const bool in_front = game_in_front();
   const bool talk = hooked_test || (in_front && action_held(kTalkAction));
-  const bool tier_key = in_front && action_held(kTierAction);
+  // Not while the player types or a menu is open: the action may be on a letter or the wheel.
+  const bool tier_key = in_front && !kcds::game_client::ui_owns_input() &&
+                        !kcds::game_client::game_menu_open() && action_held(kTierAction);
   {
     std::lock_guard<std::mutex> lock(engine_mutex);
     if (engine) {

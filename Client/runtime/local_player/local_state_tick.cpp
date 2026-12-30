@@ -466,6 +466,12 @@ void send_local_state(const Frame& frame, bool& sent) {
     if (const auto vitals = kcds::runtime::stats::latest_vitals()) {
       body.vitals = vitals->values;
     }
+    float head[3];
+    float head_turn[4];
+    if (kcds::runtime::props::entity::joint_pose(local_entity, "Head", head, head_turn) &&
+        std::isfinite(head[0]) && std::isfinite(head[1]) && std::isfinite(head[2])) {
+      body.head = core::Vec3{head[0], head[1], head[2]};
+    }
     kcds::runtime::local_body::set(body);
     const std::int64_t posture = tick_posture(local_actor);
     input.emplace_back(local::Posture, posture);

@@ -24,6 +24,9 @@ int main() {
   expect(scan_code_of("1") == 0x02, "1");
   expect(scan_code_of("9") == 0x0A, "9");
   expect(scan_code_of("0") == 0x0B, "0");
+  expect(scan_code_of("comma") == 0x33, "comma");
+  expect(scan_code_of("tilde") == 0x29, "tilde, left of 1");
+  expect(scan_code_of("oem_102") == 0x56, "the key left of z");
   expect(scan_code_of("f5") == 0, "a function key has no place here");
   expect(scan_code_of("mouse4") == 0, "nor a mouse button");
   expect(scan_code_of("") == 0, "nor nothing");

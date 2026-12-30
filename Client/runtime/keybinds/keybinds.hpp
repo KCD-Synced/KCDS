@@ -8,7 +8,8 @@
 //                     { op: "keybindReset", name }
 //   game -> runtime:  { op: "keybindChoices", actions: [{ name, keys: [inputs], controller }] }
 //
-// Inputs are the engine's names ("f6", "np_1", "mouse4", "xi_a"). Names are kcds_ followed by
+// Inputs are the engine's names ("f6", "np_1", "mouse4", "xi_a"), keys also as a combination
+// ("ctrl+f6", chords.hpp). Names are kcds_ followed by
 // lower-case letters, digits and underscores.
 #pragma once
 

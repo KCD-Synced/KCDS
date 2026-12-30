@@ -6,18 +6,20 @@
 // bindings among the game's own, in a game category or in the resource's, and the player rebinds
 // them there like any game action. The game client keeps the player's choices on this computer for
 // each server (%LOCALAPPDATA%\KCDS\keybinds), never in the game's profile. The game's screen has
-// keyboard and mouse only; an action's controller button is set by scripts (Keybinds.set) and kept
-// the same way. Handlers fire through the Key path: in a world, game window in front, nothing
-// taking typed input.
+// one column, for keyboard and mouse; a controller button pressed while it waits for a key is taken
+// there too. An action's own controller button is set by scripts (Keybinds.set) and kept the same
+// way. Handlers fire through the Key path: in a world, game window in front, nothing taking typed
+// input.
 //
 //   runtime -> game:  { op: 'keybinds', groups: [{ name, label }],
 //                       actions: [{ name, group, label, key, controller }] }
 //                     { op: 'keybindSet', name, keys?, controller? }, { op: 'keybindReset', name }
 //   game -> runtime:  { op: 'keybindChoices', actions: [{ name, keys, controller }] }
 //
-// Inputs between the two are the engine's names (f6, np_1, tilde, pgup, mouse4, xi_a).
+// Inputs between the two are the engine's names (f6, np_1, tilde, pgup, mouse4, xi_a), a key also
+// with modifiers held (ctrl+f6).
 
-const { keyName, KEYS } = require('./input.cjs');
+const { keyName, combinationName, KEYS } = require('./input.cjs');
 
 // The game's own categories, in the screen's order.
 const GAME_CATEGORIES = [
@@ -41,23 +43,29 @@ const KIND = new Map(KEYS.map(([name, kind]) => [name, kind]));
 const TO_ENGINE = { grave: 'tilde', pageup: 'pgup', pagedown: 'pgdn', shift: 'lshift' };
 TO_ENGINE.ctrl = 'lctrl';
 TO_ENGINE.alt = 'lalt';
-for (let n = 0; n <= 9; n++) {
-  TO_ENGINE[`numpad${n}`] = `np_${n}`;
+for (const key of [...'0123456789', 'add', 'subtract', 'multiply', 'divide', 'period']) {
+  TO_ENGINE[`numpad${key}`] = `np_${key}`;
 }
 const FROM_ENGINE = Object.fromEntries(
   Object.entries(TO_ENGINE)
     .filter(([name]) => !['shift', 'ctrl', 'alt'].includes(name))
     .map(([name, engine]) => [engine, name]),
 );
+// Windows does not tell the two Enter keys apart.
+FROM_ENGINE.np_enter = 'enter';
 
 function toEngine(name) {
-  return TO_ENGINE[name] ?? name;
+  const at = name.lastIndexOf('+') + 1;
+  const key = name.slice(at);
+  return name.slice(0, at) + (TO_ENGINE[key] ?? key);
 }
 
-// The KCDS key name of an engine input, or null for one KCDS does not poll (mouse wheel, ...).
+// The KCDS key name of an engine input, or null for one KCDS does not poll (mouse6, ...).
 function fromEngine(input) {
-  const name = FROM_ENGINE[input] ?? input;
-  return KIND.has(name) ? name : null;
+  const at = input.lastIndexOf('+') + 1;
+  const key = input.slice(at);
+  const name = FROM_ENGINE[key] ?? key;
+  return KIND.has(name) ? input.slice(0, at) + name : null;
 }
 
 function checkId(id, what) {
@@ -76,12 +84,12 @@ function checkLabel(label, what) {
   return label;
 }
 
-// A keyboard or mouse key's name (null: none).
+// The name of a keyboard or mouse key, or of a combination of them (null: none).
 function keyboardKey(key, what) {
   if (key === null || key === undefined) {
     return null;
   }
-  const name = keyName(key);
+  const name = combinationName(key);
   if (KIND.get(name) === 'pad') {
     throw new Error(`${what} takes a keyboard or mouse key; '${key}' is a controller button`);
   }
@@ -173,7 +181,7 @@ class ResourceKeybinds {
     if (!choice) {
       return { keys: action?.key ? [action.key] : [], controller: action?.controller ?? null };
     }
-    const keys = choice.keys.map(fromEngine).filter((key) => key && KIND.get(key) !== 'pad');
+    const keys = choice.keys.map(fromEngine).filter(Boolean);
     const controller = choice.controller ? fromEngine(choice.controller) : null;
     return { keys, controller: controller && KIND.get(controller) === 'pad' ? controller : null };
   }
@@ -186,7 +194,7 @@ class ResourceKeybinds {
       return;
     }
     const { keys, controller } = this.bound(name);
-    const pressed = controller ? [...keys, controller] : keys;
+    const pressed = new Set(controller ? [...keys, controller] : keys);
     for (const key of pressed) {
       this.input.binds.push({
         owner: action.owner,
@@ -196,7 +204,7 @@ class ResourceKeybinds {
         handler: (_key, edge) => this.fire(name, edge),
       });
     }
-    if (pressed.length > 0) {
+    if (pressed.size > 0) {
       this.input.ensureTable();
     }
   }
@@ -237,7 +245,15 @@ class ResourceKeybinds {
   // { op: 'keybindChoices', actions: [{ name, keys, controller }] } from the game client.
   receiveChoices({ actions }) {
     this.choices = new Map();
+    // Those of KCDS's own actions too: Ctrl+Home for voice chat does not press Home here.
+    this.input.combinations = [];
     for (const entry of Array.isArray(actions) ? actions : []) {
+      for (const key of Array.isArray(entry?.keys) ? entry.keys : []) {
+        const name = typeof key === 'string' && key.includes('+') ? fromEngine(key) : null;
+        if (name) {
+          this.input.combinations.push(name);
+        }
+      }
       if (entry && typeof entry.name === 'string' && this.actions.has(entry.name)) {
         this.choices.set(entry.name, {
           keys: Array.isArray(entry.keys)

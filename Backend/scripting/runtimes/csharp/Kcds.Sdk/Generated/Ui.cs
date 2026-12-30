@@ -92,7 +92,10 @@ public static class LocalVoice
 /// and farthest (4 m), and back to first person; 'disabled' for first person only; and 'forced' for
 /// third person only, where F5 steps through the three distances. The camera sits over the right
 /// shoulder, behind a point at head height, and stops in front of walls, trees and the ground
-/// rather than passing through. (Server only.)
+/// rather than passing through. The mouse wheel moves it nearer and farther, 1 m to 4 m, and goes
+/// between the first and the third person; setLimits and player.setThirdPersonLimits change that,
+/// and each player can narrow it further, or switch the wheel off, in Settings &gt; KCDS. (Server
+/// only.)
 /// </summary>
 public static class ThirdPerson
 {
@@ -111,6 +114,26 @@ public static class ThirdPerson
     /// <param name="mode">'allowed', 'disabled' or 'forced'.</param>
     /// <returns>void</returns>
     public static void SetMode(object? mode) => Sdk.Call("ui", "ThirdPerson", "setMode", mode);
+
+    /// <summary>
+    /// The limits players without their own have, as { maxDistance, wheel }: { maxDistance: 4, wheel:
+    /// 'full' } until setLimits changes them. (Server only.)
+    /// </summary>
+    public static JsValue Limits
+    {
+        get => Sdk.Get<JsValue>("ui", "ThirdPerson", "limits");
+    }
+
+    /// <summary>
+    /// Sets for all players how far behind them they may put the camera and what the mouse wheel does
+    /// with it. Both hold for F5 and the wheel, at once for players already in; a client script's
+    /// Camera.setThirdPerson keeps the place it asked for. A player's own settings can only narrow
+    /// them. player.setThirdPersonLimits gives one player other limits. Throws a TypeError for anything
+    /// else than such an object, and a RangeError for a distance out of range. (Server only.)
+    /// </summary>
+    /// <param name="limits">{ maxDistance, wheel }: `maxDistance`, the farthest place in metres, 1 to 12, 4 unless you say; `wheel`, 'off' for a wheel that leaves the camera alone, 'distance' for one that moves the third person nearer and farther, or 'full' for one that also goes between the first and the third person, as it does unless you say. One left out goes back to these.</param>
+    /// <returns>void</returns>
+    public static void SetLimits(object? limits) => Sdk.Call("ui", "ThirdPerson", "setLimits", limits);
 }
 
 /// <summary>
@@ -901,21 +924,25 @@ public static class Compass
 /// Client only. Keyboard, mouse and controller buttons. Keys are named by position on a US
 /// keyboard, whatever the layout: a to z and 0 to 9, f1 to f24 (f13 to f24 are what mouse software
 /// often sends for side buttons; the game's key settings take f16 to f24 for KCDS actions only,
-/// such as Keybinds and voice chat), numpad0 to numpad9 (or num0 to num9), up, down, left, right,
+/// such as Keybinds and voice chat), numpad0 to numpad9 (or num0 to num9; with Num Lock on),
+/// numpadadd, numpadsubtract, numpadmultiply, numpaddivide, numpadperiod, up, down, left, right,
 /// shift, ctrl, alt and their l or r forms, space, enter, escape, tab, backspace, insert, delete,
-/// home, end, pageup, pagedown, capslock, mouse1 to mouse5, grave, minus, equals, lbracket,
-/// rbracket, backslash, semicolon, apostrophe, comma, period and slash. Connected XInput
-/// controllers use the engine's names: xi_a, xi_b, xi_x, xi_y, xi_dpad_up, xi_dpad_down,
-/// xi_dpad_left, xi_dpad_right, xi_shoulderl and xi_shoulderr (LB, RB), xi_triggerl_btn and
-/// xi_triggerr_btn (LT, RT), xi_thumbl and xi_thumbr (sticks pressed), xi_start and xi_back. Binds
-/// fire only in a world, with the game window active and no chat or web view taking typed text. For
-/// keys players can change themselves in the game's settings, see Keybinds. (Client only.)
+/// home, end, pageup, pagedown, capslock, numlock, scrolllock, pause, print, mouse1 to mouse5,
+/// mwheel_up and mwheel_down (each notch goes down and up at once), grave, minus, equals, lbracket,
+/// rbracket, backslash, semicolon, apostrophe, comma, period, slash and oem_102 (the key left of Z
+/// that US keyboards lack). Connected XInput controllers use the engine's names: xi_a, xi_b, xi_x,
+/// xi_y, xi_dpad_up, xi_dpad_down, xi_dpad_left, xi_dpad_right, xi_shoulderl and xi_shoulderr (LB,
+/// RB), xi_triggerl_btn and xi_triggerr_btn (LT, RT), xi_thumbl and xi_thumbr (sticks pressed),
+/// xi_start and xi_back. Binds fire only in a world, with the game window active and no chat or web
+/// view taking typed text. For keys players can change themselves in the game's settings, see
+/// Keybinds. (Client only.)
 /// </summary>
 public static class Key
 {
 
     /// <summary>
-    /// The key's label on the player's keyboard layout. (Client only.)
+    /// The key's label on the player's keyboard layout. A key combination of Keybinds, such as
+    /// 'ctrl+home', gives 'Ctrl + Home'. (Client only.)
     /// </summary>
     /// <param name="key">The key's name.</param>
     /// <returns>string</returns>
@@ -1043,11 +1070,14 @@ public static class Controls
 /// 'chat', 'qam', 'gui', 'photomode' or 'other', or your own, and players rebind it like a game
 /// action. The game keeps all actions on separate keys. Choices are saved on the player's computer
 /// per server, in %LOCALAPPDATA%\KCDS\keybinds, never in the game's profile, and return when they
-/// rejoin. The screen lists only keyboard and mouse keys, so a controller button is the default, or
-/// what your script sets with set(). Handlers fire as for Key.bind: in a world, with the game
-/// window active and no chat or web view taking typed text. Key names are those of Key. The mouse
-/// wheel and keys KCDS does not poll can be chosen but fire nothing. A stopping resource's actions
-/// leave the screen. (Client only.)
+/// rejoin. The screen has one column, for keyboard and mouse; a controller button pressed while it
+/// waits for a key (any but B, which cancels) is taken as one of the action's keys. The action's
+/// own controller button is the default, or what your script sets with set(). Handlers fire as for
+/// Key.bind: in a world, with the game window active and no chat or web view taking typed text. Key
+/// names are those of Key. A key can be combined with ctrl, alt and shift, written 'ctrl+home' and
+/// chosen on the screen by holding them: of the actions on one key, the combination with the most
+/// modifiers held takes the press, until the key goes up. A mouse button beyond the fifth can be
+/// chosen but fires nothing. A stopping resource's actions leave the screen. (Client only.)
 /// </summary>
 public static class Keybinds
 {
@@ -1069,7 +1099,7 @@ public static class Keybinds
     /// or going past 256 actions across all resources. (Client only.)
     /// </summary>
     /// <param name="id">Your action's id, unique in your resource.</param>
-    /// <param name="options">{ label: the name shown, required, up to 96 characters; category?: one of the game's, 'general' by default, or one of your addCategory ids; key?: the default keyboard or mouse key, by Key name; controller?: the default controller button, 'xi_a', 'xi_b', 'xi_x', 'xi_y', 'xi_dpad_up', 'xi_dpad_down', 'xi_dpad_left', 'xi_dpad_right', 'xi_shoulderl', 'xi_shoulderr', 'xi_triggerl_btn', 'xi_triggerr_btn', 'xi_thumbl', 'xi_thumbr', 'xi_start' or 'xi_back' }</param>
+    /// <param name="options">{ label: the name shown, required, up to 96 characters; category?: one of the game's, 'general' by default, or one of your addCategory ids; key?: the default keyboard or mouse key, by Key name, or a combination such as 'ctrl+home'; controller?: the default controller button, 'xi_a', 'xi_b', 'xi_x', 'xi_y', 'xi_dpad_up', 'xi_dpad_down', 'xi_dpad_left', 'xi_dpad_right', 'xi_shoulderl', 'xi_shoulderr', 'xi_triggerl_btn', 'xi_triggerr_btn', 'xi_thumbl', 'xi_thumbr', 'xi_start' or 'xi_back' }</param>
     /// <returns>boolean</returns>
     public static bool Add(object? id, object? options = null) => Sdk.Call<bool>("ui", "Keybinds", "add", id, Sdk.Optional(options));
 
@@ -1111,7 +1141,7 @@ public static class Keybinds
     /// only.)
     /// </summary>
     /// <param name="id">Your action's id.</param>
-    /// <param name="binding">{ key?: a keyboard or mouse Key name, or null; controller?: a controller button name, or null }</param>
+    /// <param name="binding">{ key?: a keyboard or mouse Key name, a combination such as 'ctrl+home', or null; controller?: a controller button name, or null }</param>
     /// <returns>boolean</returns>
     public static bool Set(object? id, object? binding = null) => Sdk.Call<bool>("ui", "Keybinds", "set", id, Sdk.Optional(binding));
 

@@ -359,10 +359,9 @@ class ClientPeer {
   std::optional<bool> take_restricted_area_marker() {
     return std::exchange(restricted_area_marker_, std::nullopt);
   }
-  // The third-person mode the server set (kThirdPersonAllowed, kThirdPersonDisabled or
-  // kThirdPersonForced), when it said so since the last call (THIRD_PERSON); empty
-  // otherwise.
-  std::optional<std::uint8_t> take_third_person() {
+  // The third-person mode and limits the server set, when it said so since the last call
+  // (THIRD_PERSON); empty otherwise.
+  std::optional<ThirdPersonRules> take_third_person() {
     return std::exchange(third_person_, std::nullopt);
   }
   // The rays the server asked this game to trace since the last call, oldest first
@@ -1405,7 +1404,7 @@ class ClientPeer {
   std::optional<WatermarkCorner> watermark_corner_;
   std::optional<SessionEnd> session_end_;
   std::optional<bool> restricted_area_marker_;
-  std::optional<std::uint8_t> third_person_;
+  std::optional<ThirdPersonRules> third_person_;
   std::vector<WorldRayRequest> world_rays_;
   std::vector<std::optional<CameraShot>> camera_orders_;
   std::optional<bool> cuffs_;

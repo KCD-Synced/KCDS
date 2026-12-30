@@ -119,10 +119,10 @@ test('get and list report defaults until the game client reports the player choi
     defaultController: 'xi_a',
   });
   keybinds.receiveChoices({
-    actions: [{ name: 'kcds_a_my_rp__radio', keys: ['tilde', 'mwheel_up'], controller: 'xi_y' }],
+    actions: [{ name: 'kcds_a_my_rp__radio', keys: ['tilde', 'mouse6'], controller: 'xi_y' }],
   });
   const radio = rp.get('radio');
-  assert.deepEqual(radio.keys, ['grave']); // the mouse wheel is no key KCDS polls
+  assert.deepEqual(radio.keys, ['grave']); // mouse6 is no key KCDS polls
   assert.equal(radio.controller, 'xi_y');
   assert.equal(rp.get('missing'), null);
   assert.deepEqual(
@@ -158,6 +158,78 @@ test('handlers fire through the Key path on the bound key and controller button'
   assert.equal(rp.off('radio', 'down'), true);
   input.receiveEdges({ edges: [['f7', 'down']], down: ['f7'] });
   assert.deepEqual(calls, [['radio', 'down']]);
+});
+
+test('the mouse wheel and a controller button chosen on the screen fire', () => {
+  const { rp, keybinds, input } = setup();
+  rp.add('radio', { label: 'Radio', key: 'f6', controller: 'xi_y' });
+  const calls = [];
+  rp.on('radio', (id, edge) => calls.push(edge));
+  keybinds.receiveChoices({
+    actions: [{ name: 'kcds_a_my_rp__radio', keys: ['mwheel_up', 'xi_y'], controller: 'xi_y' }],
+  });
+  assert.deepEqual(rp.get('radio').keys, ['mwheel_up', 'xi_y']);
+  input.receiveEdges({ edges: [['mwheel_up', 'down']], down: ['mwheel_up'] });
+  // The same button as a key and as the controller button fires once.
+  input.receiveEdges({ edges: [['xi_y', 'down']], down: ['xi_y'] });
+  assert.deepEqual(calls, ['down', 'down']);
+});
+
+test('a key combination takes the press from the key alone until the key goes up', () => {
+  const { rp, input } = setup();
+  const calls = [];
+  for (const [id, key] of [
+    ['sit', 'home'],
+    ['wave', 'Shift+Ctrl+Home'],
+    ['bow', 'ctrl+home'],
+  ]) {
+    rp.add(id, { label: id, key });
+    rp.on(id, 'both', (_id, edge) => calls.push([id, edge]));
+  }
+  input.binds.push({
+    owner: 'my-rp',
+    name: 'home',
+    state: 'down',
+    handler: () => calls.push('raw'),
+  });
+  assert.equal(rp.get('wave').key, 'ctrl+shift+home');
+  input.receiveEdges({ edges: [['home', 'down']], down: ['ctrl', 'lctrl', 'home'] });
+  input.receiveEdges({ edges: [['ctrl', 'up']], down: ['home'] });
+  input.receiveEdges({ edges: [['home', 'up']], down: [] });
+  // Key.bind hears the key itself, whatever is held with it.
+  assert.deepEqual(calls, [['bow', 'down'], 'raw', ['bow', 'up']]);
+  calls.length = 0;
+  input.receiveEdges({ edges: [['home', 'down']], down: ['alt', 'home'] });
+  assert.deepEqual(calls, [['sit', 'down'], 'raw']);
+  // The binds closed while Home was held: its release was not told.
+  input.receiveEdges({ edges: [], down: [] });
+  assert.equal(input.taken.size, 0);
+});
+
+test('a combination of KCDS own action does not press a resource action on its key', () => {
+  const { rp, input, keybinds } = setup();
+  const calls = [];
+  rp.add('sit', { label: 'Sit', key: 'pageup' });
+  rp.on('sit', () => calls.push('sit'));
+  keybinds.receiveChoices({
+    actions: [
+      { name: 'kcds_voice_tier', keys: ['alt+pgup'], controller: '' },
+      { name: 'kcds_a_my_rp__sit', keys: ['pgup'], controller: '' },
+    ],
+  });
+  input.receiveEdges({ edges: [['pageup', 'down']], down: ['alt', 'pageup'] });
+  assert.deepEqual(calls, []);
+});
+
+test('combinations are checked, named for the engine and labelled', () => {
+  const { rp, input } = setup();
+  for (const key of ['ctrl+', 'home+ctrl', 'ctrl+shift', 'ctrl+xi_a', 'lctrl+home', 'a+b']) {
+    assert.throws(() => rp.add('ok', { label: 'x', key }), /combination|Unknown key/);
+  }
+  assert.equal(toEngine('ctrl+numpad7'), 'ctrl+np_7');
+  assert.equal(fromEngine('ctrl+alt+pgdn'), 'ctrl+alt+pagedown');
+  assert.equal(fromEngine('ctrl+mouse6'), null);
+  assert.equal(input.keyFacade('my-rp').getLabel('ctrl+home'), 'Ctrl + Home');
 });
 
 test('set and reset tell the game client and bind at once', () => {
@@ -221,6 +293,8 @@ test('engine input names map to KCDS key names and back', () => {
   assert.equal(fromEngine('lshift'), 'lshift');
   assert.equal(fromEngine('mouse4'), 'mouse4');
   assert.equal(fromEngine('xi_a'), 'xi_a');
-  assert.equal(fromEngine('mwheel_up'), null);
-  assert.equal(fromEngine('np_add'), null);
+  assert.equal(fromEngine('mwheel_up'), 'mwheel_up');
+  assert.equal(fromEngine('np_add'), 'numpadadd');
+  assert.equal(fromEngine('np_enter'), 'enter');
+  assert.equal(fromEngine('mouse6'), null);
 });

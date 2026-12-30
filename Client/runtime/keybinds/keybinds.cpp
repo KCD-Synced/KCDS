@@ -1,5 +1,8 @@
 #include "keybinds.hpp"
 
+// Winsock before Windows.h (log.hpp).
+#include "../core/log.hpp"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -10,6 +13,7 @@
 #include <vector>
 
 #include "../hud/game_texts.hpp"
+#include "bound_keys.hpp"
 #include "keybind_screen.hpp"
 #include "keybind_store.hpp"
 #include "kcd2s/integration/script_channel.hpp"
@@ -57,9 +61,12 @@ unsigned sent_revision = 0;
 
 // Engine thread only.
 ULONGLONG last_poll = 0;
+std::vector<std::string> bound_inputs;  // of every action in the report
+unsigned bound_revision = 0;
 
-// kcds_ names and the engine's input names: lower-case letters, digits and underscores.
-bool plain(const std::string& text, bool may_be_empty) {
+// kcds_ names and the engine's input names: lower-case letters, digits and underscores, and the
+// "+" of a key combination.
+bool plain(const std::string& text, bool may_be_empty, bool may_combine = false) {
   if (text.empty()) {
     return may_be_empty;
   }
@@ -69,7 +76,7 @@ bool plain(const std::string& text, bool may_be_empty) {
   for (char c : text) {
     const bool letter = c >= 'a' && c <= 'z';
     const bool digit = c >= '0' && c <= '9';
-    if (!letter && !digit && c != '_') {
+    if (!letter && !digit && c != '_' && !(may_combine && c == '+')) {
       return false;
     }
   }
@@ -93,7 +100,8 @@ const sdk::Value* list_field(const sdk::Value& value, const char* name) {
 std::vector<std::string> inputs_of(const sdk::Value& list) {
   std::vector<std::string> inputs;
   for (const sdk::Value& entry : list.as_array()) {
-    if (entry.tag() == sdk::Tag::Str && plain(entry.as_str(), false) && inputs.size() < kMaxKeys) {
+    if (entry.tag() == sdk::Tag::Str && plain(entry.as_str(), false, true) &&
+        inputs.size() < kMaxKeys) {
       inputs.push_back(entry.as_str());
     }
   }
@@ -178,8 +186,8 @@ void read_set(const sdk::Value& message) {
       wanted.action.keyboard = text_field(entry, "key");
       wanted.controller = text_field(entry, "controller");
       const bool valid = ours(wanted.action.name) && plain(wanted.action.group, false) &&
-                         plain(wanted.action.keyboard, true) && plain(wanted.controller, true) &&
-                         wanted.action.label.size() <= kMaxLabel;
+                         plain(wanted.action.keyboard, true, true) &&
+                         plain(wanted.controller, true) && wanted.action.label.size() <= kMaxLabel;
       if (valid && new_actions.size() < kMaxActions) {
         new_actions.push_back(std::move(wanted));
       }
@@ -269,6 +277,19 @@ void publish(std::vector<Row> rows) {
     report = std::move(rows);
     ++report_revision;
   }
+}
+
+// The inputs of every action, gathered again only when the report changed. Engine thread.
+const std::vector<std::string>& inputs_to_read() {
+  std::lock_guard<std::mutex> lock(state_mutex);
+  if (bound_revision != report_revision) {
+    bound_revision = report_revision;
+    bound_inputs.clear();
+    for (const Row& row : report) {
+      bound_inputs.insert(bound_inputs.end(), row.keys.begin(), row.keys.end());
+    }
+  }
+  return bound_inputs;
 }
 
 }  // namespace
@@ -387,6 +408,8 @@ std::vector<std::string> keys_of(const std::string& name) {
 }
 
 void frame() {
+  sample_wheel();
+  sample_presses(inputs_to_read());
   screen::capture_extra_keys();
   if (!screen::ready()) {
     std::lock_guard<std::mutex> lock(state_mutex);
@@ -443,6 +466,13 @@ void frame() {
     if (keyboard != choice.keyboard) {
       choice.keyboard = keyboard;
       changed = true;
+      std::string chosen;
+      for (const std::string& input : binding->second.current) {
+        chosen += (chosen.empty() ? "" : ", ") + input;
+      }
+      kcds::game_client::log("KEYBINDS %s is now on %s%s", wanted.action.name.c_str(),
+                             chosen.empty() ? "no key" : chosen.c_str(),
+                             keyboard ? "" : " (its default)");
     }
     if (!choice.keyboard && !choice.controller) {
       choices.erase(wanted.action.name);

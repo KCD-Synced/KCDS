@@ -116,6 +116,12 @@ if(KCD2S_BUILD_TESTS)
     SOURCES markers/tests/objective_match_test.cpp)
   kcd2s_add_test(NAME runtime.key_places TARGET test_runtime_key_places
     SOURCES keybinds/tests/key_places_test.cpp)
+  kcd2s_add_test(NAME runtime.input_names TARGET test_runtime_input_names
+    SOURCES keybinds/tests/input_names_test.cpp)
+  kcd2s_add_test(NAME runtime.key_chords TARGET test_runtime_key_chords
+    SOURCES keybinds/tests/chords_test.cpp)
+  kcd2s_add_test(NAME runtime.wheel_pulses TARGET test_runtime_wheel_pulses
+    SOURCES input/tests/wheel_pulses_test.cpp)
   kcd2s_add_test(NAME runtime.keybind_conflicts TARGET test_runtime_keybind_conflicts
     SOURCES keybinds/tests/conflict_group_test.cpp)
   kcd2s_add_test(NAME runtime.base64 TARGET test_runtime_base64
@@ -123,6 +129,9 @@ if(KCD2S_BUILD_TESTS)
   # What the game's profile and KCDS keep of the window mode (display).
   kcd2s_add_test(NAME runtime.window_mode_memory TARGET test_runtime_window_mode_memory
     SOURCES display/tests/window_mode_memory_test.cpp display/window_mode_memory.cpp)
+  # The pointer's scale in the borderless window's menus (display).
+  kcd2s_add_test(NAME runtime.mouse_scale TARGET test_runtime_mouse_scale
+    SOURCES display/tests/mouse_scale_test.cpp)
   # The client's logs stay small on disk (logging).
   kcd2s_add_test(NAME runtime.log_files TARGET test_runtime_log_files
     SOURCES logging/tests/log_files_test.cpp logging/log_files.cpp)
@@ -230,7 +239,7 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.web_icons TARGET test_runtime_web_icons
     SOURCES web/icons/tests/icons_test.cpp web/icons/dds_picture.cpp web/icons/png_file.cpp)
   kcd2s_add_test(NAME runtime.voice_listener_place TARGET test_runtime_voice_listener_place
-    SOURCES voice/listener_place_test.cpp)
+    SOURCES voice/listener_place_test.cpp LIBS kcd2s::core)
   kcd2s_add_test(NAME runtime.hint_width_movie TARGET test_runtime_hint_width_movie
     SOURCES action_hints/hint_width_movie_test.cpp action_hints/hint_width_movie.cpp)
   kcd2s_add_test(NAME runtime.held_map_keys TARGET test_runtime_held_map_keys
@@ -747,7 +756,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            session/process_hooks.cpp session/ui_time_scale.cpp
                                            core/client_state.cpp
                                            combat/combat_relay_tick.cpp replicas/replica_tick.cpp
-                                           movement/ladders_tick.cpp camera/photo_mode_tick.cpp
+                                           movement/ladders_tick.cpp camera/photo_mode_tick.cpp camera/third_person_tick.cpp
                                            animation/animation_orders_tick.cpp
                                            pillory/pillory_tick.cpp doors/doors_tick.cpp
                                            graves/graves_tick.cpp
@@ -879,7 +888,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            display/display_install.cpp)
   # Key bindings and Controls of client resources (input); scripted game input for
   # live tests (KCDS_TEST_HOOKS only).
-  target_sources(kcd2s-game-client PRIVATE input/resource_input.cpp
+  target_sources(kcd2s-game-client PRIVATE input/resource_input.cpp input/pad_buttons.cpp
                                            input/cursor_style.cpp
                                            input/bow_input_probe.cpp
                                            input/scripted_input.cpp
@@ -1041,7 +1050,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # NoClip's free camera (noclip).
   target_sources(kcd2s-game-client PRIVATE camera/anchor_view.cpp camera/photo_mode.cpp noclip/free_camera.cpp)
   # The game's third-person camera on F5, under the server's ThirdPerson mode (camera).
-  target_sources(kcd2s-game-client PRIVATE camera/third_person.cpp)
+  target_sources(kcd2s-game-client PRIVATE camera/third_person.cpp camera/camera_setting.cpp)
   # The server's scripted camera shots (camera).
   target_sources(kcd2s-game-client PRIVATE camera/camera_shot.cpp)
   target_sources(kcd2s-game-client PRIVATE camera/view_shake.cpp)

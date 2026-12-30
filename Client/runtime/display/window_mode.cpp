@@ -10,9 +10,11 @@
 #include <string>
 
 #include "../branding/runtime_branding.hpp"
+#include "../chat/chat_overlay.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "MinHook.h"
 #include "kcd2s/sdk/value.hpp"
+#include "mouse_scale.hpp"
 #include "window_mode_memory.hpp"
 
 namespace kcds::runtime::display::window_mode {
@@ -22,10 +24,18 @@ namespace sdk = kcd2s::sdk;
 
 using GraphicsPage = std::int64_t(__fastcall*)(void* settings);
 using WriteIntAttribute = char(__fastcall*)(void* attributes, const char* name, const int* value);
+using MouseScale = void(__fastcall*)(void* mouse, float* x, float* y);
+using GetSize = int(__fastcall*)(void* renderer);
 
 GraphicsPage original_graphics_page = nullptr;
 WriteIntAttribute original_write_int_attribute = nullptr;
+MouseScale original_mouse_scale = nullptr;
+void* const* renderer_slot = nullptr;
 Logger log_line = nullptr;
+
+// The renderer's vtable entries for the size the menus are laid out in.
+constexpr std::size_t kMenuHeight = 0x248 / sizeof(void*);
+constexpr std::size_t kMenuWidth = 0x250 / sizeof(void*);
 
 constexpr const char* kWindowTypeCvar = "r_WindowType";
 // The profile attribute the game saves r_WindowType in.
@@ -161,6 +171,27 @@ char __fastcall hooked_write_int_attribute(void* attributes, const char* name, c
   return original_write_int_attribute(attributes, name, &saved);
 }
 
+int menu_size(std::size_t slot) {
+  void* renderer = renderer_slot ? *renderer_slot : nullptr;
+  return renderer ? reinterpret_cast<GetSize>((*static_cast<void***>(renderer))[slot])(renderer)
+                  : 0;
+}
+
+void __fastcall hooked_mouse_scale(void* mouse, float* x, float* y) {
+  original_mouse_scale(mouse, x, y);
+  HWND window = static_cast<HWND>(kcd2s::native_chat::window());
+  RECT client{};
+  if (!x || !y || current_window_type() != kBorderlessWindow || !window ||
+      !GetClientRect(window, &client)) {
+    return;
+  }
+  const Size menus{menu_size(kMenuWidth), menu_size(kMenuHeight)};
+  const Scale scale =
+      borderless_mouse_scale({int(client.right), int(client.bottom)}, menus, {*x, *y});
+  *x = scale.x;
+  *y = scale.y;
+}
+
 bool hook(void* target, void* detour, void** original) {
   return MH_CreateHook(target, detour, original) == MH_OK;
 }
@@ -191,6 +222,16 @@ bool install(const Natives& natives) {
   MH_EnableHook(natives.graphics_page);
   MH_EnableHook(natives.write_int_attribute);
   return true;
+}
+
+bool install_mouse_scale(const Natives& natives) {
+  if (!natives.mouse_scale || !natives.renderer) {
+    return false;
+  }
+  renderer_slot = natives.renderer;
+  return hook(natives.mouse_scale, reinterpret_cast<void*>(hooked_mouse_scale),
+              reinterpret_cast<void**>(&original_mouse_scale)) &&
+         MH_EnableHook(natives.mouse_scale) == MH_OK;
 }
 
 }  // namespace kcds::runtime::display::window_mode

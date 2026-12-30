@@ -790,8 +790,8 @@ bool Server::send_vendor_close(EntityId player, const VendorClose& close) {
   return false;
 }
 
-bool Server::send_third_person(EntityId player, std::uint8_t mode) {
-  if (mode > kThirdPersonForced) {
+bool Server::send_third_person(EntityId player, const ThirdPersonRules& rules) {
+  if (!valid_third_person(rules)) {
     return false;
   }
   for (auto& [pid, c] : clients_) {
@@ -799,7 +799,7 @@ bool Server::send_third_person(EntityId player, std::uint8_t mode) {
     if (c.viewer != player) {
       continue;
     }
-    c.conn->queue(0, encode_third_person(mode));
+    c.conn->queue(0, encode_third_person(rules));
     return true;
   }
   return false;

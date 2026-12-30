@@ -499,9 +499,9 @@ void ClientPeer::tick(double now) {
         if (decode_restricted_area_marker(msg.bytes, shown))
           restricted_area_marker_ = shown;
       } else if (control_kind(msg.bytes) == kThirdPersonTag) {
-        std::uint8_t mode = kThirdPersonAllowed;
-        if (decode_third_person(msg.bytes, mode)) {
-          third_person_ = mode;
+        ThirdPersonRules rules;
+        if (decode_third_person(msg.bytes, rules)) {
+          third_person_ = rules;
         }
       } else if (control_kind(msg.bytes) == kWorldRaycastTag) {
         WorldRayRequest ray;

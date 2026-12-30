@@ -50,6 +50,9 @@ struct Natives {
   // &input), both CryStrings taken and freed; and CryString from text.
   void* set_input = nullptr;
   void* string_from_text = nullptr;
+  // C_Keybinds' input listener, (keybinds, &event): the capture itself (hooked: takes a key with
+  // the modifiers held). Without it the screen takes single keys only.
+  void* on_input = nullptr;
 };
 
 // A category of the screen.
@@ -78,8 +81,9 @@ void show(const std::vector<Group>& groups, const std::vector<Action>& actions);
 
 // Every frame: while the screen waits for a key of a KCDS action, F16 to F24 (which the game's
 // input has no symbol for; mouse software sends them for side buttons) are read here and handed
-// to the game's own capture, as a key the game knows would be. The game's own actions never get
-// them: the game could not read them.
+// to the game's own capture, as a key the game knows would be; a controller button too, which the
+// game's capture for its keyboard column passes over. B stays the screen's cancel. The game's own
+// actions never get either: the game could not read them there.
 void capture_extra_keys();
 
 // Sets the current keyboard inputs of KCDS actions (an empty list unbinds).
