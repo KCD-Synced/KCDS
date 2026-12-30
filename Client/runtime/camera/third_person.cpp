@@ -18,6 +18,7 @@
 #include "MinHook.h"
 #include "camera_setting.hpp"
 #include "view_steps.hpp"
+#include "view_tilt.hpp"
 
 namespace kcds::runtime::camera::third_person {
 namespace {
@@ -51,10 +52,8 @@ constexpr float kDistance = 2.4f;
 constexpr float kWallGap = 0.25f;
 constexpr float kNearest = 0.3f;
 constexpr float kEaseOut = 0.06f;
-// The third-person camera's orbit: floats from here (x, y, z, w), and half the turn it may reach
-// either way from level (radians; 70 degrees).
+// The third-person camera's orbit: floats from here (x, y, z, w).
 constexpr std::size_t kCameraOrbitFloat = 4;
-constexpr float kOrbitHalfLimit = 0.61f;
 // The game's menus (C_UIApse: inventory, map, journal, ...) at services + 432, and their open state
 // machine at + 104, whose vtable slot 1 reads the step: 0 or 1 while closed
 // (character_creator/creator_stage.cpp).
@@ -192,15 +191,7 @@ void level_view(float* rotation, float forward[3]) {
   // The heading about z (forward (0, 1, 0) turned by yaw is (-sin, cos, 0)), then the pitch about
   // the view's own x.
   const float yaw = std::atan2(-forward[0] / flat, forward[1] / flat);
-  const float sy = std::sin(yaw * 0.5f);
-  const float cy = std::cos(yaw * 0.5f);
-  const float sp = std::sin(kScriptPitchRadians * 0.5f);
-  const float cp = std::cos(kScriptPitchRadians * 0.5f);
-  // (0, 0, sy, cy) · (sp, 0, 0, cp)
-  rotation[0] = cy * sp;
-  rotation[1] = sy * sp;
-  rotation[2] = sy * cp;
-  rotation[3] = cy * cp;
+  view_tilt::look(yaw, kScriptPitchRadians, rotation);
   const float ahead[3] = {0.0f, 1.0f, 0.0f};
   turned(rotation, ahead, forward);
 }
@@ -222,6 +213,7 @@ void place_camera(float* params) {
   const float side[3] = {1.0f, 0.0f, 0.0f};
   float forward[3] = {};
   float right[3] = {};
+  view_tilt::limit(params + 3);
   turned(params + 3, ahead, forward);
   if (script_animation && script_levels_pitch) {
     level_view(params + 3, forward);
@@ -284,18 +276,9 @@ std::intptr_t __fastcall hooked_view_update(void* manager, float* params) {
   return result;
 }
 
-// The game's camera turns up and down about its x axis with no limit: past straight down the world
-// was upside down, live. orbit: its quaternion x, y, z, w.
-void limit_orbit(float* orbit) {
-  const float half = std::atan2(orbit[0], orbit[3]);
-  const float limited = std::clamp(half, -kOrbitHalfLimit, kOrbitHalfLimit);
-  if (limited == half) {
-    return;
-  }
-  orbit[0] = std::sin(limited);
-  orbit[1] = 0.0f;
-  orbit[2] = 0.0f;
-  orbit[3] = std::cos(limited);
+// How far the camera's orbit (its quaternion x, y, z, w) is turned up or down about its x axis.
+float orbit_tilt(const float* orbit) {
+  return 2.0f * std::atan2(orbit[0], orbit[3]);
 }
 
 std::intptr_t __fastcall hooked_camera_input(void* camera, const void* event) {
@@ -307,8 +290,16 @@ std::intptr_t __fastcall hooked_camera_input(void* camera, const void* event) {
   if (blocked) {
     return 0;
   }
+  // The game turns the camera up and down with no limit: past straight down the world was upside
+  // down, live.
+  float* orbit = reinterpret_cast<float*>(camera) + kCameraOrbitFloat;
+  const float before = orbit_tilt(orbit);
   const std::intptr_t result = original_camera_input(camera, event);
-  limit_orbit(reinterpret_cast<float*>(camera) + kCameraOrbitFloat);
+  const float after = orbit_tilt(orbit);
+  const float kept = view_tilt::after_mouse(before, after);
+  if (kept != after) {
+    view_tilt::look(0.0f, kept, orbit);
+  }
   return result;
 }
 

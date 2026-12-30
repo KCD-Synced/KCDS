@@ -208,6 +208,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/motion_index_test.cpp)
   kcd2s_add_test(NAME runtime.view_steps TARGET test_runtime_view_steps
     SOURCES camera/tests/view_steps_test.cpp)
+  kcd2s_add_test(NAME runtime.view_tilt TARGET test_runtime_view_tilt
+    SOURCES camera/tests/view_tilt_test.cpp)
   kcd2s_add_test(NAME runtime.dice_pieces TARGET test_runtime_dice_pieces
     SOURCES dice/tests/dice_pieces_test.cpp)
   kcd2s_add_test(NAME runtime.script_pitch TARGET test_runtime_script_pitch
