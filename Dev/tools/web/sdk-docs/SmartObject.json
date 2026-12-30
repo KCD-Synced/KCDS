@@ -14,7 +14,7 @@
   },
   "members": {
     "levelPlaces": {
-      "summary": "The level's own seats, beds and work places near a point, the ones the game's people use, nearest first and at most 64: each { guid, kind, position, rotation, free }. `rotation` is how the place is turned, as a quaternion { x, y, z, w } (a seat faces its way). `guid` is the entity's level GUID as sixteen lower-case hex digits, `kind` 'seat', 'bed' or 'work' (a smith's anvil, an alchemy table, an apothecary's mortar), and `free` whether no NPC uses it now. Npc.useObject takes one, and the same place is the same object each time. Throws TypeError for a position that is not { x, y, z } and RangeError for a radius that is not more than 0 and at most 100.",
+      "summary": "The level's own seats, beds and work places near a point, nearest first and at most 64. Each place has { guid, kind, position, rotation, free }. `rotation` is how the place is turned, as a quaternion { x, y, z, w } (a seat faces its way). `guid` is the entity's level GUID as sixteen lower-case hex digits, `kind` 'seat', 'bed' or 'work', and `free` whether no NPC has claimed it. A scribe's desk (`scribingTable`) has kind 'work', like a smith's anvil, an alchemy table or an apothecary's mortar. Use `guid` to pick a particular desk. Npc.useObject takes the place itself, the same object each time. Work places do not count as player seats. Throws TypeError if the position lacks finite x and y coordinates and RangeError unless the radius is greater than 0 and at most 100.",
       "params": {
         "position": "Where to look, { x, y, z }; only x and y count.",
         "radius": "Optional: how far to look in metres, 10 by default, at most 100."

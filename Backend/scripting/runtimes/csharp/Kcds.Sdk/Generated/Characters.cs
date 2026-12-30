@@ -753,28 +753,24 @@ public partial class Npc : Kcds.Players.Entity
     public bool LookAt(object? target) => CallMember<bool>("lookAt", target);
 
     /// <summary>
-    /// Sits on a seat or lies on a bed of a SmartObject a script placed, the way the game's own people
-    /// do: it walks to where the game's own people start sitting down on that side, sits down with the
-    /// game's own animation and stays seated until stopUsingObject or another order.
-    /// npcObjectUseStarted follows when it sits, and npcObjectUseEnded when the use ends. Nearby
-    /// players see it, and so does a player who comes later. A seat takes one NPC at a time. options:
-    /// place (one of the object's seat places; the first free one by default) and side (where it comes
-    /// from, such as 'front', 'back', 'left' or 'right'; the seat's first by default). Returns false
-    /// when no seat is free, the NPC is dead, in another dimension or uses something already, or the
-    /// seat's approach point is off the map. It also takes one of the level's own seats, beds and work
-    /// places from SmartObject.levelPlaces (place 0); at a work place it works as the game's people do
-    /// there (a smith forges at his anvil) until stopUsingObject. Throws TypeError for anything but a
-    /// placed SmartObject or a level place, or one without a seat or bed, and RangeError for a place or
-    /// side it does not have. (Server only.)
+    /// Walks to a seat, bed or work place and uses it until stopUsingObject or another order. At a
+    /// scribe's desk the NPC sits down and starts writing. Each place takes one NPC at a time,
+    /// including while it walks there. npcObjectUseStarted follows when it starts using the place, and
+    /// npcObjectUseEnded when the use ends. Nearby players see it, and so does a player who comes
+    /// later. Returns false when no place is free, the NPC is dead, in another dimension or uses
+    /// something already, or the approach point is off the map. Throws TypeError for an invalid object,
+    /// an object without a usable place or non-object options, and RangeError for a place or side it
+    /// does not have. (Server only.)
     /// </summary>
-    /// <param name="object">A SmartObject from SmartObject.spawn with seats or beds, such as 'Bench/bench_2places_low'.</param>
-    /// <param name="options">{ place?, side? }.</param>
+    /// <param name="object">A SmartObject from SmartObject.spawn with seats or beds, such as 'Bench/bench_2places_low', or a place from SmartObject.levelPlaces, such as a scribe's desk.</param>
+    /// <param name="options">{ place?, side? }. A level place has only place 0. For a placed object the first free place is the default. `side` is where the NPC comes from, such as 'front', 'back', 'left' or 'right', the first available side by default.</param>
     /// <returns>boolean</returns>
     public bool UseObject(object? @object, object? options = null) => CallMember<bool>("useObject", @object, Sdk.Optional(options));
 
     /// <summary>
-    /// Stands up from the seat or bed it uses, with the game's own animation, or stops walking there.
-    /// npcObjectUseEnded follows with 'stopped'. Returns false when it uses nothing. (Server only.)
+    /// Leaves the seat, bed or work place with the game's own animation, or stops walking there. A
+    /// scribe puts the quill down before standing up. npcObjectUseEnded follows with 'stopped'. Returns
+    /// false when it uses nothing. (Server only.)
     /// </summary>
     /// <returns>boolean</returns>
     public bool StopUsingObject() => CallMember<bool>("stopUsingObject");

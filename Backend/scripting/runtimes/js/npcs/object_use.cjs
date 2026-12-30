@@ -4,10 +4,11 @@
 // game's own people do, from the game's own data (Libs/SmartObjects.xml through
 // smart_objects/use_helpers.json): it walks to where the helper's sit-down (or lie-down) fragment
 // starts on the side of the seat's approach helper (use_motion.json), plays it onto the seat, then
-// holds the seat's idle until stopUsingObject plays the stand-up. Everything it plays is Npc.playAnimation, so nearby players see it and a player who
-// comes later sees the NPC on its seat. A seat holds one NPC at a time.
+// holds the seat's idle until stopUsingObject plays the stand-up. At a scribe's desk the seated
+// NPC writes instead. Npc.playAnimation shows the current action to nearby players, including
+// those arriving later. Each place holds one NPC at a time.
 //
-//   npcObjectUseStarted(npc, object, place)          once it sits or lies
+//   npcObjectUseStarted(npc, object, place)          once it sits, lies or starts work
 //   npcObjectUseEnded(npc, object, place, reason)    'stopped' (stood up), 'blocked' (it could not
 //       walk there), 'interrupted' (another order, an animation of a script, a hit, death,
 //       removal) or 'refused' (its body lacks the fragment)
@@ -15,6 +16,14 @@
 const HELPERS = require('../smart_objects/use_helpers.json');
 const MOTION = require('../smart_objects/use_motion.json');
 const { BLUEPRINTS, worldPoint } = require('../smart_objects/smart_objects.cjs');
+
+function putDownQuill(npc, state) {
+  if (state.quill) {
+    const quill = state.quill;
+    state.quill = null;
+    npc.detachProp(quill);
+  }
+}
 
 const useState = Symbol('kcds.npcObjectUse');
 // How near the approach helper the walk ends, and how far out towards it (a share of the way) the
@@ -174,7 +183,7 @@ class ObjectUses {
     // A level place's handle by its GUID (SmartObject.levelPlaces gives the same one each time).
     this.levelPlaceHandles = new Map();
     host.on('npcIntentDone', (npc, status) => this.walked(npc, status));
-    host.on('npcAnimationEnd', (npc, fragment, reason) => this.animated(npc, reason));
+    host.on('npcAnimationEnd', (npc, fragment, reason) => this.animated(npc, fragment, reason));
     host.on('npcDeath', (npc) => this.end(npc, 'interrupted'));
     host.on('npcDestroy', (npc) => this.end(npc, 'interrupted'));
   }
@@ -353,6 +362,7 @@ class ObjectUses {
       key,
       approach,
       idle,
+      scribing: helperClass === 'scribingTable',
       start,
       seatAt,
       leave,
@@ -380,19 +390,32 @@ class ObjectUses {
     }
     if (state.phase === 'walking' || state.phase === 'sitting') {
       // Stopping on the way, or while it sits down: it ends where it is.
-      if (state.phase === 'sitting') {
+      if (state.phase === 'walking') {
+        this.host.npcs.endOrder(npc);
+      } else {
         state.phase = 'ending';
         npc.stopAnimation();
       }
       this.end(npc, 'stopped');
       return true;
     }
-    if (state.phase === 'using') {
-      state.phase = 'standing';
-      const [fragment, tags] = state.approach.up;
-      npc.playAnimation(fragment, { tags });
+    if (state.phase === 'using' && state.scribing) {
+      state.phase = 'puttingQuill';
+      putDownQuill(npc, state);
+      // A propDestroy handler can give the NPC another order.
+      if (npc[useState] === state && state.phase === 'puttingQuill') {
+        npc.playAnimation('TranscribingOut');
+      }
+    } else if (state.phase === 'using' || state.phase === 'takingQuill') {
+      this.stand(npc, state);
     }
     return true;
+  }
+
+  stand(npc, state) {
+    state.phase = 'standing';
+    const [fragment, tags] = state.approach.up;
+    npc.playAnimation(fragment, { tags });
   }
 
   // What the NPC uses now: { object, place }, or null.
@@ -425,12 +448,30 @@ class ObjectUses {
     npc.playAnimation(fragment, { tags });
   }
 
-  animated(npc, reason) {
+  animated(npc, fragment, reason) {
     const state = npc[useState];
     if (!state) {
       return;
     }
-    if (state.phase === 'sitting') {
+    if (state.scribing && state.phase !== 'walking' && state.phase !== 'ending') {
+      // Stopping replaces either the writing loop or the unfinished reach for the quill.
+      if (
+        reason === 'replaced' &&
+        ((state.phase === 'puttingQuill' && fragment === 'TranscribingLoop') ||
+          (state.phase === 'standing' && fragment === 'TranscribingIn'))
+      ) {
+        return;
+      }
+      if (reason !== 'finished') {
+        this.end(npc, reason === 'refused' ? 'refused' : 'interrupted');
+        return;
+      }
+    }
+    if (state.phase === 'puttingQuill') {
+      this.stand(npc, state);
+      return;
+    }
+    if (state.phase === 'sitting' || state.phase === 'takingQuill') {
       if (reason !== 'finished') {
         this.end(npc, reason === 'refused' ? 'refused' : 'interrupted');
         return;
@@ -439,10 +480,29 @@ class ObjectUses {
       // place is the server's: the body is put where the sit-down ends, on the seat and turned as
       // the fragment leaves it, so every game shows it seated there (it sat in the air beside a
       // bench, as far from it as the sit-down moves, 1 to 2.5 m).
-      npc.position = state.seatAt;
-      npc.rotation = state.start.end;
-      // The seat's idle, or the work's loop; a work place without one holds its start.
-      if (state.idle) {
+      if (state.phase === 'sitting') {
+        npc.position = state.seatAt;
+        npc.rotation = state.start.end;
+        // The helper seats the scribe. Writing is a separate action in that stance.
+        if (state.scribing) {
+          state.phase = 'takingQuill';
+          npc.playAnimation('TranscribingIn');
+          return;
+        }
+      }
+      if (state.scribing) {
+        try {
+          state.quill = npc.attachProp({ model: 'quill', hand: 'right' });
+        } catch (error) {
+          this.host.log?.(`Cannot attach the scribe's quill: ${error.message}`);
+        }
+        // A propSpawn handler may already have stopped the work or sent the NPC elsewhere.
+        if (npc[useState] !== state || state.phase !== 'takingQuill') {
+          putDownQuill(npc, state);
+          return;
+        }
+        npc.playAnimation('TranscribingLoop', { loop: true });
+      } else if (state.idle) {
         const [fragment, tags] = state.idle;
         npc.playAnimation(fragment, { tags, loop: true });
       }
@@ -481,7 +541,7 @@ class ObjectUses {
     if (!state || state.ordering) {
       return;
     }
-    if (state.phase === 'using') {
+    if (state.phase === 'using' || (state.scribing && state.phase !== 'walking')) {
       state.phase = 'ending';
       npc.stopAnimation();
     }
@@ -495,6 +555,7 @@ class ObjectUses {
     }
     npc[useState] = undefined;
     this.taken.delete(state.key);
+    putDownQuill(npc, state);
     this.host.emit('npcObjectUseEnded', npc, state.object, state.place, reason);
   }
 

@@ -238,7 +238,7 @@ def quoted(text):
     return re.findall(r"'([^']*)'", text)
 
 
-def plain_animation(description, fragments):
+def plain_animation(description, fragments, required_tags=None):
     """The first Animation(fragment, tags[, actors]) of a helper for one of `fragments` an NPC plays
     with nothing in its hands, unhurried: [fragment, tags joined by '+'], or None."""
     for call in re.findall(r"Animation\(([^)]*)\)", description):
@@ -253,44 +253,52 @@ def plain_animation(description, fragments):
             tag.startswith(("l_", "r_")) or tag in ("fast", "toCombat", "player") for tag in tags
         ):
             continue
-        return [fields[0], "+".join(tags)]
+        joined = "+".join(tags)
+        if required_tags is None or joined == required_tags:
+            return [fields[0], joined]
     return None
 
 
-# The work places an NPC can use, by helper class: the fragment it starts working with, the one it
-# keeps playing (None: the start holds), and the one it stops with. The game's helpers list them
-# among others (the smith's heating beside his forging), so they are named here and checked
-# against the helper's own Animation calls.
+# The work places an NPC can use, by helper class: each fragment and its tags for starting,
+# working (None: the start holds) and stopping. A helper may offer several jobs at one place.
 WORK = {
     "Blacksmith": (
-        "BlacksmithBehaviorForgingIn",
-        "BlacksmithBehaviorForgingLoop",
-        "BlacksmithBehaviorForgingOut",
+        ("BlacksmithBehaviorForgingIn", ""),
+        ("BlacksmithBehaviorForgingLoop", ""),
+        ("BlacksmithBehaviorForgingOut", ""),
     ),
-    "Armorsmith": ("ArmorsmithIn", None, "ArmorsmithOut"),
-    "AlchemyTable": ("ApothecaryAlchemyIn", None, "ApothecaryAlchemyOut"),
-    "CrushingHerbs": ("ApothecaryMortarIn", None, "ApothecaryMortarOut"),
+    "Armorsmith": (("ArmorsmithIn", ""), None, ("ArmorsmithOut", "")),
+    "AlchemyTable": (("ApothecaryAlchemyIn", ""), None, ("ApothecaryAlchemyOut", "")),
+    "CrushingHerbs": (("ApothecaryMortarIn", ""), None, ("ApothecaryMortarOut", "")),
+    "scribingTable": (
+        ("Scribe_TableSit", "sitPlaceBench"),
+        ("Scribe_TableLoop", "sitting"),
+        ("Scribe_TableStand", "sitting"),
+    ),
 }
 
 
 def work_helper(description, fragments):
     """A work place's row of use_helpers, or None when the helper lacks one of its fragments."""
     start, loop, stop = fragments
-    named = {
-        quoted(call)[0] for call in re.findall(r"Animation\(([^)]*)\)", description) if quoted(call)
-    }
-    if not all(fragment in named for fragment in (start, loop, stop) if fragment):
-        return None
+    for fragment, tags in (start, stop):
+        if not plain_animation(description, (fragment,), tags):
+            return None
+    if loop and not plain_animation(description, (loop[0],), loop[1]):
+        # A seated scribe holds the stance's idle between sitting down and standing up.
+        idles = [quoted(call) for call in re.findall(r"StanceIdle\(([^)]*)\)", description)]
+        if ["sitting", "none", *loop] not in idles:
+            return None
     return {
         "category": "Work",
-        "idle": {"none": [loop, ""]} if loop else {},
+        "idle": {"none": list(loop)} if loop else {},
         "approaches": [
             {
                 "name": "front",
                 "at": [0.0, 0.0, 0.0],
                 "turn": [0.0, 0.0, 0.0, 1.0],
-                "down": [start, ""],
-                "up": [stop, ""],
+                "down": list(start),
+                "up": list(stop),
             }
         ],
     }
@@ -309,6 +317,9 @@ def use_helpers(library, classes):
         if name in WORK:
             work = work_helper(helper.get("description", ""), WORK[name])
             if work and name not in rows:
+                if name == "scribingTable":
+                    # The level's helper faces away from the writing surface.
+                    work["approaches"][0]["turn"] = [0.0, 0.0, 1.0, 0.0]
                 rows[name] = work
             continue
         if name not in classes:
