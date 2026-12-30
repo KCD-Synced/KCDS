@@ -339,10 +339,36 @@ if(KCD2S_BUILD_TESTS)
     # The server's socket reader thread.
     kcd2s_add_test(NAME integration.udp_reader TARGET test_integration_udp_reader
                    SOURCES tests/udp_reader_test.cpp LIBS kcd2s::integration ws2_32)
+    kcd2s_add_test(NAME integration.server_lease_handshake
+                   TARGET test_integration_server_lease_handshake
+                   SOURCES tests/server_lease_handshake_test.cpp LIBS kcd2s::integration ws2_32)
+    if(KCDS_TEST_NODE_EXECUTABLE)
+      target_compile_definitions(test_integration_server_lease_handshake PRIVATE
+        KCDS_TEST_NODE_PATH="${KCDS_TEST_NODE_EXECUTABLE}"
+        KCDS_TEST_CODEC_PATH="${PROJECT_SOURCE_DIR}/Backend/scripting/runtimes/js/codec.cjs")
+    endif()
+    kcd2s_add_test(NAME integration.localhost_isolation
+                   TARGET test_integration_localhost_isolation
+                   SOURCES tests/localhost_isolation_test.cpp LIBS kcd2s::integration ws2_32)
+    kcd2s_add_test(NAME integration.live_revocation
+                   TARGET test_integration_live_revocation
+                   SOURCES tests/live_revocation_test.cpp
+                   LIBS kcd2s::integration kcd2s::masterclient ws2_32 winhttp)
   endif()
   if(NOT WIN32)
     # A message's fragments sent in one call (UDP segmentation offload) over POSIX sockets.
     kcd2s_add_test(NAME integration.udp_segments TARGET test_integration_udp_segments
                    SOURCES tests/udp_segments_test.cpp LIBS kcd2s::integration)
+    find_package(CURL REQUIRED)
+    kcd2s_add_test(NAME integration.server_lease_handshake
+                   TARGET test_integration_server_lease_handshake
+                   SOURCES tests/server_lease_handshake_test.cpp LIBS kcd2s::integration)
+    kcd2s_add_test(NAME integration.localhost_isolation
+                   TARGET test_integration_localhost_isolation
+                   SOURCES tests/localhost_isolation_test.cpp LIBS kcd2s::integration)
+    kcd2s_add_test(NAME integration.live_revocation
+                   TARGET test_integration_live_revocation
+                   SOURCES tests/live_revocation_test.cpp
+                   LIBS kcd2s::integration kcd2s::masterclient CURL::libcurl)
   endif()
 endif()

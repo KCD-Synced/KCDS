@@ -311,6 +311,9 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES props/prop_ledges_test.cpp props/prop_ledges.cpp)
   kcd2s_add_test(NAME runtime.web_key_text TARGET test_runtime_web_key_text
     SOURCES ../ui/web/tests/key_text_test.cpp LIBS user32)
+  kcd2s_add_test(NAME runtime.hardware_id TARGET test_runtime_hardware_id
+    SOURCES identity/tests/hardware_id_test.cpp identity/hardware_id.cpp identity/sha256.cpp
+    LIBS bcrypt advapi32)
 endif()
 if(WIN32)
   # Seals a zip pak into a .kcdsasset (assets).

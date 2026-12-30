@@ -42,6 +42,7 @@
 #include <system_error>
 #include <vector>
 
+#include "kcd2s/core/version.hpp"
 #include "kcd2s/platform/http_win.hpp"
 #include "kcd2s/platform/menu_session.hpp"
 #include "kcd2s/integration/script_channel.hpp"
@@ -168,10 +169,13 @@ void start_tool(bool studio) {
 }
 
 std::string master_url() {
+  if constexpr (kcd2s::core::kPinMasterStrict) {
+    return kcd2s::core::kPinnedMasterUrl;
+  }
   char text[512] = {};
   const DWORD length = GetEnvironmentVariableA("KCDS_MASTER_URL", text, sizeof(text));
   if (length == 0) {
-    return "https://master.kcdsynced.com";
+    return kcd2s::core::kPinnedMasterUrl;
   }
   if (length >= sizeof(text) || std::string(text) == "off") {
     return {};
@@ -829,6 +833,7 @@ bool follow_join(platform::MenuSession& session, bool kcd1_pass = false,
     std::string server_message;
     std::string master_refusal;
     bool master_refusal_banned = false;
+    bool master_refusal_server_banned = false;
     std::optional<local::Client::ResourceProgress> progress;
     std::optional<transport::WaitStatus> waiting;
     {
@@ -848,6 +853,7 @@ bool follow_join(platform::MenuSession& session, bool kcd1_pass = false,
       server_message = client->last_refusal_text();
       master_refusal = client->licence_refusal();
       master_refusal_banned = client->licence_refusal_banned();
+      master_refusal_server_banned = client->licence_refusal_server_banned();
       progress = client->resource_progress();
       waiting = client->wait_status();
     }
@@ -924,12 +930,19 @@ bool follow_join(platform::MenuSession& session, bool kcd1_pass = false,
           kcds::runtime::kcd1::is_level(world_level) ? JoinFailure::Kcd1Level : JoinFailure::Level;
       detail = "level " + world_level;
     } else if (!master_refusal.empty()) {
-      // The Master's central ban list refused this player, or this copy could not be
-      // proven an original one: no server admits them.
-      failure = master_refusal_banned ? JoinFailure::Banned : JoinFailure::Licence;
+      // The Master's central ban list refused this player or server, or this copy could not be
+      // proven an original one.
+      failure = master_refusal_server_banned ? JoinFailure::HostBanned
+                : master_refusal_banned      ? JoinFailure::Banned
+                                             : JoinFailure::Licence;
       server_message = master_refusal;
     } else if (refusal == transport::RefusalReason::ServerFull) {
       failure = JoinFailure::Full;
+    } else if (refusal == transport::RefusalReason::ServerBanned) {
+      failure = JoinFailure::HostBanned;
+      if (server_message.empty()) {
+        server_message = "This server is not authorized or has been banned from KCDS.";
+      }
     } else if (refusal == transport::RefusalReason::Kcd1Required && !kcd1_pass && needs_kcd1) {
       // The server has the Kingdom Come: Deliverance map: join again with a pass the Master
       // checked for that game.

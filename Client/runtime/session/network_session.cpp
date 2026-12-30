@@ -346,23 +346,25 @@ bool open_client(const std::string& address, const std::string& listing,
     // check, the player still joins with a plain pass (a server that starts them on that map
     // refuses them then, RefusalReason::Kcd1Required).
     const bool kcd1_installed = !kcds::runtime::kcd1::find_install().empty();
-    created->set_licence_provider([master = master_url(),
-                                   endpoint = server_ip + ":" + std::to_string(server_port),
-                                   listing, kcd1, kcd1_installed](std::uint64_t nonce) {
-      std::int64_t expires = 0;
-      kcds::runtime::identity::LicenceRefusal refusal;
-      const std::string binding = kcd2s::transport::licence_binding(nonce);
-      auto pass = kcds::runtime::identity::licence_pass(master, endpoint, listing, binding, log,
-                                                        &expires, &refusal, kcd1 || kcd1_installed);
-      if (pass.empty() && refusal.kcd1 && !kcd1) {
-        refusal = {};
-        pass = kcds::runtime::identity::licence_pass(master, endpoint, listing, binding, log,
-                                                     &expires, &refusal, false);
-      }
-      const auto refresh = expires > 0 ? double(expires - std::time(nullptr) - 10) : 180.0;
-      return local::Client::LicenceProof{std::move(pass), refresh, std::move(refusal.text),
-                                         refusal.banned};
-    });
+    created->set_licence_request_provider(
+        [master = master_url(), endpoint = server_ip + ":" + std::to_string(server_port), listing,
+         kcd1, kcd1_installed](const local::Client::LicenceRequest& req) {
+          std::int64_t expires = 0;
+          kcds::runtime::identity::LicenceRefusal refusal;
+          const std::string binding = kcd2s::transport::licence_binding(req.nonce);
+          auto pass = kcds::runtime::identity::licence_pass(
+              master, endpoint, listing, binding, log, &expires, &refusal, kcd1 || kcd1_installed,
+              req.server_pub_key, req.server_id);
+          if (pass.empty() && refusal.kcd1 && !kcd1) {
+            refusal = {};
+            pass = kcds::runtime::identity::licence_pass(master, endpoint, listing, binding, log,
+                                                         &expires, &refusal, false,
+                                                         req.server_pub_key, req.server_id);
+          }
+          const auto refresh = expires > 0 ? double(expires - std::time(nullptr) - 10) : 180.0;
+          return local::Client::LicenceProof{std::move(pass), refresh, std::move(refusal.text),
+                                             refusal.banned, refusal.server_banned};
+        });
     if (!password.empty()) {
       created->set_password_proof([password](std::uint64_t nonce) {
         return kcds::runtime::identity::password_proof(kcd2s::transport::licence_binding(nonce),

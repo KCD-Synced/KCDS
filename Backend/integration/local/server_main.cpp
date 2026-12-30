@@ -5,6 +5,8 @@
 #include "kcd2s/wire/packet.hpp"
 #include "maps/server_maps.hpp"
 #include "master/master_registration.hpp"
+#include "master/server_identity.hpp"
+#include "master/server_lease_client.hpp"
 #include "master/unlisted_count.hpp"
 #include "metrics/server_metrics.hpp"
 #include "tick/fixed_rate_schedule.hpp"
@@ -136,6 +138,19 @@ int main(int argc, char** argv) {
     }
     const std::string ip = settings_file::first_of(
         start.bind, environment_value("KCDS_SERVER_BIND"), from_file.bind, "127.0.0.1");
+    // Server token: required for every non-localhost server (listed AND unlisted). Never logged.
+    const std::string server_token = environment_value("KCDS_SERVER_TOKEN").value_or("");
+    const bool localhost_only = server_token.empty();
+    if (localhost_only && !kcd2s::local::master::is_strict_loopback_bind(ip)) {
+      std::cerr << "ERROR: Refusing to bind non-loopback address \"" << ip
+                << "\" without a KCDS Server Token.\n"
+                << "Every public or LAN server (listed or unlisted) requires a free Server "
+                   "Registration Token from https://kcdsynced.com/host .\n"
+                << "Add \"serverToken\" to server.json or set KCDS_SERVER_TOKEN, or bind strictly "
+                   "to 127.0.0.1 (or ::1) for localhost-only development."
+                << std::endl;
+      return 2;
+    }
     kcd2s::local::Winsock winsock;
     kcd2s::integration::WorldConfig config;
     config.map = settings_file::first_of(start.level, environment_value("KCDS_SERVER_LEVEL"),
@@ -185,6 +200,9 @@ int main(int argc, char** argv) {
       return 2;
     }
     kcd2s::local::Host host(ip.c_str(), static_cast<unsigned short>(port), config, settings);
+    if (localhost_only) {
+      host.set_loopback_only(true);
+    }
     host.set_maps(maps);
     host.start_receive_thread();
     if (maps.size() > 1) {
@@ -257,27 +275,83 @@ int main(int argc, char** argv) {
     std::vector<std::string> registration_problems;
     const auto registration = kcd2s::local::master::read_registration_settings(
         environment_value, ip, host.port(), registration_problems);
-    host.set_server_name(kcd2s::local::master::server_name(environment_value));
+    const std::string server_name = kcd2s::local::master::server_name(environment_value);
+    host.set_server_name(server_name);
     // Admission always needs the licence verifier, listed or not, localhost included.
     host.require_licence_verifier(true);
     for (const auto& problem : registration_problems)
       std::cerr << problem << std::endl;
     std::unique_ptr<kcd2s::local::master::MasterRegistration> listing;
-    if (registration.enabled) {
-      host.require_master_listing();
-      listing = std::make_unique<kcd2s::local::master::MasterRegistration>(
-          registration, config.map, int(settings.max_peers), int(kcd2s::wire::kProtocolVersion),
-          KCDS_SERVER_VERSION);
-    } else {
-      std::cout << "MASTER private, not listed (" << registration.reason << ")" << std::endl;
-    }
-    // An unlisted server still counts in the website's players online (unlisted_count.hpp).
     std::unique_ptr<kcd2s::local::master::UnlistedCount> unlisted_count;
-    if (kcd2s::local::master::reports_unlisted_count(registration, ip)) {
-      unlisted_count = std::make_unique<kcd2s::local::master::UnlistedCount>(KCDS_SERVER_VERSION);
-      std::cout << "MASTER the player count goes to the KCDS Master's players online, without "
-                   "listing"
-                << std::endl;
+    std::unique_ptr<kcd2s::local::master::ServerLeaseClient> lease_client;
+    if (localhost_only) {
+      // Strict localhost isolation: no Master/remote outbound calls.
+      std::cout << "LOCALHOST strictly isolated to loopback (" << ip
+                << "): non-loopback packets dropped, Master outbound calls disabled" << std::endl;
+    } else {
+      // Online authorized mode (both listed AND unlisted): persistent Ed25519 identity +
+      // host HWID + signed ServerLease (5m renewal, 15m TTL) + 15s live revocation poll.
+      const std::filesystem::path key_path =
+          absolute_error ? std::filesystem::path("server-identity.key")
+                         : absolute_config.parent_path() / "server-identity.key";
+      const auto identity = kcd2s::local::master::ServerIdentity::load_or_create(key_path);
+      host.set_server_identity(identity);
+      if (kcd2s::core::has_pinned_master_key() || kcd2s::core::kPinMasterStrict) {
+        host.enable_native_licence_verifier(kcd2s::core::pinned_master_keys(),
+                                            identity.public_key_b64url(), true);
+      }
+
+      kcd2s::local::master::ServerLeaseConfig lease_cfg;
+      if constexpr (kcd2s::core::kPinMasterStrict) {
+        lease_cfg.master_url = kcd2s::core::kPinnedMasterUrl;
+      } else {
+        const auto env_master = environment_value("KCDS_MASTER_URL").value_or("");
+        if (!env_master.empty() && env_master != "on" && env_master != "off") {
+          lease_cfg.master_url = env_master;
+        } else {
+          lease_cfg.master_url = kcd2s::core::kPinnedMasterUrl;
+        }
+      }
+      lease_cfg.server_token = server_token;
+      lease_cfg.identity = identity;
+      lease_cfg.host_components = kcd2s::local::master::collect_host_components();
+      lease_cfg.port = host.port();
+      lease_cfg.name = server_name;
+      lease_cfg.listed = registration.enabled;
+      lease_cfg.max_players = int(settings.max_peers);
+      lease_cfg.version = KCDS_SERVER_VERSION;
+
+      lease_client =
+          std::make_unique<kcd2s::local::master::ServerLeaseClient>(std::move(lease_cfg));
+      std::string lease_error;
+      if (!lease_client->acquire_initial_lease(lease_error)) {
+        std::cerr << "ERROR: Server authorization failed (" << lease_error
+                  << "). Check your Server Token at https://kcdsynced.com/host" << std::endl;
+        return 3;
+      }
+      const auto initial_decoded = lease_client->decoded_lease();
+      host.set_server_lease(lease_client->current_lease(),
+                            initial_decoded ? initial_decoded->server_id : std::string());
+      host.apply_revocations(lease_client->take_revocations());
+      lease_client->start();
+      std::cout << "LEASE authorized with KCDS Master (pubkey=" << identity.public_key_b64url()
+                << ")" << std::endl;
+
+      if (registration.enabled) {
+        host.require_master_listing();
+        listing = std::make_unique<kcd2s::local::master::MasterRegistration>(
+            registration, config.map, int(settings.max_peers), int(kcd2s::wire::kProtocolVersion),
+            KCDS_SERVER_VERSION);
+      } else {
+        std::cout << "MASTER private, not listed (" << registration.reason << ")" << std::endl;
+      }
+      // An unlisted server still counts in the website's players online (unlisted_count.hpp).
+      if (kcd2s::local::master::reports_unlisted_count(registration, ip)) {
+        unlisted_count = std::make_unique<kcd2s::local::master::UnlistedCount>(KCDS_SERVER_VERSION);
+        std::cout << "MASTER the player count goes to the KCDS Master's players online, without "
+                     "listing"
+                  << std::endl;
+      }
     }
     kcd2s::local::ConsoleReader console;
     // What the players are told when the server stops, and the exit code: kRestartExitCode asks
@@ -311,6 +385,31 @@ int main(int argc, char** argv) {
       }
       if (unlisted_count) {
         unlisted_count->set_players(int(host.member_count()));
+      }
+      if (lease_client) {
+        lease_client->set_players(int(host.member_count()));
+        if (auto latest_lease = lease_client->current_lease()) {
+          const auto latest_decoded = lease_client->decoded_lease();
+          host.set_server_lease(std::move(latest_lease),
+                                latest_decoded ? latest_decoded->server_id : std::string());
+        }
+        const auto revocations = lease_client->take_revocations();
+        if (!revocations.empty()) {
+          host.apply_revocations(revocations);
+        }
+        if (lease_client->is_banned() || host.is_server_banned()) {
+          const std::string reason = lease_client->ban_reason().empty()
+                                         ? host.server_ban_reason()
+                                         : lease_client->ban_reason();
+          if (!host.is_server_banned()) {
+            host.mark_server_banned(reason);
+          }
+          std::cerr << "LEASE server authorization revoked (" << lease_client->ban_error_code()
+                    << "): shutting down" << std::endl;
+          stop_reason = reason;
+          exit_code = 3;
+          running = 0;
+        }
       }
       if (metrics)
         metrics->record_tick(tick_start, kcd2s::local::clock_seconds(), slot, host);

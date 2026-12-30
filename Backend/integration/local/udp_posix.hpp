@@ -57,6 +57,9 @@ inline sockaddr_in address(const char* ip, unsigned short port) {
 inline std::uint64_t key(const sockaddr_in& a) {
   return (std::uint64_t(a.sin_addr.s_addr) << 16) | a.sin_port;
 }
+inline bool is_loopback_sockaddr(const sockaddr_in& a) {
+  return a.sin_family == AF_INET && ntohl(a.sin_addr.s_addr) == INADDR_LOOPBACK;
+}
 
 class UdpSocket {
  public:
@@ -224,10 +227,24 @@ class UdpSocket {
   const metrics::TrafficCounters& traffic() const {
     return traffic_;
   }
+  // Strict localhost isolation: explicitly drops any inbound datagram whose source address is
+  // not loopback (127.0.0.1) and refuses sending to non-loopback destinations.
+  void set_loopback_only(bool enabled) {
+    loopback_only_.store(enabled, std::memory_order_release);
+  }
+  bool loopback_only() const {
+    return loopback_only_.load(std::memory_order_acquire);
+  }
+  std::uint64_t loopback_drops() const {
+    return loopback_drops_.load(std::memory_order_relaxed);
+  }
   // Best-effort send for shutdown paths: one non-blocking sendto on the existing socket, no heap
   // allocation, no exceptions. Returns true when the OS accepted the whole datagram.
   bool try_send(const sockaddr_in& to, const Datagram& d) noexcept {
     if (fd_ < 0 || d.empty() || d.size() > 65507) {
+      return false;
+    }
+    if (loopback_only_.load(std::memory_order_acquire) && !is_loopback_sockaddr(to)) {
       return false;
     }
     const ssize_t n =
@@ -332,6 +349,11 @@ class UdpSocket {
     return send_now(to, d.data(), d.size());
   }
   bool send_now(const sockaddr_in& to, const std::uint8_t* data, std::size_t len) {
+    if (loopback_only_.load(std::memory_order_acquire) && !is_loopback_sockaddr(to)) {
+      std::lock_guard<std::mutex> lock(traffic_mutex_);
+      traffic_.record_dropped();
+      return false;
+    }
     const ssize_t n = sendto(fd_, data, len, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
     if (n < 0) {
       const int code = errno;
@@ -355,18 +377,24 @@ class UdpSocket {
   // WSAECONNRESET on Windows it ends this drain and the next call reads on.
   bool receive_now(sockaddr_in& from, Datagram& out) {
     std::uint8_t bytes[65536];
-    socklen_t len = sizeof(from);
-    const ssize_t n =
-        recvfrom(fd_, bytes, sizeof(bytes), 0, reinterpret_cast<sockaddr*>(&from), &len);
-    if (n < 0) {
-      const int e = errno;
-      if (e == EAGAIN || e == EWOULDBLOCK || e == ECONNREFUSED || e == EINTR) {
-        return false;
+    for (;;) {
+      socklen_t len = sizeof(from);
+      const ssize_t n =
+          recvfrom(fd_, bytes, sizeof(bytes), 0, reinterpret_cast<sockaddr*>(&from), &len);
+      if (n < 0) {
+        const int e = errno;
+        if (e == EAGAIN || e == EWOULDBLOCK || e == ECONNREFUSED || e == EINTR) {
+          return false;
+        }
+        throw std::runtime_error("UDP recv failed");
       }
-      throw std::runtime_error("UDP recv failed");
+      if (loopback_only_.load(std::memory_order_acquire) && !is_loopback_sockaddr(from)) {
+        loopback_drops_.fetch_add(1, std::memory_order_relaxed);
+        continue;
+      }
+      out.assign(bytes, bytes + n);
+      return true;
     }
-    out.assign(bytes, bytes + n);
-    return true;
   }
   // The next datagram: from the reader when it runs, otherwise straight from the socket.
   bool next_arrived(sockaddr_in& from, Datagram& out) {
@@ -448,6 +476,8 @@ class UdpSocket {
   }
 
   int fd_ = -1;
+  std::atomic<bool> loopback_only_{false};
+  std::atomic<std::uint64_t> loopback_drops_{0};
   // Sends come from several threads at once (Server::tick flushes its clients in parallel): the
   // traffic counters and the outbound impairment queue are shared. The queue's lock is taken
   // first when both are held. Receives and traffic() run on the host thread between ticks.

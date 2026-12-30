@@ -1,6 +1,12 @@
 #include "kcd2s/transport/handshake.hpp"
 
+#include <charconv>
+#include <cstring>
+#include <ctime>
+#include <map>
+
 #include "kcd2s/core/bits.hpp"
+#include "kcd2s/core/crypto/ed25519.hpp"
 #include "kcd2s/core/crypto/sha256.hpp"
 #include "kcd2s/core/version.hpp"
 #include "kcd2s/wire/packet.hpp"
@@ -403,6 +409,171 @@ bool hardware_text(const std::string& text) {
          text.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
+bool valid_lease_kid(std::string_view kid) {
+  if (kid.empty() || kid.size() > kMaxLeaseKidBytes) {
+    return false;
+  }
+  for (char c : kid) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '-' || c == '_';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool valid_b64url_string(std::string_view text, std::size_t max_len) {
+  if (text.empty() || text.size() > max_len) {
+    return false;
+  }
+  for (char c : text) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '-' || c == '_';
+    if (!ok) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Strict flat-object JSON parser for ServerLease payload: only top-level string and integer fields.
+struct FlatJsonField {
+  bool is_int = false;
+  std::string str;
+  std::int64_t num = 0;
+};
+
+bool parse_flat_json_object(std::string_view input,
+                            std::map<std::string, FlatJsonField>& out_fields) {
+  out_fields.clear();
+  std::size_t pos = 0;
+  auto skip_ws = [&] {
+    while (pos < input.size() &&
+           (input[pos] == ' ' || input[pos] == '\t' || input[pos] == '\r' || input[pos] == '\n')) {
+      ++pos;
+    }
+  };
+  auto parse_string = [&](std::string& value) -> bool {
+    if (pos >= input.size() || input[pos] != '"') {
+      return false;
+    }
+    ++pos;
+    value.clear();
+    while (pos < input.size()) {
+      const char c = input[pos++];
+      if (c == '"') {
+        return true;
+      }
+      if (static_cast<unsigned char>(c) < 0x20) {
+        return false;
+      }
+      if (c == '\\') {
+        if (pos >= input.size()) {
+          return false;
+        }
+        const char e = input[pos++];
+        switch (e) {
+          case '"':
+          case '\\':
+          case '/':
+            value.push_back(e);
+            break;
+          case 'b':
+            value.push_back('\b');
+            break;
+          case 'f':
+            value.push_back('\f');
+            break;
+          case 'n':
+            value.push_back('\n');
+            break;
+          case 'r':
+            value.push_back('\r');
+            break;
+          case 't':
+            value.push_back('\t');
+            break;
+          default:
+            return false;
+        }
+      } else {
+        value.push_back(c);
+      }
+    }
+    return false;
+  };
+
+  skip_ws();
+  if (pos >= input.size() || input[pos] != '{') {
+    return false;
+  }
+  ++pos;
+  skip_ws();
+  if (pos < input.size() && input[pos] == '}') {
+    ++pos;
+    skip_ws();
+    return pos == input.size();
+  }
+  while (pos < input.size()) {
+    skip_ws();
+    std::string key;
+    if (!parse_string(key)) {
+      return false;
+    }
+    skip_ws();
+    if (pos >= input.size() || input[pos] != ':') {
+      return false;
+    }
+    ++pos;
+    skip_ws();
+    if (pos >= input.size()) {
+      return false;
+    }
+    FlatJsonField field;
+    if (input[pos] == '"') {
+      field.is_int = false;
+      if (!parse_string(field.str)) {
+        return false;
+      }
+    } else if (input[pos] == '-' || (input[pos] >= '0' && input[pos] <= '9')) {
+      field.is_int = true;
+      const std::size_t start = pos;
+      if (input[pos] == '-') {
+        ++pos;
+      }
+      if (pos >= input.size() || input[pos] < '0' || input[pos] > '9') {
+        return false;
+      }
+      while (pos < input.size() && input[pos] >= '0' && input[pos] <= '9') {
+        ++pos;
+      }
+      const auto res = std::from_chars(input.data() + start, input.data() + pos, field.num);
+      if (res.ec != std::errc{} || res.ptr != input.data() + pos) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+    out_fields[std::move(key)] = std::move(field);
+    skip_ws();
+    if (pos < input.size() && input[pos] == ',') {
+      ++pos;
+      continue;
+    }
+    if (pos < input.size() && input[pos] == '}') {
+      ++pos;
+      skip_ws();
+      return pos == input.size();
+    }
+    return false;
+  }
+  return false;
+}
+
+constexpr const char* kUnauthorizedServerText =
+    "This server is not authorized or has been banned from KCDS.";
+
 }  // namespace
 
 std::vector<std::uint8_t> encode_wait_status(const WaitStatus& status) {
@@ -566,6 +737,214 @@ std::optional<JoinIdentity> decode_join_identity(const std::vector<std::uint8_t>
   return identity;
 }
 
+std::string normalize_ip_address(std::string_view ip) {
+  while (!ip.empty() && (ip.front() == ' ' || ip.front() == '\t')) {
+    ip.remove_prefix(1);
+  }
+  while (!ip.empty() && (ip.back() == ' ' || ip.back() == '\t')) {
+    ip.remove_suffix(1);
+  }
+  if (ip.size() >= 2 && ip.front() == '[' && ip.back() == ']') {
+    ip.remove_prefix(1);
+    ip.remove_suffix(1);
+  }
+  if (const auto zone = ip.find('%'); zone != std::string_view::npos) {
+    ip = ip.substr(0, zone);
+  }
+  std::string lowered;
+  lowered.reserve(ip.size());
+  for (char c : ip) {
+    lowered.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+  }
+  if (lowered.rfind("::ffff:", 0) == 0 && lowered.find('.', 7) != std::string::npos) {
+    lowered.erase(0, 7);
+  }
+  return lowered;
+}
+
+bool is_strict_loopback_ip(std::string_view ip) {
+  const std::string norm = normalize_ip_address(ip);
+  return norm == "127.0.0.1" || norm == "::1";
+}
+
+std::array<std::uint8_t, kServerHandshakeSigMessageBytes> server_handshake_sig_message(
+    std::uint64_t client_nonce, std::uint64_t server_nonce, std::uint64_t cookie) {
+  std::array<std::uint8_t, kServerHandshakeSigMessageBytes> msg{};
+  static constexpr char kTag[12] = {'k', 'c', 'd', 's', '-', 's', 'r', 'v', '-', 'h', 's', '2'};
+  std::memcpy(msg.data(), kTag, 12);
+  for (int i = 0; i < 8; ++i) {
+    msg[12 + i] = static_cast<std::uint8_t>(client_nonce >> (8 * i));
+    msg[20 + i] = static_cast<std::uint8_t>(server_nonce >> (8 * i));
+    msg[28 + i] = static_cast<std::uint8_t>(cookie >> (8 * i));
+  }
+  return msg;
+}
+
+std::array<std::uint8_t, 64> sign_server_handshake(
+    const std::array<std::uint8_t, 64>& server_secret_key, std::uint64_t client_nonce,
+    std::uint64_t server_nonce, std::uint64_t cookie) {
+  const auto msg = server_handshake_sig_message(client_nonce, server_nonce, cookie);
+  return core::crypto::ed25519_sign(server_secret_key, msg.data(), msg.size());
+}
+
+std::vector<std::uint8_t> encode_server_lease(const ServerLeaseFrame& frame) {
+  if (!valid_lease_kid(frame.lease.kid) ||
+      !valid_b64url_string(frame.lease.payload_b64, kMaxLeasePayloadBytes)) {
+    return {};
+  }
+  BitWriter w;
+  w.write_bits(kServerLease, 8);
+  w.write_bits(wire::kProtocolId, 16);
+  w.write_bits(frame.echo, 64);
+  w.write_bits(frame.lease.version, 8);
+  write_text(w, frame.lease.kid, 8);
+  write_text(w, frame.lease.payload_b64, 16);
+  std::vector<std::uint8_t> bytes = w.bytes();
+  bytes.insert(bytes.end(), frame.lease.master_sig.begin(), frame.lease.master_sig.end());
+  bytes.insert(bytes.end(), frame.server_sig.begin(), frame.server_sig.end());
+  return bytes;
+}
+
+std::optional<ServerLeaseFrame> decode_server_lease(const std::vector<std::uint8_t>& dg) {
+  if (handshake_kind(dg) != kServerLease) {
+    return std::nullopt;
+  }
+  BitReader r(dg);
+  r.read_bits(8);
+  const std::uint16_t proto = static_cast<std::uint16_t>(r.read_bits(16));
+  ServerLeaseFrame frame;
+  frame.echo = r.read_bits(64);
+  frame.lease.version = static_cast<std::uint8_t>(r.read_bits(8));
+  if (r.overrun() || proto != wire::kProtocolId ||
+      !read_text(r, frame.lease.kid, 8, kMaxLeaseKidBytes) || !valid_lease_kid(frame.lease.kid) ||
+      !read_text(r, frame.lease.payload_b64, 16, kMaxLeasePayloadBytes) ||
+      !valid_b64url_string(frame.lease.payload_b64, kMaxLeasePayloadBytes)) {
+    return std::nullopt;
+  }
+  if (r.bits_remaining() != 128u * 8u) {
+    return std::nullopt;
+  }
+  for (std::size_t i = 0; i < 64; ++i) {
+    frame.lease.master_sig[i] = static_cast<std::uint8_t>(r.read_bits(8));
+  }
+  for (std::size_t i = 0; i < 64; ++i) {
+    frame.server_sig[i] = static_cast<std::uint8_t>(r.read_bits(8));
+  }
+  if (r.overrun() || r.bits_remaining() != 0) {
+    return std::nullopt;
+  }
+  return frame;
+}
+
+bool verify_master_lease(const MasterSignedLease& lease,
+                         const std::vector<core::PinnedMasterKey>& master_keys,
+                         std::int64_t now_unix, DecodedServerLease& out, std::string& error) {
+  if (lease.version != 2 || !valid_lease_kid(lease.kid) ||
+      !valid_b64url_string(lease.payload_b64, kMaxLeasePayloadBytes)) {
+    error = "malformed server lease";
+    return false;
+  }
+  const auto pubkey = core::find_master_key(master_keys, lease.kid);
+  if (!pubkey) {
+    error = "unknown Master key id";
+    return false;
+  }
+  const std::string signing_input = "kcds-srv-lease-v2\n" + lease.payload_b64;
+  if (!core::crypto::ed25519_verify(lease.master_sig, *pubkey,
+                                    reinterpret_cast<const std::uint8_t*>(signing_input.data()),
+                                    signing_input.size())) {
+    error = "invalid Master lease signature";
+    return false;
+  }
+  const auto payload_bytes = core::crypto::base64url_decode(lease.payload_b64);
+  if (!payload_bytes) {
+    error = "malformed server lease payload";
+    return false;
+  }
+  std::map<std::string, FlatJsonField> fields;
+  const std::string_view payload_text(reinterpret_cast<const char*>(payload_bytes->data()),
+                                      payload_bytes->size());
+  if (!parse_flat_json_object(payload_text, fields)) {
+    error = "invalid server lease JSON";
+    return false;
+  }
+  auto get_str = [&](const char* name, std::string& dst) -> bool {
+    const auto it = fields.find(name);
+    if (it == fields.end() || it->second.is_int || it->second.str.empty()) {
+      return false;
+    }
+    dst = it->second.str;
+    return true;
+  };
+  auto get_int = [&](const char* name, std::int64_t& dst) -> bool {
+    const auto it = fields.find(name);
+    if (it == fields.end() || !it->second.is_int) {
+      return false;
+    }
+    dst = it->second.num;
+    return true;
+  };
+
+  std::int64_t v = 0;
+  std::int64_t port = 0;
+  DecodedServerLease decoded;
+  if (!get_int("v", v) || v != 2 || !get_str("kid", decoded.kid) || decoded.kid != lease.kid ||
+      !get_str("sid", decoded.server_id) || !get_str("spk", decoded.server_pub_key_b64) ||
+      !get_str("ip", decoded.ip) || !get_int("port", port) || port < 1 || port > 65535 ||
+      !get_str("hh", decoded.host_hash) || !get_int("iat", decoded.iat) ||
+      !get_int("exp", decoded.exp)) {
+    error = "incomplete server lease payload";
+    return false;
+  }
+  const auto spk_bytes = core::crypto::base64url_decode(decoded.server_pub_key_b64);
+  if (!spk_bytes || spk_bytes->size() != 32) {
+    error = "invalid server public key in lease";
+    return false;
+  }
+  std::memcpy(decoded.server_pub_key.data(), spk_bytes->data(), 32);
+  decoded.version = static_cast<int>(v);
+  decoded.port = static_cast<std::uint16_t>(port);
+
+  constexpr std::int64_t kClockSkewSeconds = 60;
+  constexpr std::int64_t kMaxLeaseLifetimeSeconds = 3600;
+  if (decoded.iat <= 0 || decoded.exp <= decoded.iat ||
+      decoded.exp - decoded.iat > kMaxLeaseLifetimeSeconds ||
+      decoded.iat > now_unix + kClockSkewSeconds || now_unix >= decoded.exp) {
+    error = "server lease expired";
+    return false;
+  }
+  out = std::move(decoded);
+  return true;
+}
+
+bool verify_server_lease_frame(const ServerLeaseFrame& frame, std::uint64_t client_nonce,
+                               std::uint64_t server_nonce, std::uint64_t cookie,
+                               std::string_view remote_ip, std::uint16_t remote_port,
+                               const std::vector<core::PinnedMasterKey>& master_keys,
+                               std::int64_t now_unix, DecodedServerLease& out, std::string& error) {
+  if (frame.echo != server_nonce) {
+    error = "server lease nonce mismatch";
+    return false;
+  }
+  DecodedServerLease decoded;
+  if (!verify_master_lease(frame.lease, master_keys, now_unix, decoded, error)) {
+    return false;
+  }
+  if (normalize_ip_address(decoded.ip) != normalize_ip_address(remote_ip) ||
+      decoded.port != remote_port) {
+    error = "server lease address mismatch";
+    return false;
+  }
+  const auto hs_msg = server_handshake_sig_message(client_nonce, server_nonce, cookie);
+  if (!core::crypto::ed25519_verify(frame.server_sig, decoded.server_pub_key, hs_msg.data(),
+                                    hs_msg.size())) {
+    error = "invalid server handshake signature";
+    return false;
+  }
+  out = std::move(decoded);
+  return true;
+}
+
 std::uint64_t CookieAuth::server_nonce(std::uint64_t addr, std::uint64_t client_nonce) const {
   return keyed_hash(secret_ ^ 0x5331u, addr, client_nonce);
 }
@@ -665,6 +1044,19 @@ std::optional<std::uint64_t> ConnectionGate::verified_response(
   return server_nonce;
 }
 
+std::optional<ConnectionGate::ChallengeTuple> ConnectionGate::challenge_for_request(
+    std::uint64_t addr, const std::vector<std::uint8_t>& dg) const {
+  if (dg.size() != kConnectRequestSize || handshake_kind(dg) != kConnectRequest) {
+    return std::nullopt;
+  }
+  std::uint64_t cnonce = 0;
+  if (!accept_connect_request(dg, cnonce)) {
+    return std::nullopt;
+  }
+  const std::uint64_t sn = auth_.server_nonce(addr, cnonce);
+  return ChallengeTuple{cnonce, sn, auth_.cookie(addr, sn)};
+}
+
 bool RefusalBudget::try_take(double now) {
   if (last_ >= 0.0 && now > last_) {
     tokens_ += (now - last_) * per_second_;
@@ -719,9 +1111,61 @@ std::string ClientHandshake::refusal_text() const {
   return text_.text;
 }
 
+void ClientHandshake::require_server_lease(std::string remote_ip, std::uint16_t remote_port,
+                                           std::vector<core::PinnedMasterKey> master_keys) {
+  require_lease_ = true;
+  remote_ip_ = std::move(remote_ip);
+  remote_port_ = remote_port;
+  master_keys_ = std::move(master_keys);
+}
+
+void ClientHandshake::fail_missing_server_lease(std::string_view reason) {
+  if (state_ == State::Established || state_ == State::Refused) {
+    return;
+  }
+  refusal_.reason = RefusalReason::ServerBanned;
+  refusal_.retry_after_ms = 0;
+  refusal_.echo = pending_challenge_ ? pending_challenge_->server_nonce : nonce_;
+  has_refusal_ = true;
+  text_.echo = refusal_.echo;
+  text_.text =
+      reason.empty() ? std::string(kUnauthorizedServerText) : sanitize_refusal_text(reason);
+  state_ = State::Refused;
+}
+
+bool ClientHandshake::try_complete_challenge_with_lease(std::vector<std::uint8_t>& out_reply) {
+  if (!pending_challenge_ || !pending_lease_) {
+    return false;
+  }
+  if (pending_lease_->echo != pending_challenge_->server_nonce) {
+    return false;
+  }
+  const std::int64_t now =
+      time_source_ ? time_source_() : static_cast<std::int64_t>(std::time(nullptr));
+  DecodedServerLease decoded;
+  std::string error;
+  if (!verify_server_lease_frame(*pending_lease_, nonce_, pending_challenge_->server_nonce,
+                                 pending_challenge_->cookie, remote_ip_, remote_port_, master_keys_,
+                                 now, decoded, error)) {
+    fail_missing_server_lease(kUnauthorizedServerText);
+    return false;
+  }
+  verified_lease_ = std::move(decoded);
+  server_nonce_ = pending_challenge_->server_nonce;
+  out_reply =
+      encode_challenge_response(pending_challenge_->server_nonce, pending_challenge_->cookie);
+  pending_challenge_.reset();
+  pending_lease_.reset();
+  state_ = State::AwaitingAccept;
+  return true;
+}
+
 std::vector<std::uint8_t> ClientHandshake::start() {
   state_ = State::AwaitingChallenge;
   wait_.reset();
+  pending_challenge_.reset();
+  pending_lease_.reset();
+  verified_lease_.reset();
   return encode_connect_request(nonce_);
 }
 
@@ -737,10 +1181,31 @@ bool ClientHandshake::on_datagram(const std::vector<std::uint8_t>& dg,
       const std::uint64_t ck = r.read_bits(64);
       if (r.overrun())
         return false;
+      if (require_lease_) {
+        pending_challenge_ = PendingChallenge{sn, ck};
+        return try_complete_challenge_with_lease(out_reply);
+      }
       out_reply = encode_challenge_response(sn, ck);
       server_nonce_ = sn;
       state_ = State::AwaitingAccept;
       return true;
+    }
+    case kServerLease: {
+      if (state_ != State::AwaitingChallenge) {
+        return false;
+      }
+      auto frame = decode_server_lease(dg);
+      if (!frame) {
+        if (require_lease_) {
+          fail_missing_server_lease(kUnauthorizedServerText);
+        }
+        return false;
+      }
+      if (!require_lease_) {
+        return false;
+      }
+      pending_lease_ = std::move(*frame);
+      return try_complete_challenge_with_lease(out_reply);
     }
     case kConnectAccept:
       if (state_ == State::AwaitingAccept)

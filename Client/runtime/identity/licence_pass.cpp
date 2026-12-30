@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "kcd2s/core/version.hpp"
 #include "kcd2s/platform/http_win.hpp"
 #include "kcd2s/platform/master_client.hpp"
 #include "../discord/discord_presence.hpp"
@@ -273,6 +274,19 @@ bool base64url_text(const std::string& value, std::size_t maximum, bool pass = f
   return true;
 }
 
+bool is_server_ban_error(const std::string& code) {
+  return code == "server_banned" || code == "token_revoked" || code == "operator_banned" ||
+         code == "operator_not_in_guild";
+}
+
+std::string server_ban_text(const std::string& answer) {
+  const std::string reason = decoded_text_field(answer, "reason");
+  if (!reason.empty()) {
+    return reason;
+  }
+  return "This server is not authorized or has been banned from KCDS.";
+}
+
 }  // namespace
 
 std::string steam_id() {
@@ -296,27 +310,60 @@ std::optional<bool> steam_dlc_owned(std::uint32_t app) {
 
 std::string licence_pass(const std::string& master_url, const std::string& address,
                          const std::string& listing, const std::string& binding, Logger log,
-                         std::int64_t* expires, LicenceRefusal* refusal, bool kcd1) {
+                         std::int64_t* expires, LicenceRefusal* refusal, bool kcd1,
+                         const std::string& server_pub_key, const std::string& server_id) {
   const auto unverified = [refusal](const std::string& text) {
     if (refusal) {
       refusal->banned = false;
+      refusal->server_banned = false;
       refusal->text = text;
     }
   };
-  if (master_url.empty() || binding.size() != 16) {
+  const std::string effective_master =
+      kcd2s::core::kPinMasterStrict ? std::string(kcd2s::core::kPinnedMasterUrl) : master_url;
+  if (effective_master.empty() || binding.size() != 16) {
     return {};
   }
   // The pass's audience: the server's listing, or for a server the Master does not list (a
   // private, LAN or local one) the address this game dials, which that server checks as its own
-  std::string server = listing.empty() ? listing_of(master_url, address) : listing;
+  std::string server = listing.empty() ? listing_of(effective_master, address) : listing;
   if (server.empty()) {
     server = "addr:" + address;
     log("LICENCE server is not listed on the Master: the pass names %s", server.c_str());
   }
-  const auto challenge_answer = http::request(
-      "POST", master_url + "/v1/licence/challenge",
-      "{\"server\":" + json_string(server) + ",\"binding\":" + json_string(binding) + "}",
-      kHttpTimeoutMs, 4096);
+  std::string challenge_body =
+      "{\"server\":" + json_string(server) + ",\"binding\":" + json_string(binding);
+  if (!server_pub_key.empty()) {
+    challenge_body += ",\"serverPubKey\":" + json_string(server_pub_key);
+  }
+  if (!server_id.empty()) {
+    challenge_body += ",\"serverId\":" + json_string(server_id);
+  }
+  if (!address.empty()) {
+    challenge_body += ",\"remoteAddr\":" + json_string(address);
+  }
+  challenge_body += "}";
+  const auto challenge_answer = http::request("POST", effective_master + "/v1/licence/challenge",
+                                              challenge_body, kHttpTimeoutMs, 4096);
+  if (challenge_answer.status == 403) {
+    const std::string err = text_field(challenge_answer.body, "error");
+    if (is_server_ban_error(err)) {
+      log("LICENCE Master refused challenge: server is banned/revoked (%s)", err.c_str());
+      if (refusal) {
+        refusal->server_banned = true;
+        refusal->text = server_ban_text(challenge_answer.body);
+      }
+      return {};
+    }
+    if (err == "banned") {
+      log("LICENCE Master refused challenge: player is globally banned");
+      if (refusal) {
+        refusal->banned = true;
+        refusal->text = ban_text(challenge_answer.body);
+      }
+      return {};
+    }
+  }
   const std::string challenge = text_field(challenge_answer.body, "challenge");
   if (challenge_answer.status != 200 || !challenge_answer.error.empty() || challenge.size() != 22 ||
       !base64url_text(challenge, 22)) {
@@ -372,15 +419,20 @@ std::string licence_pass(const std::string& master_url, const std::string& addre
                " while you are signed in and online, then try again.");
     return {};
   }
-  // The hashed hardware id goes with the proof for the central ban list.
-  const std::string device = hardware_id();
-  const std::string fields =
-      "{\"challenge\":" + json_string(challenge) + ",\"store\":" + json_string(store) +
-      ",\"ticket\":" + json_string(ticket) + ",\"account\":" + json_string(account);
-  std::string body = fields;
-  if (!device.empty()) {
-    body += ",\"device\":" + json_string(device);
+  // Mandatory v2 proof: salted combined hardware id + multi-component hwComponents[] on all
+  // stores (Steam, Epic, Xbox, GOG). No legacy HTTP-400 strip fallback.
+  const HardwareFingerprint& hw = hardware_fingerprint();
+  std::string body = "{\"v\":2,\"challenge\":" + json_string(challenge) +
+                     ",\"store\":" + json_string(store) + ",\"ticket\":" + json_string(ticket) +
+                     ",\"account\":" + json_string(account) +
+                     ",\"device\":" + json_string(hw.device) + ",\"hwComponents\":[";
+  for (std::size_t i = 0; i < hw.components.size(); ++i) {
+    if (i > 0) {
+      body.push_back(',');
+    }
+    body += json_string(hw.components[i]);
   }
+  body += "]";
   // Who the player's Discord app is signed in as, so the Master can put their verified Discord
   // account into the pass or ask to link it.
   const std::string discord_user = discord::user_id();
@@ -393,15 +445,17 @@ std::string licence_pass(const std::string& master_url, const std::string& addre
     body += ",\"apps\":[379430]";
   }
   body += "}";
-  auto answer = http::request("POST", master_url + "/v1/licence/proof", body, kHttpTimeoutMs, 4096);
-  // A Master from before the central ban list refuses the unknown field before it takes the
-  // challenge: the same proof again without it.
-  if (answer.status == 400 && (!device.empty() || !discord_user.empty())) {
-    log("LICENCE Master does not take the device yet; proof sent without it");
-    answer =
-        http::request("POST", master_url + "/v1/licence/proof", fields + "}", kHttpTimeoutMs, 4096);
-  }
+  const auto answer =
+      http::request("POST", effective_master + "/v1/licence/proof", body, kHttpTimeoutMs, 4096);
   const std::string pass = text_field(answer.body, "pass");
+  if (answer.status == 403 && is_server_ban_error(text_field(answer.body, "error"))) {
+    log("LICENCE Master refused proof: server is banned/revoked");
+    if (refusal) {
+      refusal->server_banned = true;
+      refusal->text = server_ban_text(answer.body);
+    }
+    return {};
+  }
   if (answer.status == 403 && text_field(answer.body, "error") == "banned") {
     log("LICENCE Master refused: this player is banned from every KCDS server");
     if (refusal) {
@@ -476,12 +530,25 @@ std::string licence_pass(const std::string& master_url, const std::string& addre
   // Kept for a Verify Discord the player may choose (a server asking for a verified Discord
   // account, discord_login.hpp); nothing is asked of them here.
   if (!discord_link.empty() && base64url_text(discord_link, 22)) {
-    remember_discord_ticket(master_url, discord_link);
+    remember_discord_ticket(effective_master, discord_link);
     log("LICENCE the Master offers a Discord link for this account");
   } else if (!discord_link.empty()) {
     log("LICENCE the Master's Discord link ticket is not one (%zu bytes)", discord_link.size());
   }
   return pass;
+}
+
+bool is_server_ban_error(const std::string& code) {
+  return code == "server_banned" || code == "token_revoked" || code == "operator_banned" ||
+         code == "operator_not_in_guild";
+}
+
+std::string server_ban_text(const std::string& answer) {
+  const std::string reason = decoded_text_field(answer, "reason");
+  if (!reason.empty()) {
+    return reason;
+  }
+  return "This server is not authorized or has been banned from KCDS.";
 }
 
 }  // namespace kcds::runtime::identity

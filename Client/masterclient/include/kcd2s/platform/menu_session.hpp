@@ -77,6 +77,7 @@ enum class JoinFailure {
   GameVersion,       // this release does not support the game's build: a game function it
                      // needs was not found
   ServerBanned,      // this server's own bans name the player (Player.ban, Bans, KCDS-Admin)
+  HostBanned,        // the target server is not authorized or has been globally banned by KCDS
   Discord,           // the server lets in only verified Discord accounts
 };
 

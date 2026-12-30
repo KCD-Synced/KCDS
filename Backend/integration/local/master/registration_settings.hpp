@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "kcd2s/core/version.hpp"
 #include "kcd2s/platform/server_browser.hpp"
 #include "kcds/launcher/server_address.hpp"
 
@@ -232,6 +233,13 @@ inline RegistrationSettings read_registration_settings(const SettingLookup& look
   }
   while (!url.empty() && url.back() == '/') {
     url.pop_back();
+  }
+  if constexpr (core::kPinMasterStrict) {
+    if (url != core::kPinnedMasterUrl) {
+      problems.push_back("Ignoring custom KCDS_MASTER_URL in release build; using " +
+                         std::string(core::kPinnedMasterUrl));
+      url = core::kPinnedMasterUrl;
+    }
   }
   if (!detail::acceptable_master_url(url)) {
     problems.push_back("Ignoring invalid KCDS_MASTER_URL=" + url +

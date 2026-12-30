@@ -52,7 +52,9 @@
 #include "metrics/duration_histogram.hpp"
 #include "metrics/metrics_settings.hpp"
 #include "config/host_settings.hpp"
+#include "licence_verifier.hpp"
 #include "maps/server_maps.hpp"
+#include "master/server_identity.hpp"
 #include "resources/download_cache.hpp"
 #include "resources/http_files.hpp"
 #include "resources/report_cache.hpp"
@@ -443,6 +445,129 @@ class Host {
       server_.send_session_end(member.avatar, {integration::SessionEndKind::Closed, reason});
     }
   }
+  // Strict localhost isolation: drops any non-loopback UDP datagrams at the socket and ingress.
+  void set_loopback_only(bool enabled) {
+    socket_.set_loopback_only(enabled);
+  }
+  bool loopback_only() const {
+    return socket_.loopback_only();
+  }
+  std::uint64_t loopback_drops() const {
+    return socket_.loopback_drops();
+  }
+  // Configures the server's Ed25519 identity and active Master-signed ServerLease for mutual
+  // handshake (SERVER_LEASE, kind=9).
+  void set_server_identity(master::ServerIdentity identity) {
+    server_identity_ = std::move(identity);
+    if (server_identity_.valid()) {
+      licence_verifier_.set_own_server_pubkey(server_identity_.public_key_b64url(),
+                                              require_srv_binding_);
+    }
+  }
+  void set_server_lease(std::optional<transport::MasterSignedLease> lease,
+                        std::string server_id = {}) {
+    server_lease_ = std::move(lease);
+    if (!server_id.empty()) {
+      server_id_ = std::move(server_id);
+    }
+  }
+  // Enables compiled C++ JoinPass verification against pinned Master Ed25519 keys BEFORE Node IPC.
+  void enable_native_licence_verifier(std::vector<core::PinnedMasterKey> master_keys,
+                                      std::string own_server_pubkey = {},
+                                      bool require_srv = false) {
+    licence_verifier_.set_master_keys(std::move(master_keys));
+    require_srv_binding_ = require_srv;
+    if (!own_server_pubkey.empty()) {
+      licence_verifier_.set_own_server_pubkey(std::move(own_server_pubkey), require_srv);
+    } else if (server_identity_.valid()) {
+      licence_verifier_.set_own_server_pubkey(server_identity_.public_key_b64url(), require_srv);
+    }
+    native_licence_enforced_ = true;
+  }
+  void set_licence_clock(std::function<std::int64_t()> clock) {
+    licence_clock_ = std::move(clock);
+  }
+  // Marks this server globally banned/revoked: immediately refuses new handshakes with
+  // CONNECT_REFUSED(ServerBanned) and kicks all connected players.
+  void mark_server_banned(std::string reason = {}) {
+    if (reason.empty()) {
+      reason = "This server is not authorized or has been banned from KCDS.";
+    }
+    server_ban_reason_ = transport::sanitize_refusal_text(reason);
+    if (server_ban_reason_.empty()) {
+      server_ban_reason_ = "This server is not authorized or has been banned from KCDS.";
+    }
+    server_banned_.store(true, std::memory_order_release);
+    const double now = clock_seconds();
+    for (auto& [addr, member] : members_) {
+      (void)addr;
+      if (kicks_.count(member.avatar) == 0) {
+        server_.send_session_end(member.avatar,
+                                 {integration::SessionEndKind::Banned, server_ban_reason_});
+        kicks_[member.avatar] = now + 0.05;
+      }
+    }
+  }
+  bool is_server_banned() const {
+    return server_banned_.load(std::memory_order_acquire);
+  }
+  const std::string& server_ban_reason() const {
+    return server_ban_reason_;
+  }
+  // Applies live revocation items from Master (/v1/revocations or inline lease response) and
+  // immediately kicks any active player whose verified account, Discord id, or device is revoked.
+  std::size_t apply_revocations(const std::vector<RevocationItem>& items) {
+    std::size_t kicked = 0;
+    const double now = clock_seconds();
+    for (const auto& item : items) {
+      if (item.scope == "server") {
+        const bool matches =
+            (item.kind == "pubkey" && server_identity_.valid() &&
+             item.value == server_identity_.public_key_b64url()) ||
+            (item.kind == "server_id" && !server_id_.empty() && item.value == server_id_);
+        if (matches) {
+          mark_server_banned("This server has been banned or revoked by KCDS Master.");
+        }
+        continue;
+      }
+      if (item.scope != "player" || item.value.empty()) {
+        continue;
+      }
+      if (item.kind == "account") {
+        revoked_accounts_.insert(item.value);
+      } else if (item.kind == "discord") {
+        revoked_discords_.insert(item.value);
+      } else if (item.kind == "device") {
+        revoked_devices_.insert(item.value);
+      } else {
+        continue;
+      }
+      for (const auto& [addr, member] : members_) {
+        (void)addr;
+        if (kicks_.count(member.avatar) != 0) {
+          continue;
+        }
+        const std::string qualified = member.verified_store.empty()
+                                          ? std::string()
+                                          : member.verified_store + ":" + member.verified_account;
+        const bool hit =
+            (item.kind == "account" &&
+             ((!member.verified_account.empty() && item.value == member.verified_account) ||
+              (!qualified.empty() && item.value == qualified))) ||
+            (item.kind == "discord" && !member.verified_discord_id.empty() &&
+             item.value == member.verified_discord_id) ||
+            (item.kind == "device" && !member.verified_device_id.empty() &&
+             item.value == member.verified_device_id);
+        if (hit) {
+          server_.send_session_end(member.avatar, {integration::SessionEndKind::Banned,
+                                                   "You have been globally banned from KCDS."});
+          kicks_[member.avatar] = now + 0.05;
+          ++kicked;
+        }
+      }
+    }
+    return kicked;
+  }
   void tick(double now) {
     const double tick_started = clock_seconds();
     const double phase_start = phase_timing_ ? tick_started : 0.0;
@@ -451,6 +576,9 @@ class Host {
     const unsigned receive_budget = settings_.receive_budget();
     unsigned budget = 0;
     for (; budget < receive_budget && socket_.recv(from, d); ++budget) {
+      if (socket_.loopback_only() && !is_loopback_sockaddr(from)) {
+        continue;
+      }
       // Without the reader thread (a test host), voice comes this way.
       if (voice::is_voice_datagram(d.data(), d.size())) {
         voice_.offer(from.sin_addr.s_addr, from.sin_port, d.data(), d.size());
@@ -475,6 +603,22 @@ class Host {
         continue;
       }
       if (handshake) {
+        // A globally banned/revoked server refuses every new handshake immediately.
+        if (it == members_.end() && server_banned_.load(std::memory_order_acquire)) {
+          Datagram text;
+          const bool has_text =
+              !server_ban_reason_.empty() && gate_.refusal_text(k, d, server_ban_reason_, text);
+          Datagram reply;
+          if (gate_.refuse(k, d, transport::RefusalReason::ServerBanned, kRefusalRetryAfterMs,
+                           reply) &&
+              refusal_budget_.try_take(now)) {
+            if (has_text) {
+              socket_.send(from, text);
+            }
+            socket_.send(from, reply);
+          }
+          continue;
+        }
         // A client of another build is told this server's version.
         if (it == members_.end() && d[0] == transport::kConnectRequest &&
             answer_other_build(k, from, d, now))
@@ -489,9 +633,26 @@ class Host {
         if (it == members_.end() && d[0] == transport::kChallengeResponse &&
             !admission_allows(k, from, d, now))
           continue;
+        const auto lease_challenge = (it == members_.end() && d[0] == transport::kConnectRequest &&
+                                      server_identity_.valid() && server_lease_.has_value())
+                                         ? gate_.challenge_for_request(k, d)
+                                         : std::nullopt;
         Datagram reply;
-        if (gate_.on_datagram(k, d, reply))
+        if (gate_.on_datagram(k, d, reply)) {
           socket_.send(from, reply);
+          if (lease_challenge) {
+            transport::ServerLeaseFrame frame;
+            frame.echo = lease_challenge->server_nonce;
+            frame.lease = *server_lease_;
+            frame.server_sig = transport::sign_server_handshake(
+                server_identity_.secret_key(), lease_challenge->client_nonce,
+                lease_challenge->server_nonce, lease_challenge->cookie);
+            const Datagram lease_dg = transport::encode_server_lease(frame);
+            if (!lease_dg.empty()) {
+              socket_.send(from, lease_dg);
+            }
+          }
+        }
         if (gate_.admitted(k) && it == members_.end()) {
           const core::EntityId avatar = spawn_member_avatar();
           if (avatar == core::kInvalidEntity) {
@@ -515,6 +676,22 @@ class Host {
           m.peer = server_.add_client(m.frames.get(), m.avatar, settings_.interest_radius);
           m.report_slice = next_report_slice_++;
           m.session = transport::session_credentials_from_handshake(d);
+          if (const auto verified = verified_admissions_.find(k);
+              verified != verified_admissions_.end()) {
+            m.verified_store = verified->second.store;
+            m.verified_account = verified->second.account;
+            m.verified_discord_id = verified->second.discord;
+            m.verified_device_id = verified->second.device;
+            verified_admissions_.erase(verified);
+          } else {
+            const transport::JoinIdentity id = identity_of(k);
+            if (!id.steam_id.empty()) {
+              m.verified_store = "steam";
+              m.verified_account = id.steam_id;
+            }
+            m.verified_discord_id = id.discord_id;
+            m.verified_device_id = id.hardware_id;
+          }
           server_.configure_world(m.peer, config_);
           m.world_revision = config_.revision;
           server_.set_owner(m.avatar, m.peer);
@@ -855,19 +1032,91 @@ class Host {
     }
     return nullptr;
   }
+  bool is_player_revoked(const std::string& store, const std::string& account,
+                         const std::string& discord_id, const std::string& device_id) const {
+    if (!account.empty()) {
+      if (revoked_accounts_.count(account) != 0) {
+        return true;
+      }
+      if (!store.empty() && revoked_accounts_.count(store + ":" + account) != 0) {
+        return true;
+      }
+    }
+    if (!discord_id.empty() && revoked_discords_.count(discord_id) != 0) {
+      return true;
+    }
+    if (!device_id.empty() && revoked_devices_.count(device_id) != 0) {
+      return true;
+    }
+    return false;
+  }
   bool admission_allows(std::uint64_t source, const sockaddr_in& from, const Datagram& d,
                         double now) {
     if (licence_listing_pending_)
       return false;  // public registration must supply the verifier's audience first
-    if (!scripts_)
+    const bool enforce_native =
+        native_licence_enforced_ || (core::kPinMasterStrict && !socket_.loopback_only());
+    if (!scripts_ && !enforce_native)
       return !licence_listed_;  // low-level headless fixtures; the server executable latches true
-    if (!scripts_->alive())
+    if (scripts_ && !scripts_->alive())
       return false;  // a crashed verifier must never disable admission checks
     const auto verified_nonce = gate_.verified_response(source, d);
     const transport::JoinIdentity identity = identity_of(source);
     if (!verified_nonce || identity.echo != *verified_nonce)
       return false;
     discard_changed_admission(source, identity);
+
+    // Compiled C++ JoinPass verification runs BEFORE Node IPC so editing licence_gate.cjs cannot
+    // bypass Master's Ed25519 signature, binding, server pubkey binding, lifetime, or replay gate.
+    auto send_native_refusal = [&](transport::RefusalReason reason, const std::string& text_str) {
+      Datagram text;
+      const bool has_text = !text_str.empty() && gate_.refusal_text(source, d, text_str, text);
+      Datagram reply;
+      if (gate_.refuse(source, d, reason, kRefusalRetryAfterMs, reply) &&
+          refusal_budget_.try_take(now)) {
+        if (has_text) {
+          socket_.send(from, text);
+        }
+        socket_.send(from, reply);
+      }
+    };
+    if (enforce_native) {
+      auto existing = admissions_.find(source);
+      if (existing == admissions_.end()) {
+        const std::int64_t unix_now =
+            licence_clock_ ? licence_clock_() : static_cast<std::int64_t>(std::time(nullptr));
+        const LicenceCheckResult check = licence_verifier_.verify(
+            identity.licence, transport::licence_binding(*verified_nonce), unix_now);
+        if (!check.allowed || !check.pass) {
+          send_native_refusal(transport::RefusalReason::Rejected, check.reason);
+          return false;
+        }
+        VerifiedJoinPass pass = *check.pass;
+        if (pass.device.empty()) {
+          pass.device = identity.hardware_id;
+        }
+        if (is_player_revoked(pass.store, pass.account,
+                              pass.discord.empty() ? identity.discord_id : pass.discord,
+                              pass.device)) {
+          send_native_refusal(transport::RefusalReason::Banned,
+                              "You have been globally banned from KCDS.");
+          return false;
+        }
+        if (verified_admissions_.size() >= kMaxIdentities) {
+          verified_admissions_.clear();
+        }
+        verified_admissions_[source] = std::move(pass);
+        if (!scripts_) {
+          return !licence_listed_;
+        }
+      }
+    } else if (is_player_revoked("steam", identity.steam_id, identity.discord_id,
+                                 identity.hardware_id)) {
+      send_native_refusal(transport::RefusalReason::Banned,
+                          "You have been globally banned from KCDS.");
+      return false;
+    }
+
     auto pending = admissions_.find(source);
     if (pending == admissions_.end()) {
       PendingAdmission admission;
@@ -6730,6 +6979,11 @@ class Host {
     std::uint64_t reported_view_revision = 0;
     std::uint64_t reported_ownership = 0;
     core::EntityId reported_avatar{};
+    // Authoritative player identity verified at admission (used for live revocation kicks).
+    std::string verified_store;
+    std::string verified_account;
+    std::string verified_discord_id;
+    std::string verified_device_id;
   };
   using MemberIterator = std::unordered_map<std::uint64_t, Member>::iterator;
   // The connected member whose avatar `id` is, or null.
@@ -6926,6 +7180,19 @@ class Host {
   std::unordered_map<core::EntityId, double> kicks_;
   // How long a kicked player stays connected for its SESSION_END to arrive, in seconds.
   static constexpr double kKickDropDelaySeconds = 0.5;
+  master::ServerIdentity server_identity_;
+  std::optional<transport::MasterSignedLease> server_lease_;
+  std::string server_id_;
+  LicenceVerifier licence_verifier_;
+  bool native_licence_enforced_ = false;
+  bool require_srv_binding_ = false;
+  std::function<std::int64_t()> licence_clock_;
+  std::unordered_map<std::uint64_t, VerifiedJoinPass> verified_admissions_;
+  std::atomic<bool> server_banned_{false};
+  std::string server_ban_reason_;
+  std::unordered_set<std::string> revoked_accounts_;
+  std::unordered_set<std::string> revoked_discords_;
+  std::unordered_set<std::string> revoked_devices_;
 };
 class Client {
  public:
@@ -6933,6 +7200,8 @@ class Client {
       : schema_(player_schema()),
         socket_(address("0.0.0.0", 0)),
         remote_(address(ip, port)),
+        remote_ip_(ip ? ip : ""),
+        remote_port_(port),
         link_(socket_, remote_),
         frames_(&link_, transport::kDefaultMtu, transport::FragmentFraming::Verbatim),
         handshake_(client_nonce_),
@@ -6941,6 +7210,11 @@ class Client {
     frames_.set_reassembly_timeout(kClientReassemblyTimeoutTicks);
     frames_.set_max_partials(kClientMaxPartials);
     frames_.set_max_message_bytes(kClientMaxMessageBytes);
+    // Mutual handshake ServerLease verification is mandatory for every non-loopback peer;
+    // bypassed ONLY when the remote socket address is strictly loopback (127.0.0.1 / ::1).
+    if (!transport::is_strict_loopback_ip(remote_ip_)) {
+      handshake_.require_server_lease(remote_ip_, remote_port_, core::pinned_master_keys());
+    }
     pending_ = handshake_.start();
     // Kit tests only: KCDS_TEST_RECEIVE_DELAY_MS holds every datagram of the session this
     // long before the client reads it, as a network delay would; up to one second.
@@ -7063,8 +7337,10 @@ class Client {
       last_server_packet_ = now;
       if (!handshake_.established()) {
         const bool was_refused = handshake_.refused();
+        const bool was_awaiting_lease = handshake_.awaiting_server_lease();
         Datagram reply;
         if (handshake_.on_datagram(d, reply)) {
+          lease_wait_started_ = -1.0;
           prepare_disconnect_notice(reply);
           pending_ = reply;
           pacer_.progressed();
@@ -7073,15 +7349,28 @@ class Client {
             socket_.send(remote_, reply);
             pacer_.sent(now);
           }
-        } else if (handshake_.refused() && !was_refused) {
-          // Server full: back off as the server asked instead of retrying every 0.25 s.
-          refusals_received_ += 1;
-          pacer_.refused(now, handshake_.refusal().retry_after_ms);
+        } else {
+          if (handshake_.awaiting_server_lease() && !was_awaiting_lease) {
+            lease_wait_started_ = now;
+          }
+          if (handshake_.refused() && !was_refused) {
+            lease_wait_started_ = -1.0;
+            // Server full or unauthorized/banned: back off as requested instead of retrying fast.
+            refusals_received_ += 1;
+            pacer_.refused(now, handshake_.refusal().retry_after_ms);
+          }
         }
       } else if (d.size() > 1 && receive_delay_ > 0 && delayed_.size() < 4096) {
         delayed_.push_back({now + receive_delay_, std::move(d)});
       } else if (d.size() > 1 && receive_delay_ <= 0 && link_.inbox.size() < 256)
         link_.inbox.push_back(std::move(d));
+    }
+    if (!handshake_.established() && handshake_.awaiting_server_lease() &&
+        lease_wait_started_ >= 0.0 && now - lease_wait_started_ >= lease_wait_timeout_) {
+      handshake_.fail_missing_server_lease();
+      lease_wait_started_ = -1.0;
+      refusals_received_ += 1;
+      pacer_.refused(now, handshake_.refusal().retry_after_ms);
     }
     while (!delayed_.empty() && delayed_.front().first <= now && link_.inbox.size() < 256) {
       link_.inbox.push_back(std::move(delayed_.front().second));
@@ -7456,37 +7745,76 @@ class Client {
   }
   // Called on a dedicated worker once the server's challenge is known. HTTP and
   // platform waits must not block the socket/simulation tick or the game thread.
+  struct LicenceRequest {
+    std::uint64_t nonce = 0;
+    std::string server_pub_key;
+    std::string server_id;
+  };
   struct LicenceProof {
     std::string text;
     double refresh_seconds = 180;
-    // Without a pass: why, for the player: the Master's central ban list or a copy
-    // that could not be proven an original one.
+    // Without a pass: why, for the player: the Master's central ban list, a banned server, or a
+    // copy that could not be proven an original one.
     std::string refusal;
     bool banned = false;
+    bool server_banned = false;
     LicenceProof() = default;
     LicenceProof(std::string pass, double refresh = 180, std::string refused = {},
-                 bool was_banned = false)
+                 bool was_banned = false, bool was_server_banned = false)
         : text(std::move(pass)),
           refresh_seconds(refresh),
           refusal(std::move(refused)),
-          banned(was_banned) {
+          banned(was_banned),
+          server_banned(was_server_banned) {
     }
   };
   void set_licence_provider(std::function<LicenceProof(std::uint64_t)> provider) {
+    if (!provider) {
+      licence_provider_ = nullptr;
+      return;
+    }
+    licence_provider_ = [fn = std::move(provider)](const LicenceRequest& req) {
+      return fn(req.nonce);
+    };
+  }
+  void set_licence_request_provider(std::function<LicenceProof(const LicenceRequest&)> provider) {
     licence_provider_ = std::move(provider);
+  }
+  // Configures ServerLease verification explicitly (used in tests and non-release builds to test
+  // mutual lease verification over loopback sockets).
+  void configure_server_lease_verification(std::string expected_ip, std::uint16_t expected_port,
+                                           std::vector<core::PinnedMasterKey> master_keys,
+                                           std::function<std::int64_t()> clock = {}) {
+    handshake_.require_server_lease(std::move(expected_ip), expected_port, std::move(master_keys));
+    if (clock) {
+      handshake_.set_time_source(std::move(clock));
+    }
+  }
+  void set_server_lease_timeout(double seconds) {
+    lease_wait_timeout_ = seconds;
+  }
+  std::string verified_server_pubkey() const {
+    return handshake_.verified_lease() ? handshake_.verified_lease()->server_pub_key_b64
+                                       : std::string();
+  }
+  std::string verified_server_id() const {
+    return handshake_.verified_lease() ? handshake_.verified_lease()->server_id : std::string();
   }
   // The server's password: the proof for a handshake's server nonce, sent with the
   // identity; unset or empty sends none.
   void set_password_proof(std::function<std::string(std::uint64_t)> proof) {
     password_proof_ = std::move(proof);
   }
-  // Why no join pass could be had for this player, or empty: a central ban or a
+  // Why no join pass could be had for this player, or empty: a central ban, a banned server, or a
   // copy that could not be proven. No server admits them then; the join stops.
   const std::string& licence_refusal() const {
     return licence_refusal_;
   }
   bool licence_refusal_banned() const {
     return licence_refusal_banned_;
+  }
+  bool licence_refusal_server_banned() const {
+    return licence_refusal_server_banned_;
   }
   // The server's last word on this client's waiting response: its place in a full server's
   // queue, how long it waited, the resources' line and fields.
@@ -7771,6 +8099,8 @@ class Client {
   std::atomic<std::uint64_t> voice_endpoint_{0};
   UdpSocket socket_;
   sockaddr_in remote_;
+  std::string remote_ip_;
+  std::uint16_t remote_port_ = 0;
   QueueLink link_;
   // Datagrams above the safe UDP payload are split into verbatim fragments (protocol 2).
   static constexpr std::uint32_t kClientReassemblyTimeoutTicks = 60;
@@ -7783,7 +8113,7 @@ class Client {
   transport::ClientHandshake handshake_;
   transport::HandshakePacer pacer_;
   transport::JoinIdentity identity_;
-  std::function<LicenceProof(std::uint64_t)> licence_provider_;
+  std::function<LicenceProof(const LicenceRequest&)> licence_provider_;
   std::function<std::string(std::uint64_t)> password_proof_;
   std::future<LicenceProof> licence_pending_;
   std::uint64_t licence_pending_nonce_ = 0;
@@ -7792,6 +8122,9 @@ class Client {
   double licence_refresh_at_ = 0;
   std::string licence_refusal_;
   bool licence_refusal_banned_ = false;
+  bool licence_refusal_server_banned_ = false;
+  double lease_wait_started_ = -1.0;
+  double lease_wait_timeout_ = 2.0;
   bool licence_ready() {
     if (!licence_provider_ ||
         handshake_.state() != transport::ClientHandshake::State::AwaitingAccept) {
@@ -7817,6 +8150,7 @@ class Client {
       if (!pass.refusal.empty()) {
         licence_refusal_ = std::move(pass.refusal);
         licence_refusal_banned_ = pass.banned;
+        licence_refusal_server_banned_ = pass.server_banned;
       }
       if (licence_pending_nonce_ == nonce) {
         identity_.licence = std::move(pass.text);
@@ -7830,7 +8164,11 @@ class Client {
       identity_.licence.clear();
     }
     licence_pending_nonce_ = nonce;
-    licence_pending_ = std::async(std::launch::async, licence_provider_, nonce);
+    LicenceRequest req;
+    req.nonce = nonce;
+    req.server_pub_key = verified_server_pubkey();
+    req.server_id = verified_server_id();
+    licence_pending_ = std::async(std::launch::async, licence_provider_, std::move(req));
     return previous_proof;
   }
   // The JOIN_IDENTITY goes just before each CHALLENGE_RESPONSE, echoing its server nonce.

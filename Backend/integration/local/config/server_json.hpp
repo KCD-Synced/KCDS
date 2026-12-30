@@ -42,6 +42,7 @@ inline constexpr FileSetting kFileSettings[] = {
     {"tags", "KCDS_SERVER_TAGS", SettingKind::List},
     {"website", "KCDS_SERVER_WEBSITE", SettingKind::Text},
     {"master", "KCDS_MASTER_URL", SettingKind::SwitchOrText},
+    {"serverToken", "KCDS_SERVER_TOKEN", SettingKind::Text},
     {"password", "KCDS_SERVER_PASSWORD", SettingKind::Text},
     {"requireDiscord", "KCDS_REQUIRE_DISCORD", SettingKind::Switch},
     {"kcd1Map", "KCDS_KCD1_MAP", SettingKind::Switch},

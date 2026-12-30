@@ -1,8 +1,5 @@
 # Backend/voice/: the voice relay, the link to a standalone
 # voice server, and that server: kcds-voice.
-add_library(kcd2s_voice_cipher STATIC third_party/monocypher/monocypher.c)
-target_include_directories(kcd2s_voice_cipher PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-
 add_library(kcd2s_voice STATIC
   relay.cpp frame.cpp voice_server.cpp control_link.cpp voice_tenants.cpp net.cpp remote_relay.cpp
   voice_daemon.cpp)
@@ -10,7 +7,7 @@ add_library(kcd2s::voice ALIAS kcd2s_voice)
 
 target_include_directories(kcd2s_voice PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(kcd2s_voice PUBLIC kcd2s::core kcd2s::replication kcd2s::flags
-                      PRIVATE kcd2s_voice_cipher)
+                      PRIVATE kcd2s_monocypher)
 if(WIN32)
   target_link_libraries(kcd2s_voice PRIVATE ws2_32)
 endif()

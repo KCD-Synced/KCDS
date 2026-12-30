@@ -128,6 +128,53 @@ list(JOIN kcds_key_bytes "," kcds_key_list)
 target_compile_definitions(kcd2s_flags INTERFACE "KCDS_HANDSHAKE_KEY=${kcds_key_list}"
                                                  "KCDS_BUILD_FINGERPRINT=0x${kcds_fingerprint_hex}u")
 
+# Pinned official Master URL and dual Ed25519 root public keys (k1 active, k2 standby).
+# Release builds (KCDS_RELEASE_BUILD=ON) strictly pin the official Master URL and disable
+# KCDS_MASTER_URL overrides in both client and server.
+if(KCDS_RELEASE_BUILD)
+  target_compile_definitions(kcd2s_flags INTERFACE "KCDS_RELEASE_BUILD=1")
+else()
+  target_compile_definitions(kcd2s_flags INTERFACE "KCDS_RELEASE_BUILD=0")
+endif()
+target_compile_definitions(kcd2s_flags INTERFACE
+  "KCDS_PINNED_MASTER_URL=\"https://master.kcdsynced.com\"")
+
+set(KCDS_MASTER_PUBKEY_K1 "" CACHE STRING "Pinned Master Ed25519 root public key k1 (64 hex chars)")
+set(KCDS_MASTER_PUBKEY_K1_FILE "" CACHE FILEPATH "File holding pinned Master Ed25519 key k1 (64 hex chars)")
+set(KCDS_MASTER_PUBKEY_K2 "" CACHE STRING "Optional standby Master Ed25519 root public key k2 (64 hex chars)")
+set(KCDS_MASTER_PUBKEY_K2_FILE "" CACHE FILEPATH "File holding standby Master Ed25519 key k2 (64 hex chars)")
+
+function(kcds_parse_pubkey_bytes out_var label direct_val file_val env_name)
+  set(raw "${direct_val}")
+  if(raw STREQUAL "" AND NOT file_val STREQUAL "")
+    file(READ "${file_val}" raw)
+    string(STRIP "${raw}" raw)
+  elseif(raw STREQUAL "" AND DEFINED ENV{${env_name}})
+    string(STRIP "$ENV{${env_name}}" raw)
+  endif()
+  if(raw STREQUAL "")
+    set(raw "0000000000000000000000000000000000000000000000000000000000000000")
+  elseif(NOT raw MATCHES "^[0-9a-fA-F]{64}$")
+    message(FATAL_ERROR "${label} must be 64 hexadecimal characters (32-byte Ed25519 public key)")
+  endif()
+  string(TOLOWER "${raw}" raw)
+  set(bytes "")
+  foreach(idx RANGE 0 62 2)
+    string(SUBSTRING "${raw}" ${idx} 2 octet)
+    list(APPEND bytes "0x${octet}")
+  endforeach()
+  list(JOIN bytes "," joined)
+  set(${out_var} "${joined}" PARENT_SCOPE)
+endfunction()
+
+kcds_parse_pubkey_bytes(kcds_master_k1_bytes "KCDS_MASTER_PUBKEY_K1"
+  "${KCDS_MASTER_PUBKEY_K1}" "${KCDS_MASTER_PUBKEY_K1_FILE}" "KCDS_MASTER_PUBKEY_K1")
+kcds_parse_pubkey_bytes(kcds_master_k2_bytes "KCDS_MASTER_PUBKEY_K2"
+  "${KCDS_MASTER_PUBKEY_K2}" "${KCDS_MASTER_PUBKEY_K2_FILE}" "KCDS_MASTER_PUBKEY_K2")
+target_compile_definitions(kcd2s_flags INTERFACE
+  "KCDS_MASTER_PUBKEY_K1_BYTES=${kcds_master_k1_bytes}"
+  "KCDS_MASTER_PUBKEY_K2_BYTES=${kcds_master_k2_bytes}")
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------

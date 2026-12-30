@@ -486,13 +486,15 @@ class LicenceGate {
       pass === null ||
       typeof pass !== 'object' ||
       Array.isArray(pass) ||
-      pass.v !== 1 ||
+      (pass.v !== 1 && pass.v !== 2) ||
       !validKeyID(pass.kid) ||
       !STORES.includes(pass.store) ||
       !validAccount(pass.account) ||
       (pass.owner !== undefined && !validAccount(pass.owner)) ||
       (pass.discord !== undefined &&
         (typeof pass.discord !== 'string' || !/^[0-9]{1,20}$/.test(pass.discord))) ||
+      (pass.srv !== undefined &&
+        (typeof pass.srv !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(pass.srv))) ||
       (pass.apps !== undefined && !validPassApps(pass.apps)) ||
       (pass.store === 'steam' && !/^[0-9]{1,20}$/.test(pass.account)) ||
       typeof pass.nonce !== 'string' ||

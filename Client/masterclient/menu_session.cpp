@@ -77,6 +77,8 @@ const char* failure_kind(JoinFailure kind) {
       return "gameVersion";
     case JoinFailure::ServerBanned:
       return "serverBanned";
+    case JoinFailure::HostBanned:
+      return "hostBanned";
     case JoinFailure::Discord:
       return "discord";
     case JoinFailure::Internal:
@@ -118,6 +120,8 @@ const char* failure_reason(JoinFailure kind) {
              "were not found. Update the game and KCDS; the client log names what is missing.";
     case JoinFailure::ServerBanned:
       return "This server has banned you, so it does not let you in. Other servers still do.";
+    case JoinFailure::HostBanned:
+      return "This server is not authorized or has been banned from KCDS.";
     case JoinFailure::Discord:
       return "This server lets in only players who verified their Discord account. Verify yours "
              "in your browser, then join again.";
@@ -153,6 +157,8 @@ const char* failure_code(JoinFailure kind) {
       return "unsupported game version";
     case JoinFailure::ServerBanned:
       return "refused: banned by this server";
+    case JoinFailure::HostBanned:
+      return "refused: server unauthorized or banned";
     case JoinFailure::Discord:
       return "refused: Discord not verified";
     case JoinFailure::Internal:

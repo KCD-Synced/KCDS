@@ -43,11 +43,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+
+#include "kcd2s/core/version.hpp"
 
 namespace kcd2s::transport {
 
@@ -72,6 +75,7 @@ enum HandshakeKind : std::uint8_t {
   kRefusalText = 6,     // added in; peers that predate it ignore the unknown kind
   kWaitStatus = 7,      // added in; peers that predate it ignore the unknown kind
   kJoinIdentity = 8,    // added in; peers that predate it ignore the unknown kind
+  kServerLease = 9,     // Master-signed ServerLease + server Ed25519 signature over nonces
 };
 
 // Why a handshake was refused. Clients treat every reason alike (back off and retry later).
@@ -101,6 +105,8 @@ enum class RefusalReason : std::uint8_t {
   // licence pass vouches that they own that game on Steam. The client asks the Master for such a
   // pass and joins again. Clients that predate it show the text with a generic refusal.
   Kcd1Required = 8,
+  // The server is not authorized by KCDS Master or has been globally banned/revoked.
+  ServerBanned = 9,
 };
 
 // CONNECT_REFUSED wire layout, 14 bytes, LSB-first (byte-aligned fields are little-endian):
@@ -268,6 +274,81 @@ std::optional<WaitStatus> decode_wait_status(const std::vector<std::uint8_t>& dg
 std::vector<std::uint8_t> encode_join_identity(const JoinIdentity& identity);
 std::optional<JoinIdentity> decode_join_identity(const std::vector<std::uint8_t>& dg);
 
+// SERVER_LEASE, server -> client alongside CHALLENGE, LSB-first:
+//   u8 kind (9) | u16 protocolId | u64 echo (serverNonce) | u8 leaseVersion (2) |
+//   u8 kidLen | kid | u16 payloadB64Len | payloadB64 | 64B masterSig | 64B serverSig
+// `masterSig` is the Master's Ed25519 signature over "kcds-srv-lease-v2\n" + payloadB64.
+// `serverSig` is the server's Ed25519 signature over "kcds-srv-hs2" || clientNonce || serverNonce
+// || cookie (all u64 little-endian).
+inline constexpr std::size_t kMaxLeaseKidBytes = 32;
+inline constexpr std::size_t kMaxLeasePayloadBytes = 1024;
+inline constexpr std::size_t kServerHandshakeSigMessageBytes = 12 + 8 + 8 + 8;
+
+struct MasterSignedLease {
+  std::uint8_t version = 2;
+  std::string kid;
+  std::string payload_b64;
+  std::array<std::uint8_t, 64> master_sig{};
+
+  bool empty() const {
+    return kid.empty() || payload_b64.empty();
+  }
+  friend bool operator==(const MasterSignedLease& a, const MasterSignedLease& b) {
+    return a.version == b.version && a.kid == b.kid && a.payload_b64 == b.payload_b64 &&
+           a.master_sig == b.master_sig;
+  }
+};
+
+struct DecodedServerLease {
+  int version = 0;
+  std::string kid;
+  std::string server_id;
+  std::string server_pub_key_b64;
+  std::array<std::uint8_t, 32> server_pub_key{};
+  std::string ip;
+  std::uint16_t port = 0;
+  std::string host_hash;
+  std::int64_t iat = 0;
+  std::int64_t exp = 0;
+};
+
+struct ServerLeaseFrame {
+  std::uint64_t echo = 0;
+  MasterSignedLease lease;
+  std::array<std::uint8_t, 64> server_sig{};
+};
+
+// Strips brackets/zone id, lowercases, and converts IPv4-mapped IPv6 (::ffff:a.b.c.d) to a.b.c.d.
+std::string normalize_ip_address(std::string_view ip);
+// True ONLY for strict loopback ("127.0.0.1" or "::1", including "::ffff:127.0.0.1").
+bool is_strict_loopback_ip(std::string_view ip);
+
+// Exact 36-byte signing input: "kcds-srv-hs2" || clientNonce || serverNonce || cookie (LE).
+std::array<std::uint8_t, kServerHandshakeSigMessageBytes> server_handshake_sig_message(
+    std::uint64_t client_nonce, std::uint64_t server_nonce, std::uint64_t cookie);
+
+// Signs the mutual handshake binding using the server's 64-byte Ed25519 secret key.
+std::array<std::uint8_t, 64> sign_server_handshake(
+    const std::array<std::uint8_t, 64>& server_secret_key, std::uint64_t client_nonce,
+    std::uint64_t server_nonce, std::uint64_t cookie);
+
+std::vector<std::uint8_t> encode_server_lease(const ServerLeaseFrame& frame);
+std::optional<ServerLeaseFrame> decode_server_lease(const std::vector<std::uint8_t>& dg);
+
+// Verifies the Master Ed25519 signature over "kcds-srv-lease-v2\n" + payload_b64 and validates
+// the decoded JSON fields and lifetime (now_unix < exp).
+bool verify_master_lease(const MasterSignedLease& lease,
+                         const std::vector<core::PinnedMasterKey>& master_keys,
+                         std::int64_t now_unix, DecodedServerLease& out, std::string& error);
+
+// Full mutual-handshake verification: Master signature, lease lifetime, normalized IP:port match,
+// and server Ed25519 signature over (clientNonce, serverNonce, cookie).
+bool verify_server_lease_frame(const ServerLeaseFrame& frame, std::uint64_t client_nonce,
+                               std::uint64_t server_nonce, std::uint64_t cookie,
+                               std::string_view remote_ip, std::uint16_t remote_port,
+                               const std::vector<core::PinnedMasterKey>& master_keys,
+                               std::int64_t now_unix, DecodedServerLease& out, std::string& error);
+
 // Stateless keyed-cookie generator/verifier. Holds only the server secret.
 class CookieAuth {
  public:
@@ -323,6 +404,16 @@ class ConnectionGate {
   // and the JOIN_IDENTITY of that response echo). Nullopt for anything else; admits nothing.
   std::optional<std::uint64_t> verified_response(std::uint64_t addr,
                                                  const std::vector<std::uint8_t>& dg) const;
+
+  // Deterministic challenge tuple for a valid CONNECT_REQUEST from `addr` (used to sign a
+  // SERVER_LEASE frame alongside CHALLENGE without storing per-peer state).
+  struct ChallengeTuple {
+    std::uint64_t client_nonce = 0;
+    std::uint64_t server_nonce = 0;
+    std::uint64_t cookie = 0;
+  };
+  std::optional<ChallengeTuple> challenge_for_request(std::uint64_t addr,
+                                                      const std::vector<std::uint8_t>& dg) const;
 
   bool admitted(std::uint64_t addr) const {
     return admitted_.count(addr) != 0;
@@ -387,7 +478,35 @@ class ClientHandshake {
     return server_nonce_;
   }
 
+  // Enforces mutual ServerLease verification before responding to CHALLENGE. Mandatory for all
+  // non-loopback servers; bypassed only when the remote peer socket address is strictly loopback.
+  void require_server_lease(std::string remote_ip, std::uint16_t remote_port,
+                            std::vector<core::PinnedMasterKey> master_keys);
+  bool requires_server_lease() const {
+    return require_lease_;
+  }
+  bool awaiting_server_lease() const {
+    return require_lease_ && state_ == State::AwaitingChallenge && pending_challenge_.has_value();
+  }
+  // Overrides the Unix clock (seconds) used for lease expiry checks in deterministic tests.
+  void set_time_source(std::function<std::int64_t()> clock) {
+    time_source_ = std::move(clock);
+  }
+  // The verified server lease for this attempt, once verified.
+  const std::optional<DecodedServerLease>& verified_lease() const {
+    return verified_lease_;
+  }
+  // Fails the handshake with RefusalReason::ServerBanned when a non-loopback server answered
+  // CHALLENGE without supplying a valid SERVER_LEASE.
+  void fail_missing_server_lease(std::string_view reason = {});
+
  private:
+  struct PendingChallenge {
+    std::uint64_t server_nonce = 0;
+    std::uint64_t cookie = 0;
+  };
+  bool try_complete_challenge_with_lease(std::vector<std::uint8_t>& out_reply);
+
   std::uint64_t nonce_;
   std::uint64_t server_nonce_ = 0;  // from the CHALLENGE; a refused response echoes it
   State state_ = State::Idle;
@@ -395,6 +514,14 @@ class ClientHandshake {
   bool has_refusal_ = false;
   RefusalText text_;  // the last REFUSAL_TEXT accepted; it belongs to the refusal with its echo
   std::optional<WaitStatus> wait_;  // the last WAIT_STATUS of this attempt's response
+  bool require_lease_ = false;
+  std::string remote_ip_;
+  std::uint16_t remote_port_ = 0;
+  std::vector<core::PinnedMasterKey> master_keys_;
+  std::function<std::int64_t()> time_source_;
+  std::optional<PendingChallenge> pending_challenge_;
+  std::optional<ServerLeaseFrame> pending_lease_;
+  std::optional<DecodedServerLease> verified_lease_;
 };
 
 // Global token bucket for CONNECT_REFUSED replies: at most `burst` at once and `per_second` on

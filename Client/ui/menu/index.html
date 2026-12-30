@@ -3238,6 +3238,7 @@
           licence: 'This copy cannot be verified',
           gameVersion: 'Your game is of another age',
           serverBanned: 'Banished from this realm',
+          hostBanned: 'Realm barred from KCDS',
           discord: 'The gatekeeper asks for your Discord',
         };
         // A server that lets in only verified Discord accounts: VERIFY DISCORD
@@ -3441,7 +3442,10 @@
                       button('ghost', 'BACK', null, closeDialog),
                       button('primary', 'VERIFY DISCORD', null, verifyDiscord),
                     ]
-                  : locked || m.kind === 'serverBanned' || m.kind === 'banned'
+                  : locked ||
+                    m.kind === 'serverBanned' ||
+                    m.kind === 'hostBanned' ||
+                    m.kind === 'banned'
                   ? [button('ghost', 'BACK', null, closeDialog)]
                   : [
                       button('ghost', 'BACK', null, closeDialog),
