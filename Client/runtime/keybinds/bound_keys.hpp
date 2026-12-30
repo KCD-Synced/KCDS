@@ -3,6 +3,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace kcds::runtime::keybinds {
 
@@ -20,8 +21,12 @@ void sample_wheel();
 // button, a controller button, or a notch of the mouse wheel in this frame. Engine thread.
 bool input_down(const std::string& name);
 
-// Whether any input bound to the action (the player's choice, else its default) is held now.
-// Engine thread.
+// Engine thread, every frame after sample_wheel: which of the inputs bound to KCDS actions, key
+// combinations among them (chords.hpp), are pressed.
+void sample_presses(const std::vector<std::string>& bound);
+
+// Whether any input bound to the action (the player's choice, else its default) was pressed and is
+// still held, as of this frame's sample_presses. Engine thread.
 bool held(const std::string& action);
 
 }  // namespace kcds::runtime::keybinds

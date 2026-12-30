@@ -50,6 +50,9 @@ struct Natives {
   // &input), both CryStrings taken and freed; and CryString from text.
   void* set_input = nullptr;
   void* string_from_text = nullptr;
+  // C_Keybinds' input listener, (keybinds, &event): the capture itself (hooked: takes a key with
+  // the modifiers held). Without it the screen takes single keys only.
+  void* on_input = nullptr;
 };
 
 // A category of the screen.

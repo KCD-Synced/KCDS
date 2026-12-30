@@ -258,6 +258,10 @@ test("a hint on one of the resource's own Keybinds actions shows with the keys b
   });
   assert.equal(last()[0].text, '[F23] Sit');
   keybinds.receiveChoices({
+    actions: [{ name: 'kcds_a_cart__cart_seat_1', keys: ['ctrl+g'], controller: '' }],
+  });
+  assert.equal(last()[0].text, '[CTRL+G] Sit');
+  keybinds.receiveChoices({
     actions: [{ name: 'kcds_a_cart__cart_seat_1', keys: ['g'], controller: '' }],
   });
   assert.equal(last()[0].text, 'Sit');

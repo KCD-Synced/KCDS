@@ -918,7 +918,8 @@ public static class Key
 {
 
     /// <summary>
-    /// The key's label on the player's keyboard layout. (Client only.)
+    /// The key's label on the player's keyboard layout. A key combination of Keybinds, such as
+    /// 'ctrl+home', gives 'Ctrl + Home'. (Client only.)
     /// </summary>
     /// <param name="key">The key's name.</param>
     /// <returns>string</returns>
@@ -1050,8 +1051,10 @@ public static class Controls
 /// waits for a key (any but B, which cancels) is taken as one of the action's keys. The action's
 /// own controller button is the default, or what your script sets with set(). Handlers fire as for
 /// Key.bind: in a world, with the game window active and no chat or web view taking typed text. Key
-/// names are those of Key. A mouse button beyond the fifth can be chosen but fires nothing. A
-/// stopping resource's actions leave the screen. (Client only.)
+/// names are those of Key. A key can be combined with ctrl, alt and shift, written 'ctrl+home' and
+/// chosen on the screen by holding them: of the actions on one key, the combination with the most
+/// modifiers held takes the press, until the key goes up. A mouse button beyond the fifth can be
+/// chosen but fires nothing. A stopping resource's actions leave the screen. (Client only.)
 /// </summary>
 public static class Keybinds
 {
@@ -1073,7 +1076,7 @@ public static class Keybinds
     /// or going past 256 actions across all resources. (Client only.)
     /// </summary>
     /// <param name="id">Your action's id, unique in your resource.</param>
-    /// <param name="options">{ label: the name shown, required, up to 96 characters; category?: one of the game's, 'general' by default, or one of your addCategory ids; key?: the default keyboard or mouse key, by Key name; controller?: the default controller button, 'xi_a', 'xi_b', 'xi_x', 'xi_y', 'xi_dpad_up', 'xi_dpad_down', 'xi_dpad_left', 'xi_dpad_right', 'xi_shoulderl', 'xi_shoulderr', 'xi_triggerl_btn', 'xi_triggerr_btn', 'xi_thumbl', 'xi_thumbr', 'xi_start' or 'xi_back' }</param>
+    /// <param name="options">{ label: the name shown, required, up to 96 characters; category?: one of the game's, 'general' by default, or one of your addCategory ids; key?: the default keyboard or mouse key, by Key name, or a combination such as 'ctrl+home'; controller?: the default controller button, 'xi_a', 'xi_b', 'xi_x', 'xi_y', 'xi_dpad_up', 'xi_dpad_down', 'xi_dpad_left', 'xi_dpad_right', 'xi_shoulderl', 'xi_shoulderr', 'xi_triggerl_btn', 'xi_triggerr_btn', 'xi_thumbl', 'xi_thumbr', 'xi_start' or 'xi_back' }</param>
     /// <returns>boolean</returns>
     public static bool Add(object? id, object? options = null) => Sdk.Call<bool>("ui", "Keybinds", "add", id, Sdk.Optional(options));
 
@@ -1115,7 +1118,7 @@ public static class Keybinds
     /// only.)
     /// </summary>
     /// <param name="id">Your action's id.</param>
-    /// <param name="binding">{ key?: a keyboard or mouse Key name, or null; controller?: a controller button name, or null }</param>
+    /// <param name="binding">{ key?: a keyboard or mouse Key name, a combination such as 'ctrl+home', or null; controller?: a controller button name, or null }</param>
     /// <returns>boolean</returns>
     public static bool Set(object? id, object? binding = null) => Sdk.Call<bool>("ui", "Keybinds", "set", id, Sdk.Optional(binding));
 

@@ -175,6 +175,63 @@ test('the mouse wheel and a controller button chosen on the screen fire', () => 
   assert.deepEqual(calls, ['down', 'down']);
 });
 
+test('a key combination takes the press from the key alone until the key goes up', () => {
+  const { rp, input } = setup();
+  const calls = [];
+  for (const [id, key] of [
+    ['sit', 'home'],
+    ['wave', 'Shift+Ctrl+Home'],
+    ['bow', 'ctrl+home'],
+  ]) {
+    rp.add(id, { label: id, key });
+    rp.on(id, 'both', (_id, edge) => calls.push([id, edge]));
+  }
+  input.binds.push({
+    owner: 'my-rp',
+    name: 'home',
+    state: 'down',
+    handler: () => calls.push('raw'),
+  });
+  assert.equal(rp.get('wave').key, 'ctrl+shift+home');
+  input.receiveEdges({ edges: [['home', 'down']], down: ['ctrl', 'lctrl', 'home'] });
+  input.receiveEdges({ edges: [['ctrl', 'up']], down: ['home'] });
+  input.receiveEdges({ edges: [['home', 'up']], down: [] });
+  // Key.bind hears the key itself, whatever is held with it.
+  assert.deepEqual(calls, [['bow', 'down'], 'raw', ['bow', 'up']]);
+  calls.length = 0;
+  input.receiveEdges({ edges: [['home', 'down']], down: ['alt', 'home'] });
+  assert.deepEqual(calls, [['sit', 'down'], 'raw']);
+  // The binds closed while Home was held: its release was not told.
+  input.receiveEdges({ edges: [], down: [] });
+  assert.equal(input.taken.size, 0);
+});
+
+test('a combination of KCDS own action does not press a resource action on its key', () => {
+  const { rp, input, keybinds } = setup();
+  const calls = [];
+  rp.add('sit', { label: 'Sit', key: 'pageup' });
+  rp.on('sit', () => calls.push('sit'));
+  keybinds.receiveChoices({
+    actions: [
+      { name: 'kcds_voice_tier', keys: ['alt+pgup'], controller: '' },
+      { name: 'kcds_a_my_rp__sit', keys: ['pgup'], controller: '' },
+    ],
+  });
+  input.receiveEdges({ edges: [['pageup', 'down']], down: ['alt', 'pageup'] });
+  assert.deepEqual(calls, []);
+});
+
+test('combinations are checked, named for the engine and labelled', () => {
+  const { rp, input } = setup();
+  for (const key of ['ctrl+', 'home+ctrl', 'ctrl+shift', 'ctrl+xi_a', 'lctrl+home', 'a+b']) {
+    assert.throws(() => rp.add('ok', { label: 'x', key }), /combination|Unknown key/);
+  }
+  assert.equal(toEngine('ctrl+numpad7'), 'ctrl+np_7');
+  assert.equal(fromEngine('ctrl+alt+pgdn'), 'ctrl+alt+pagedown');
+  assert.equal(fromEngine('ctrl+mouse6'), null);
+  assert.equal(input.keyFacade('my-rp').getLabel('ctrl+home'), 'Ctrl + Home');
+});
+
 test('set and reset tell the game client and bind at once', () => {
   const { rp, sent, input } = setup();
   rp.add('radio', { label: 'Radio', key: 'numpad1' });

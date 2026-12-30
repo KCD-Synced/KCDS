@@ -9,6 +9,7 @@
 #include "../input/pad_buttons.hpp"
 #include "../input/resource_input.hpp"
 #include "../input/wheel_pulses.hpp"
+#include "chords.hpp"
 #include "input_names.hpp"
 #include "keybinds.hpp"
 
@@ -17,6 +18,7 @@ namespace {
 
 // Engine thread only.
 input::WheelPulses wheel;
+ChordPresses presses;
 
 bool key_held(unsigned virtual_key) {
   return virtual_key != 0 && (GetAsyncKeyState(static_cast<int>(virtual_key)) & 0x8000) != 0;
@@ -46,9 +48,13 @@ bool input_down(const std::string& name) {
   return false;
 }
 
+void sample_presses(const std::vector<std::string>& bound) {
+  presses.step(bound, input_down);
+}
+
 bool held(const std::string& action) {
   for (const std::string& name : keys_of(action)) {
-    if (input_down(name)) {
+    if (presses.pressed(name)) {
       return true;
     }
   }

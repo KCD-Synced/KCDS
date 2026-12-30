@@ -23,6 +23,7 @@
 #include "../branding/runtime_branding.hpp"
 #include "../input/resource_input.hpp"
 #include "../keybinds/bound_keys.hpp"
+#include "../keybinds/chords.hpp"
 #include "../keybinds/keybind_screen.hpp"
 #include "../npcs/npc_health.hpp"
 #include "held_map_keys.hpp"
@@ -159,6 +160,7 @@ bool control_action(const Control& control, const char* action) {
 bool script_key_down = false;
 // Each key binding action hint's keys at the last frame (engine thread).
 std::map<std::string, bool> keybind_down;
+kcds::runtime::keybinds::ChordPresses keybind_presses;
 // The hint controls' keys while the action map "player" is off (poll_player_map_keys).
 HeldMapKeys player_map_keys;
 
@@ -791,14 +793,20 @@ void poll_script_key(bool keys_open) {
 // The keys of the key binding actions' hints (the input module's last poll): a press or release
 // of any of them is the action's.
 void poll_keybind_keys() {
+  const std::vector<Shown> hints = current_hints();
+  std::vector<std::string> bound;
+  for (const Shown& entry : hints) {
+    bound.insert(bound.end(), entry.inputs.begin(), entry.inputs.end());
+  }
+  keybind_presses.step(bound, kcds::runtime::input::key_down);
   std::map<std::string, bool> now_down;
-  for (const Shown& entry : current_hints()) {
+  for (const Shown& entry : hints) {
     if (entry.inputs.empty() || entry.key.rfind(kKeybindPrefix, 0) != 0) {
       continue;
     }
     bool down = false;
     for (const std::string& input : entry.inputs) {
-      down = down || kcds::runtime::input::key_down(input);
+      down = down || keybind_presses.pressed(input);
     }
     now_down[entry.key] = now_down[entry.key] || down;
   }

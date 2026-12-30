@@ -2,7 +2,8 @@
 // server: %LOCALAPPDATA%\KCDS\keybinds\<server>.txt (KCDS's own actions: kcds.txt, for every
 // server), one line per action and device:
 //
-//   <action name> TAB keyboard TAB <input>,<input>     (empty: unbound)
+//   <action name> TAB keyboard TAB <input>,<input>     (empty: unbound; "ctrl+home":
+//                                                       a combination, chords.hpp)
 //   <action name> TAB controller TAB <input>
 //
 // An action without a line has its resource's default. The game's own profile never holds them.
