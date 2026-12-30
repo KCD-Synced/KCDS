@@ -173,6 +173,18 @@ bool same_raw_quat(const Quat& a, const Quat& b) {
          same_raw_f32(a.w, b.w);
 }
 
+bool same_quant_f32(const Quant& q, float a, float b) {
+  return core::same_quantized_float(a, b, q.min, q.max, q.bits);
+}
+
+bool same_quant_vec3(const Quant& q, const Vec3& a, const Vec3& b) {
+  return same_quant_f32(q, a.x, b.x) && same_quant_f32(q, a.y, b.y) && same_quant_f32(q, a.z, b.z);
+}
+
+bool same_quant_quat(const Quant& q, const Quat& a, const Quat& b) {
+  return core::quantize_unit_quat(a, q.bits) == core::quantize_unit_quat(b, q.bits);
+}
+
 // Reference definition: encode both values and compare the emitted bits.
 bool same_encoded_bits(const FieldDef& fd, const FieldValue& a, const FieldValue& b) {
   BitWriter first;
@@ -189,15 +201,15 @@ bool same_encoding(const FieldDef& fd, const FieldValue& a, const FieldValue& b)
   switch (fd.kind) {
     case FieldKind::F32:
       if (quantized)
-        return same_encoded_bits(fd, a, b);
+        return same_quant_f32(fd.quant, as_f32(a), as_f32(b));
       return same_raw_f32(as_f32(a), as_f32(b));
     case FieldKind::Vec3:
       if (quantized)
-        return same_encoded_bits(fd, a, b);
+        return same_quant_vec3(fd.quant, as_vec3(a), as_vec3(b));
       return same_raw_vec3(as_vec3(a), as_vec3(b));
     case FieldKind::Quat:
       if (quantized)
-        return same_encoded_bits(fd, a, b);
+        return same_quant_quat(fd.quant, as_quat(a), as_quat(b));
       return same_raw_quat(as_quat(a), as_quat(b));
     case FieldKind::I64:
       return as_i64(a) == as_i64(b);
