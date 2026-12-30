@@ -11,6 +11,7 @@
 
 #include "../branding/runtime_branding.hpp"
 #include "../chat/chat_overlay.hpp"
+#include "../core/engine_stop.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "MinHook.h"
 #include "kcd2s/sdk/value.hpp"
@@ -179,6 +180,9 @@ int menu_size(std::size_t slot) {
 
 void __fastcall hooked_mouse_scale(void* mouse, float* x, float* y) {
   original_mouse_scale(mouse, x, y);
+  if (kcds::game_client::engine_stop::adapter_stopped()) {
+    return;
+  }
   HWND window = static_cast<HWND>(kcd2s::native_chat::window());
   RECT client{};
   if (!x || !y || current_window_type() != kBorderlessWindow || !window ||
@@ -229,9 +233,15 @@ bool install_mouse_scale(const Natives& natives) {
     return false;
   }
   renderer_slot = natives.renderer;
-  return hook(natives.mouse_scale, reinterpret_cast<void*>(hooked_mouse_scale),
-              reinterpret_cast<void**>(&original_mouse_scale)) &&
-         MH_EnableHook(natives.mouse_scale) == MH_OK;
+  if (!hook(natives.mouse_scale, reinterpret_cast<void*>(hooked_mouse_scale),
+            reinterpret_cast<void**>(&original_mouse_scale))) {
+    return false;
+  }
+  if (MH_EnableHook(natives.mouse_scale) != MH_OK) {
+    MH_RemoveHook(natives.mouse_scale);
+    return false;
+  }
+  return true;
 }
 
 }  // namespace kcds::runtime::display::window_mode

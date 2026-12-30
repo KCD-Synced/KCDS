@@ -1848,6 +1848,47 @@ test('removing a placed desk during propSpawn stops the pending writing loop', a
   assert.equal(scribe.usingObject, null);
 });
 
+test('a failed moveTo that re-entrantly ends use does not clear another NPC reservation', async () => {
+  const { host, desk, scribe, second } = await scribingTable();
+  const originalMoveTo = scribe.moveTo.bind(scribe);
+  scribe.moveTo = () => {
+    host.objectUses.end(scribe, 'interrupted');
+    assert.equal(second.useObject(desk), true);
+    return false;
+  };
+  assert.equal(scribe.useObject(desk), false);
+  scribe.moveTo = originalMoveTo;
+  assert.equal(desk.free, false);
+  assert.equal(second.usingObject?.object, desk);
+  assert.equal(scribe.usingObject, null);
+});
+
+test('a pending scribe blend stops cleanly when the NPC is gone or shutdown runs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  {
+    const { host, desk, scribe, arrive, sent } = await scribingTable();
+    assert.equal(scribe.useObject(desk), true);
+    arrive(scribe);
+    scribe.position = desk.position;
+    const count = sent('npcAnimation').length;
+    host.npcs.npcs.delete(scribe.id);
+    t.mock.timers.tick(10000);
+    assert.equal(sent('npcAnimation').length, count);
+    assert.equal(sent('propSpawn').length, 0);
+  }
+  {
+    const { host, desk, scribe, arrive, sent } = await scribingTable();
+    assert.equal(scribe.useObject(desk), true);
+    arrive(scribe);
+    scribe.position = desk.position;
+    const count = sent('npcAnimation').length;
+    await host.shutdown();
+    t.mock.timers.tick(10000);
+    assert.equal(sent('npcAnimation').length, count);
+    assert.equal(sent('propSpawn').length, 0);
+  }
+});
+
 test('another order from a quill event takes precedence over writing', async () => {
   for (const event of ['propSpawn', 'propDestroy']) {
     const { host, desk, scribe, arrive, end, sent } = await scribingTable();

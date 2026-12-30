@@ -512,6 +512,8 @@ void forget_script_view() {
 void reset() {
   mode = Mode::Allowed;
   server_limits = {};
+  wheel_distance = 0.0f;
+  farthest = view_steps::kUsualFarthest;
   script_view_shown = false;
   key_was_down = false;
   held_for_screen = false;

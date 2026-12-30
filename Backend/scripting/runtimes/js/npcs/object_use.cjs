@@ -391,8 +391,12 @@ class ObjectUses {
     state.ordering = false;
     if (!walking) {
       // No walk there (the approach point is off the map): the seat stays free.
-      npc[useState] = undefined;
-      this.taken.delete(key);
+      if (npc[useState] === state) {
+        npc[useState] = undefined;
+        if (this.taken.get(key) === npc) {
+          this.taken.delete(key);
+        }
+      }
       return false;
     }
     // Cancelling a patrol can synchronously change the NPC's dimension and end this use.
@@ -441,7 +445,7 @@ class ObjectUses {
     }
     const phase = state.phase;
     state.blend = setTimeout(() => {
-      if (npc[useState] !== state || state.phase !== phase) {
+      if (!this.host.npcs.live(npc) || npc[useState] !== state || state.phase !== phase) {
         return;
       }
       const at = npc.position;
@@ -641,6 +645,16 @@ class ObjectUses {
     this.taken.delete(state.key);
     putDownQuill(npc, state);
     this.host.emit('npcObjectUseEnded', npc, state.object, state.place, reason);
+  }
+
+  stopAll() {
+    for (const npc of this.taken.values()) {
+      const state = npc[useState];
+      if (state?.blend) {
+        clearTimeout(state.blend);
+        state.blend = null;
+      }
+    }
   }
 
   // A placed object that goes ends every use of it: its NPCs stand up where they are.

@@ -6199,6 +6199,7 @@ class ResourceHost {
     for (const name of [...this.resources.keys()].reverse()) await this.stop(name);
     this.worldResources.clear();
     this.horseOwners.clear();
+    this.objectUses.stopAll();
     this.npcs.population.stop();
     this.npcs.schedules.stop();
     this.people.stop();

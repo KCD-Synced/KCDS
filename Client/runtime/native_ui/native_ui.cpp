@@ -1614,6 +1614,12 @@ bool plain_ascii(const std::string& text) {
   return true;
 }
 
+constexpr std::size_t kMaxDiskFallbackPacks = 256;
+constexpr std::uint64_t kMaxDiskFallbackBytes = 512ULL * 1024ULL * 1024ULL;
+std::mutex disk_fallback_mutex;
+std::size_t disk_fallback_packs = 0;
+std::uint64_t disk_fallback_bytes = 0;
+
 bool mount_pack(void* pak, const std::string& binding, const std::string& key,
                 std::vector<std::uint8_t> zip, std::string* opened_name = nullptr) {
   if (binding.empty()) {
@@ -1644,12 +1650,31 @@ bool mount_pack(void* pak, const std::string& binding, const std::string& key,
   }
   for (const std::string& pack :
        {key + ".pak", key + "." + std::to_string(GetCurrentProcessId()) + ".pak"}) {
-    if (plain_ascii(pack) && write_below(widen(temp), pack, zip)) {
-      std::string name = temp + "\\" + pack;
-      std::replace(name.begin(), name.end(), '/', '\\');
-      if (open(name)) {
-        return true;
+    if (!plain_ascii(pack)) {
+      continue;
+    }
+    {
+      std::lock_guard<std::mutex> lock(disk_fallback_mutex);
+      if (disk_fallback_packs >= kMaxDiskFallbackPacks ||
+          zip.size() > kMaxDiskFallbackBytes - disk_fallback_bytes) {
+        if (log_line) {
+          log_line("NATIVEUI disk pack fallback cap reached; refusing %s", pack.c_str());
+        }
+        return false;
       }
+      ++disk_fallback_packs;
+      disk_fallback_bytes += zip.size();
+    }
+    if (!write_below(widen(temp), pack, zip)) {
+      std::lock_guard<std::mutex> lock(disk_fallback_mutex);
+      --disk_fallback_packs;
+      disk_fallback_bytes -= zip.size();
+      continue;
+    }
+    std::string name = temp + "\\" + pack;
+    std::replace(name.begin(), name.end(), '/', '\\');
+    if (open(name)) {
+      return true;
     }
   }
   return false;

@@ -5213,7 +5213,8 @@ class Host {
           // Which third-person mode and limits one player's camera follows: { id, mode, wheel,
           // farthest }, mode and wheel being the wire's values and farthest metres.
           const auto within = [&e](const char* name, double most) {
-            return std::clamp(number(e, name), 0.0, most);
+            const double value = number(e, name);
+            return std::isfinite(value) ? std::clamp(value, 0.0, most) : 0.0;
           };
           integration::ThirdPersonRules rules;
           rules.mode = std::uint8_t(within("mode", 255));
