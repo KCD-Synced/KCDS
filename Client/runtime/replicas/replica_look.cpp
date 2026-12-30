@@ -10,6 +10,7 @@
 #include "../look/native_look.hpp"
 #include "../ranged/aim.hpp"
 #include "motion_capture.hpp"
+#include "replica_turn.hpp"
 
 #include <cmath>
 #include <mutex>
@@ -105,15 +106,20 @@ void apply_remote_aim(Remote& remote, const OwnerState& e, void* entity) {
   kcds::runtime::ranged::keep_replica_aim(aim, owner);
 }
 // The owner's view on its replica: the actor's view rotation (player vtable +448
-// the game's own TeleportPlayer sets it after placing the player). The replica's
-// movement controller turns the body to it and the aim pose follows its pitch.
-void apply_remote_view(void* actor, const core::Vec3& direction) {
+// the game's own TeleportPlayer sets it after placing the player). Pitch follows the owner's
+// look direction while yaw follows the authoritative body heading when supplied so the
+// movement controller never fights deferred body turns.
+void apply_remote_view(void* actor, const core::Vec3& direction, const core::Quat* body_heading) {
   const float length =
       std::sqrt(direction.x * direction.x + direction.y * direction.y + direction.z * direction.z);
   if (!actor || !(length > 0.5f) || !std::isfinite(length)) {
     return;
   }
-  const float yaw = std::atan2(-direction.x, direction.y);
+  float yaw = std::atan2(-direction.x, direction.y);
+  if (body_heading) {
+    yaw = kcds::runtime::replicas::heading_yaw_of(
+        {body_heading->x, body_heading->y, body_heading->z, body_heading->w}, yaw);
+  }
   const float pitch = std::asin(std::clamp(direction.z / length, -1.0f, 1.0f));
   const float cz = std::cos(yaw * 0.5f);
   const float sz = std::sin(yaw * 0.5f);

@@ -14,6 +14,7 @@
 #include "MinHook.h"
 #include "motion_capture.hpp"
 #include "remote.hpp"
+#include "replica_turn.hpp"
 
 #include <mutex>
 
@@ -36,12 +37,12 @@ void* __fastcall hooked_movement_request(void* animated, const NativeMovementReq
       // lock stance the replica's own combat movement asks again after the first one. Giving the
       // turn to the first request only left the replica facing away from its opponent.
       override_request = remote->motion;
-      // The turn is the one of the last replica pass. A frame the pass left this replica out of
-      // (distance, a calm body) repeats the rest of the request but not the turn: given again,
-      // the body turned twice as far, swung back the next frame and spun while its owner turned.
-      if (remote->turn_pass != 0 && remote->turn_pass != replica_passes.load()) {
-        override_request.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
-      }
+      // Player replicas (turn_pass != 0) receive their authoritative yaw through deferred entity
+      // transforms applied before the game update, never through movement-request delta turns.
+      const auto filtered = kcds::runtime::replicas::filter_movement_turn(
+          remote->turn_pass, {override_request.rotation.x, override_request.rotation.y,
+                              override_request.rotation.z, override_request.rotation.w});
+      override_request.rotation = {filtered.x, filtered.y, filtered.z, filtered.w};
       request = &override_request;
     }
   }
