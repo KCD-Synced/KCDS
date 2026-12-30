@@ -69,6 +69,9 @@
 #include "config.h"
 #endif
 
+#include <limits.h>
+#include <stddef.h>
+
 #include "arch.h"
 #include "speex/speex_echo.h"
 #include "fftwrap.h"
@@ -401,12 +404,45 @@ EXPORT SpeexEchoState *speex_echo_state_init(int frame_size, int filter_length)
 EXPORT SpeexEchoState *speex_echo_state_init_mc(int frame_size, int filter_length, int nb_mic, int nb_speakers)
 {
    int i,N,M, C, K;
-   SpeexEchoState *st = (SpeexEchoState *)speex_alloc(sizeof(SpeexEchoState));
+   SpeexEchoState *st;
+
+   /* Reject invalid dimensions and sizes that would overflow signed int or size_t arithmetic. */
+   if (frame_size <= 0 || filter_length <= 0 || nb_mic <= 0 || nb_speakers <= 0)
+      return NULL;
+   if (frame_size > INT_MAX / 2)
+      return NULL;
+   N = 2*frame_size;
+   if (filter_length > INT_MAX - (frame_size - 1))
+      return NULL;
+   M = (filter_length+frame_size-1)/frame_size;
+   if (M <= 0 || M > INT_MAX - 1)
+      return NULL;
+   C = nb_mic;
+   K = nb_speakers;
+   if (C > INT_MAX / K || C*K > INT_MAX / M || C*K*M > INT_MAX / N)
+      return NULL;
+   if ((size_t)(C*K*M*N) > ((size_t)-1) / sizeof(spx_word32_t))
+      return NULL;
+   if (K > INT_MAX / (M + 1) || K*(M + 1) > INT_MAX / N)
+      return NULL;
+   if ((size_t)(K*(M + 1)*N) > ((size_t)-1) / sizeof(spx_word16_t))
+      return NULL;
+   if (K > INT_MAX / (PLAYBACK_DELAY + 1) || K*(PLAYBACK_DELAY + 1) > INT_MAX / frame_size)
+      return NULL;
+   if ((size_t)(K*(PLAYBACK_DELAY + 1)*frame_size) > ((size_t)-1) / sizeof(spx_int16_t))
+      return NULL;
+   if (C > INT_MAX / 2 || (size_t)(2*C) > ((size_t)-1) / sizeof(spx_mem_t))
+      return NULL;
+   if ((size_t)(frame_size + 1) > ((size_t)-1) / sizeof(spx_word32_t) ||
+       (size_t)(frame_size + 1) > ((size_t)-1) / sizeof(spx_float_t))
+      return NULL;
+
+   st = (SpeexEchoState *)speex_alloc(sizeof(SpeexEchoState));
+   if (!st)
+      return NULL;
 
    st->K = nb_speakers;
    st->C = nb_mic;
-   C=st->C;
-   K=st->K;
 #ifdef DUMP_ECHO_CANCEL_DATA
    if (rFile || pFile || oFile)
       speex_fatal("Opening dump files twice");
@@ -416,9 +452,8 @@ EXPORT SpeexEchoState *speex_echo_state_init_mc(int frame_size, int filter_lengt
 #endif
 
    st->frame_size = frame_size;
-   st->window_size = 2*frame_size;
-   N = st->window_size;
-   M = st->M = (filter_length+st->frame_size-1)/frame_size;
+   st->window_size = N;
+   st->M = M;
    st->cancel_count=0;
    st->sum_adapt = 0;
    st->saturated = 0;
