@@ -84,14 +84,26 @@ test('ThirdPerson.setLimits is for every player, player.setThirdPersonLimits ove
   f.report(8);
   const camera = f.host.api.ThirdPerson;
   const [bard, guard] = [7, 8].map((id) => f.host.players.get(id));
-  assert.deepEqual(camera.limits, { maxDistance: 4, wheel: 'full' });
+  assert.deepEqual(camera.limits, { maxDistance: 4, wheel: 'full', freeMovement: 'peace' });
 
   bard.setThirdPersonLimits({ maxDistance: 10 });
-  assert.deepEqual(bard.thirdPersonLimits, { maxDistance: 10, wheel: 'full' });
+  assert.deepEqual(bard.thirdPersonLimits, {
+    maxDistance: 10,
+    wheel: 'full',
+    freeMovement: 'peace',
+  });
   camera.setLimits({ maxDistance: 3, wheel: 'distance' });
   // Their own distance stays, the wheel they were given no word on is the server's.
-  assert.deepEqual(bard.thirdPersonLimits, { maxDistance: 10, wheel: 'distance' });
-  assert.deepEqual(guard.thirdPersonLimits, { maxDistance: 3, wheel: 'distance' });
+  assert.deepEqual(bard.thirdPersonLimits, {
+    maxDistance: 10,
+    wheel: 'distance',
+    freeMovement: 'peace',
+  });
+  assert.deepEqual(guard.thirdPersonLimits, {
+    maxDistance: 3,
+    wheel: 'distance',
+    freeMovement: 'peace',
+  });
   bard.setThirdPersonLimits(null);
   bard.setThirdPersonLimits(null);
   assert.deepEqual(bard.thirdPersonLimits, camera.limits);
@@ -133,7 +145,26 @@ test('The third-person limits are checked', async (t) => {
     assert.throws(() => set({ maxDistance: NaN }), RangeError);
     assert.throws(() => set({ wheel: 'on' }), TypeError);
     assert.throws(() => set({ wheel: 'toString' }), TypeError);
+    assert.throws(() => set({ freeMovement: true }), TypeError);
+    assert.throws(() => set({ freeMovement: 'toString' }), TypeError);
   }
   assert.throws(() => camera.setLimits(null), TypeError);
   assert.deepEqual(limitOrders(f), []);
+});
+
+test("Free movement is the server's to allow, for everyone and for one player", async (t) => {
+  const f = serverFixture(t);
+  await f.host.startAll();
+  f.report(7);
+  f.report(8);
+  f.host.api.ThirdPerson.setLimits({ freeMovement: 'off' });
+  f.host.players.get(8).setThirdPersonLimits({ freeMovement: 'always' });
+  const told = f.sent
+    .filter((message) => message.op === 'thirdPerson')
+    .map(({ id, freeMovement }) => ({ id, freeMovement }));
+  assert.deepEqual(told, [
+    { id: 7, freeMovement: 0 },
+    { id: 8, freeMovement: 0 },
+    { id: 8, freeMovement: 2 },
+  ]);
 });

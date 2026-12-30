@@ -74,6 +74,12 @@ KCD2S_TEST(view_steps, neither_the_server_nor_the_player_goes_past_the_other) {
   KCD2S_CHECK_EQ(far_player.farthest, 8.0f);
 }
 
+KCD2S_TEST(view_steps, the_camera_looks_past_the_chosen_side) {
+  KCD2S_CHECK(steps::side_share(steps::Side::Right) > 0.0f);
+  KCD2S_CHECK(steps::side_share(steps::Side::Left) < 0.0f);
+  KCD2S_CHECK_EQ(steps::side_share(steps::Side::Middle), 0.0f);
+}
+
 KCD2S_TEST(view_steps, by_default_the_wheel_goes_no_farther_than_the_key) {
   const float key = steps::distance(steps::kThirdPersonSteps);
   KCD2S_CHECK_EQ(steps::after_wheel(1.0f, -100, steps::Limits{}), key);

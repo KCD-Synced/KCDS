@@ -114,13 +114,14 @@ KCD2S_TEST(cuffs, reach_the_player_client_once_per_order) {
 KCD2S_TEST(third_person, rejects_malformed_messages) {
   ThirdPersonRules read;
   for (std::uint8_t value : {std::uint8_t(0), std::uint8_t(1), std::uint8_t(2)}) {
-    const ThirdPersonRules sent{value, value, kThirdPersonMostCm};
+    const ThirdPersonRules sent{value, value, kThirdPersonMostCm, value};
     KCD2S_CHECK(decode_third_person(encode_third_person(sent), read));
-    KCD2S_CHECK(read.mode == value && read.wheel == value);
+    KCD2S_CHECK(read.mode == value && read.wheel == value && read.free_movement == value);
     KCD2S_CHECK(read.farthest_cm == kThirdPersonMostCm);
   }
   KCD2S_CHECK(!decode_third_person(encode_third_person({3, 0, 600}), read));
   KCD2S_CHECK(!decode_third_person(encode_third_person({0, 3, 600}), read));
+  KCD2S_CHECK(!decode_third_person(encode_third_person({0, 0, 600, 3}), read));
   KCD2S_CHECK(!decode_third_person(encode_third_person({0, 0, kThirdPersonLeastCm - 1}), read));
   KCD2S_CHECK(!decode_third_person(encode_third_person({0, 0, kThirdPersonMostCm + 1}), read));
   auto bytes = encode_third_person({});

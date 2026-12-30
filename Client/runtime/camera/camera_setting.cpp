@@ -14,12 +14,13 @@ namespace kcds::runtime::camera::setting {
 namespace {
 
 using view_steps::Limits;
+using view_steps::Side;
 using view_steps::Wheel;
 
 constexpr std::size_t kMaxSettingBytes = 65536;
 
 // The settings, once they were read from the file.
-std::optional<Limits> current;
+std::optional<Choices> current;
 
 std::string folder() {
   const char* base = std::getenv("LOCALAPPDATA");
@@ -41,44 +42,52 @@ float number(const std::string& text, const char* name, float fallback) {
   return at == std::string::npos ? fallback : float(std::atof(text.c_str() + at + key.size()));
 }
 
+// The value of an enumeration that runs from 0 to last, or fallback for a number that is none.
+template <class Kind>
+Kind one_of(float value, Kind last, Kind fallback) {
+  return std::isfinite(value) ? Kind(std::clamp(value, 0.0f, float(last))) : fallback;
+}
+
 Limits valid(float wheel, float farthest) {
-  const int safe_wheel = std::isfinite(wheel)
-                             ? int(std::clamp(wheel, float(Wheel::Off), float(Wheel::Full)))
-                             : int(Wheel::Full);
   const float safe_farthest =
       std::isfinite(farthest)
           ? std::clamp(farthest, view_steps::kPlayerLeastFarthest, view_steps::kMostFarthest)
           : view_steps::kMostFarthest;
-  return {Wheel(safe_wheel), safe_farthest};
+  return {one_of(wheel, Wheel::Full, Wheel::Full), safe_farthest};
 }
 
-Limits read() {
+Choices read() {
   const std::string file_path = path();
   if (file_path.empty()) {
-    return valid(float(Wheel::Full), view_steps::kMostFarthest);
+    return {};
   }
   std::ifstream file(file_path, std::ios::binary);
   if (!file) {
-    return valid(float(Wheel::Full), view_steps::kMostFarthest);
+    return {};
   }
   std::string text(kMaxSettingBytes, '\0');
   file.read(text.data(), static_cast<std::streamsize>(text.size()));
   text.resize(static_cast<std::size_t>(file.gcount()));
-  return valid(number(text, "wheel", float(Wheel::Full)),
-               number(text, "maxDistance", view_steps::kMostFarthest));
+  Choices read;
+  read.limits = valid(number(text, "wheel", float(read.limits.wheel)),
+                      number(text, "maxDistance", read.limits.farthest));
+  read.side = one_of(number(text, "shoulder", float(read.side)), Side::Middle, read.side);
+  read.free_movement = number(text, "freeMovement", 0.0f) == 1.0f;
+  return read;
 }
 
 }  // namespace
 
-Limits limits() {
+Choices choices() {
   if (!current) {
     current = read();
   }
   return *current;
 }
 
-void set_limits(const Limits& limits) {
-  current = valid(float(limits.wheel), limits.farthest);
+void set(const Choices& choices) {
+  current = choices;
+  current->limits = valid(float(choices.limits.wheel), choices.limits.farthest);
   const std::string dir = folder();
   if (dir.empty()) {
     return;
@@ -88,8 +97,10 @@ void set_limits(const Limits& limits) {
   if (!file) {
     return;
   }
-  file << "{\n  \"wheel\": " << int(current->wheel) << ",\n  \"maxDistance\": " << current->farthest
-       << "\n}\n";
+  file << "{\n  \"wheel\": " << int(current->limits.wheel)
+       << ",\n  \"maxDistance\": " << current->limits.farthest
+       << ",\n  \"shoulder\": " << int(current->side)
+       << ",\n  \"freeMovement\": " << int(current->free_movement) << "\n}\n";
 }
 
 }  // namespace kcds::runtime::camera::setting

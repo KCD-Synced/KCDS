@@ -17,6 +17,7 @@
 #include "../keybinds/keybinds.hpp"
 #include "MinHook.h"
 #include "camera_setting.hpp"
+#include "free_move.hpp"
 #include "view_steps.hpp"
 
 namespace kcds::runtime::camera::third_person {
@@ -51,6 +52,8 @@ constexpr float kDistance = 2.4f;
 constexpr float kWallGap = 0.25f;
 constexpr float kNearest = 0.3f;
 constexpr float kEaseOut = 0.06f;
+// How far the camera moves sideways each frame on its way to the other shoulder (metres).
+constexpr float kSideEase = 0.03f;
 // The third-person camera's orbit: floats from here (x, y, z, w), and half the turn it may reach
 // either way from level (radians; 70 degrees).
 constexpr std::size_t kCameraOrbitFloat = 4;
@@ -71,6 +74,8 @@ bool key_was_down = false;
 std::atomic<int> view_step{0};
 // The distance the mouse wheel chose (metres), 0 while the key's step gives it.
 std::atomic<float> wheel_distance{0.0f};
+// How far to the right the camera is on its way to its shoulder.
+float eased_shoulder = kShoulder;
 // The server's limits, and how far they and the player's own let the camera go now (metres).
 view_steps::Limits server_limits;
 std::atomic<float> farthest{view_steps::kUsualFarthest};
@@ -205,6 +210,37 @@ void level_view(float* rotation, float forward[3]) {
   turned(rotation, ahead, forward);
 }
 
+constexpr double kDegrees = 180 / 3.14159265358979323846;
+
+// The heading of a view's forward: degrees from +Y, rising to the left.
+double heading_of_view(const float forward[3]) {
+  return std::atan2(-double(forward[0]), double(forward[1])) * kDegrees;
+}
+
+// Turns the view about the up axis to the heading free movement keeps (free_move.hpp); the pitch
+// stays the mouse's. rotation: the view's quaternion x, y, z, w, set again; forward: its new
+// forward.
+void turn_view(float* rotation, float forward[3]) {
+  const double game_heading = heading_of_view(forward);
+  const double turn = free_move::view_heading(game_heading) - game_heading;
+  if (turn == 0) {
+    return;
+  }
+  const float s = float(std::sin(turn / kDegrees / 2));
+  const float c = float(std::cos(turn / kDegrees / 2));
+  // (0, 0, s, c) · (x, y, z, w)
+  const float x = rotation[0];
+  const float y = rotation[1];
+  const float z = rotation[2];
+  const float w = rotation[3];
+  rotation[0] = c * x - s * y;
+  rotation[1] = c * y + s * x;
+  rotation[2] = c * z + s * w;
+  rotation[3] = c * w - s * z;
+  const float ahead[3] = {0.0f, 1.0f, 0.0f};
+  turned(rotation, ahead, forward);
+}
+
 // Places the camera over the shoulder and in front of the world, with the game's rotation.
 void place_camera(float* params) {
   void* body = local_body();
@@ -215,7 +251,9 @@ void place_camera(float* params) {
   kcds::runtime::props::entity::world_position(body, feet);
   const ScriptView seat = script_view();
   const float pivot_height = seat.on ? seat.height : kPivotHeight;
-  const float shoulder = seat.on ? seat.shoulder : kShoulder;
+  const float side_wanted = kShoulder * view_steps::side_share(setting::choices().side);
+  eased_shoulder += (std::clamp)(side_wanted - eased_shoulder, -kSideEase, kSideEase);
+  const float shoulder = seat.on ? seat.shoulder : eased_shoulder;
   const float distance = seat.on ? seat.distance : player_distance();
   const float pivot[3] = {feet[0], feet[1], feet[2] + pivot_height};
   const float ahead[3] = {0.0f, 1.0f, 0.0f};
@@ -226,6 +264,7 @@ void place_camera(float* params) {
   if (script_animation && script_levels_pitch) {
     level_view(params + 3, forward);
   }
+  turn_view(params + 3, forward);
   turned(params + 3, side, right);
   float way[3] = {};
   for (int axis = 0; axis < 3; ++axis) {
@@ -276,9 +315,14 @@ std::intptr_t __fastcall hooked_view_update(void* manager, float* params) {
     place_camera(params);
   } else {
     kept_distance = 0.0f;
-    if (params && script_animation && bytes[kManagerThirdPerson] == 0 &&
-        bytes[kManagerOtherView] == 0) {
-      keep_ahead_of_body(params);
+    if (params && bytes[kManagerThirdPerson] == 0 && bytes[kManagerOtherView] == 0) {
+      const float ahead[3] = {0.0f, 1.0f, 0.0f};
+      float forward[3] = {};
+      turned(params + 3, ahead, forward);
+      free_move::hear_view(heading_of_view(forward));
+      if (script_animation) {
+        keep_ahead_of_body(params);
+      }
     }
   }
   return result;
@@ -428,7 +472,7 @@ void frame(bool game_window_foreground, bool text_input_open, bool game_screen_o
   const bool key_down = keybinds::held(kViewAction);
   const bool key_pressed = key_down && !key_was_down;
   key_was_down = key_down;
-  const view_steps::Limits limits = view_steps::narrower(server_limits, setting::limits());
+  const view_steps::Limits limits = view_steps::narrower(server_limits, setting::choices().limits);
   farthest = limits.farthest;
   auto* manager = camera_manager();
   if (!manager) {
@@ -517,6 +561,7 @@ void reset() {
   script_view_shown = false;
   key_was_down = false;
   held_for_screen = false;
+  free_move::reset();
   if (!changed_view) {
     return;
   }

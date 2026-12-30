@@ -1,7 +1,7 @@
 {
   "type": "ThirdPerson",
   "group": "Server",
-  "summary": "Controls the third-person camera. The modes are 'allowed', the default, where each press of F5 goes from first person to third person close behind the shoulder (1.5 m), then farther (2.4 m) and farthest (4 m), and back to first person; 'disabled' for first person only; and 'forced' for third person only, where F5 steps through the three distances. The camera sits over the right shoulder, behind a point at head height, and stops in front of walls, trees and the ground rather than passing through. The mouse wheel moves it nearer and farther, 1 m to 4 m, and goes between the first and the third person; setLimits and player.setThirdPersonLimits change that, and each player can narrow it further, or switch the wheel off, in Settings > KCDS.",
+  "summary": "Controls the third-person camera. The modes are 'allowed', the default, where each press of F5 goes from first person to third person close behind the shoulder (1.5 m), then farther (2.4 m) and farthest (4 m), and back to first person; 'disabled' for first person only; and 'forced' for third person only, where F5 steps through the three distances. The camera sits over the right shoulder, behind a point at head height, and stops in front of walls, trees and the ground rather than passing through. The mouse wheel moves it nearer and farther, 1 m to 4 m, and goes between the first and the third person; setLimits and player.setThirdPersonLimits change that, and each player can narrow it further, or switch the wheel off, in Settings > KCDS. There they also choose the shoulder the camera looks past, and free movement: the body turns to the way the movement keys ask for and the camera stays, in the third person only.",
   "members": {
     "mode": {
       "summary": "The current mode: 'allowed', 'disabled' or 'forced'.",
@@ -20,16 +20,16 @@
       "exampleCs": "ThirdPerson.SetMode(\"disabled\");"
     },
     "limits": {
-      "summary": "The limits players without their own have, as { maxDistance, wheel }: { maxDistance: 4, wheel: 'full' } until setLimits changes them.",
-      "type": "{ maxDistance: number, wheel: string }",
+      "summary": "The limits players without their own have, as { maxDistance, wheel, freeMovement }: 4, 'full' and 'peace' until setLimits changes them.",
+      "type": "{ maxDistance: number, wheel: string, freeMovement: string }",
       "example": "console.info(kcds.ui.ThirdPerson.limits.maxDistance);",
       "exampleLua": "print(kcds.ui.ThirdPerson.limits.maxDistance)",
       "exampleCs": "Log.Info($\"{ThirdPerson.Limits[\"maxDistance\"].AsNumber()} m\");"
     },
     "setLimits": {
-      "summary": "Sets for all players how far behind them they may put the camera and what the mouse wheel does with it. Both hold for F5 and the wheel, at once for players already in; a client script's Camera.setThirdPerson keeps the place it asked for. A player's own settings can only narrow them. player.setThirdPersonLimits gives one player other limits. Throws a TypeError for anything else than such an object, and a RangeError for a distance out of range.",
+      "summary": "Sets for all players how far behind them they may put the camera, what the mouse wheel does with it, and when they may move freely under it. They hold at once for players already in, the distance for F5 too; a client script's Camera.setThirdPerson keeps the place it asked for. A player's own settings can only narrow them. player.setThirdPersonLimits gives one player other limits. Throws a TypeError for anything else than such an object, and a RangeError for a distance out of range.",
       "params": {
-        "limits": "{ maxDistance, wheel }: `maxDistance`, the farthest place in metres, 1 to 12, 4 unless you say; `wheel`, 'off' for a wheel that leaves the camera alone, 'distance' for one that moves the third person nearer and farther, or 'full' for one that also goes between the first and the third person, as it does unless you say. One left out goes back to these."
+        "limits": "{ maxDistance, wheel, freeMovement }: `maxDistance`, the farthest place in metres, 1 to 12, 4 unless you say; `wheel`, 'off' for a wheel that leaves the camera alone, 'distance' for one that moves the third person nearer and farther, or 'full' for one that also goes between the first and the third person, as it does unless you say. `freeMovement`, 'off' for never, 'peace' for out of combat, as it is unless you say, or 'always' for in combat too, except while they are locked on an opponent. One left out goes back to these."
       },
       "example": "// F5 still changes the view; the wheel only the distance, up to 6 m.\nkcds.ui.ThirdPerson.setLimits({ maxDistance: 6, wheel: 'distance' });",
       "exampleLua": "-- F5 still changes the view; the wheel only the distance, up to 6 m.\nkcds.ui.ThirdPerson.setLimits({ maxDistance = 6, wheel = \"distance\" })",

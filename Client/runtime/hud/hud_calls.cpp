@@ -12,6 +12,7 @@
 #include "../branding/watermark.hpp"
 #include "../camera/free_look.hpp"
 #include "../camera/photo_mode.hpp"
+#include "../camera/free_move.hpp"
 #include "../camera/third_person.hpp"
 #include "../camera/third_person_tick.hpp"
 #include "../character_creator/creator_stage.hpp"
@@ -199,6 +200,7 @@ void run_hud_calls(bool in_world) {
     camera::third_person::set_rules(camera::third_person::Mode(third_person->mode),
                                     {camera::view_steps::Wheel(third_person->wheel),
                                      float(third_person->farthest_cm) / 100.0f});
+    camera::free_move::set_allowed(camera::free_move::Allowed(third_person->free_movement));
   }
   // The server's whistles: the local player's own (Player.whistle) and nearby players'.
   kcds::runtime::riding::whistle::apply(whistles);

@@ -1577,8 +1577,8 @@ class ResourceHost {
       get combatMarker() {
         return host.combatMarker.shownFor(this);
       }
-      // How far behind them this player may put the third-person camera and what the mouse wheel
-      // may do with it: { maxDistance, wheel } over ThirdPerson.setLimits, null back to the
+      // How far behind them this player may put the third-person camera, what the mouse wheel
+      // may do with it and when they may move freely: { maxDistance, wheel, freeMovement } over ThirdPerson.setLimits, null back to the
       // server's.
       setThirdPersonLimits(limits) {
         host.thirdPerson.setFor(this, limits);

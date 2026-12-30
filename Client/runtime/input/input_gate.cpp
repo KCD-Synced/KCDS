@@ -3,6 +3,7 @@
 
 #include "../attach/player_attach.hpp"
 #include "../camera/free_look.hpp"
+#include "../camera/free_move.hpp"
 #include "../camera/third_person.hpp"
 #include "../action_hints/resource_action_hints.hpp"
 #include "../carts/placed_carts.hpp"
@@ -465,6 +466,9 @@ void* __fastcall hooked_player_input_action(void* self, const char** action, uns
     return nullptr;
   // A player placing a prop only walks and looks around; the mouse buttons place.
   if (kcds::runtime::props::placer::refuse_action(*action, mode))
+    return nullptr;
+  // Free movement in the third person turns the body to the movement keys itself.
+  if (kcds::runtime::camera::free_move::take_action(*action, mode, value, game_actions_blocked()))
     return nullptr;
   // MCP 8E5324 dispatches combat input through global CombatModule+40.
   // Engine input can arrive before our update restores the local selector.

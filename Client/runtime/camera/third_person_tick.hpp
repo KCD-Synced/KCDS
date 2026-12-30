@@ -1,4 +1,4 @@
-// The third-person camera's frame tick: the view and the mouse wheel.
+// The third-person camera's frame tick: the view, the mouse wheel and free movement.
 #pragma once
 
 namespace kcds::game_client {

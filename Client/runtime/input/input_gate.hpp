@@ -17,6 +17,8 @@ extern void** hardware_mouse_slot;
 // Whether the third-person camera's own mouse listener hears nothing: the UI owns the
 // mouse, the pointer is shown, a resource holds the controls or the action rotateyaw.
 bool camera_mouse_blocked();
+// Whether the UI owns the input or a resource holds the controls: the game gets no presses.
+bool game_actions_blocked();
 void sync_web_pointer();
 void sync_chat_input_gate();
 void tick_scripted_input(void* local_actor, double now);

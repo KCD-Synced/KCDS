@@ -71,6 +71,9 @@ void test_turn(double degrees);
 // Where the camera looks, 10 m ahead of it, for the published look target; false while off.
 bool target(float out[3]);
 
+// Where a body faces (its IEntity): degrees from +Y, rising to the left.
+double heading_of(void* entity);
+
 // The world went away: the camera is forgotten (its view went with it) and the controls come back.
 void reset();
 
