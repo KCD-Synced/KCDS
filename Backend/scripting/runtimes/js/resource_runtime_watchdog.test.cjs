@@ -33,9 +33,12 @@ function generatedHtml() {
 
 function loadPage() {
   const html = generatedHtml();
-  const match = html.match(/<script>([\s\S]*)<\/script>/);
-  assert.ok(match, 'generated HTML should contain a script block');
-  const scriptSource = match[1];
+  const openTag = '<script>';
+  const closeTag = '</script>';
+  const start = html.indexOf(openTag);
+  const end = html.lastIndexOf(closeTag);
+  assert.ok(start >= 0 && end > start, 'generated HTML should contain a script block');
+  const scriptSource = html.slice(start + openTag.length, end);
 
   let now = 1000;
   let nextTimerId = 1;
