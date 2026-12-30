@@ -745,7 +745,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            session/process_hooks.cpp session/ui_time_scale.cpp
                                            core/client_state.cpp
                                            combat/combat_relay_tick.cpp replicas/replica_tick.cpp
-                                           movement/ladders_tick.cpp camera/photo_mode_tick.cpp
+                                           movement/ladders_tick.cpp camera/photo_mode_tick.cpp camera/third_person_tick.cpp
                                            animation/animation_orders_tick.cpp
                                            pillory/pillory_tick.cpp doors/doors_tick.cpp
                                            graves/graves_tick.cpp
@@ -1039,7 +1039,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # NoClip's free camera (noclip).
   target_sources(kcd2s-game-client PRIVATE camera/anchor_view.cpp camera/photo_mode.cpp noclip/free_camera.cpp)
   # The game's third-person camera on F5, under the server's ThirdPerson mode (camera).
-  target_sources(kcd2s-game-client PRIVATE camera/third_person.cpp)
+  target_sources(kcd2s-game-client PRIVATE camera/third_person.cpp camera/camera_setting.cpp)
   # The server's scripted camera shots (camera).
   target_sources(kcd2s-game-client PRIVATE camera/camera_shot.cpp)
   target_sources(kcd2s-game-client PRIVATE camera/view_shake.cpp)

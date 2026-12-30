@@ -75,4 +75,6 @@ void* window();
 // The mouse wheel turned over the game window since the last call (WM_MOUSEWHEEL deltas, 120 a
 // notch, away from you positive); the game still gets every message.
 int take_wheel();
+// The same for the third-person camera, counted apart so neither takes the other's turns.
+int take_camera_wheel();
 }  // namespace kcd2s::native_chat

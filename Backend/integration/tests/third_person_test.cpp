@@ -35,29 +35,30 @@ KCD2S_TEST(third_person, reaches_the_player_client_once_per_order) {
   }
   KCD2S_CHECK(!client.take_third_person().has_value());
 
-  KCD2S_CHECK(server.send_third_person(e, kThirdPersonForced));
-  KCD2S_CHECK(!server.send_third_person(e + 1, kThirdPersonForced));
-  KCD2S_CHECK(!server.send_third_person(e, 3));
+  KCD2S_CHECK(server.send_third_person(e, {kThirdPersonForced, kThirdPersonWheelDistance, 250}));
+  KCD2S_CHECK(!server.send_third_person(e + 1, {kThirdPersonForced}));
+  KCD2S_CHECK(!server.send_third_person(e, {3}));
   for (int i = 0; i < 5; ++i) {
     tick();
   }
-  auto mode = client.take_third_person();
-  KCD2S_CHECK(mode.has_value() && *mode == kThirdPersonForced);
+  auto rules = client.take_third_person();
+  KCD2S_CHECK(rules.has_value() && rules->mode == kThirdPersonForced);
+  KCD2S_CHECK(rules->wheel == kThirdPersonWheelDistance && rules->farthest_cm == 250);
   KCD2S_CHECK(!client.take_third_person().has_value());
 
-  KCD2S_CHECK(server.send_third_person(e, kThirdPersonDisabled));
+  KCD2S_CHECK(server.send_third_person(e, {kThirdPersonDisabled}));
   for (int i = 0; i < 5; ++i) {
     tick();
   }
-  mode = client.take_third_person();
-  KCD2S_CHECK(mode.has_value() && *mode == kThirdPersonDisabled);
+  rules = client.take_third_person();
+  KCD2S_CHECK(rules.has_value() && rules->mode == kThirdPersonDisabled);
 
-  KCD2S_CHECK(server.send_third_person(e, kThirdPersonAllowed));
+  KCD2S_CHECK(server.send_third_person(e, {}));
   for (int i = 0; i < 5; ++i) {
     tick();
   }
-  mode = client.take_third_person();
-  KCD2S_CHECK(mode.has_value() && *mode == kThirdPersonAllowed);
+  rules = client.take_third_person();
+  KCD2S_CHECK(rules.has_value() && rules->mode == kThirdPersonAllowed);
 }
 
 // Handcuffs travel the same way: CUFFS reaches the player's own client once.
@@ -111,15 +112,24 @@ KCD2S_TEST(cuffs, reach_the_player_client_once_per_order) {
 }
 
 KCD2S_TEST(third_person, rejects_malformed_messages) {
-  std::uint8_t mode = 9;
-  for (std::uint8_t m : {kThirdPersonAllowed, kThirdPersonDisabled, kThirdPersonForced}) {
-    KCD2S_CHECK(decode_third_person(encode_third_person(m), mode));
-    KCD2S_CHECK(mode == m);
+  ThirdPersonRules read;
+  for (std::uint8_t value : {std::uint8_t(0), std::uint8_t(1), std::uint8_t(2)}) {
+    const ThirdPersonRules sent{value, value, kThirdPersonMostCm};
+    KCD2S_CHECK(decode_third_person(encode_third_person(sent), read));
+    KCD2S_CHECK(read.mode == value && read.wheel == value);
+    KCD2S_CHECK(read.farthest_cm == kThirdPersonMostCm);
   }
-  KCD2S_CHECK(!decode_third_person({kThirdPersonTag, 3}, mode));
-  KCD2S_CHECK(!decode_third_person({kThirdPersonTag}, mode));
-  KCD2S_CHECK(!decode_third_person({kThirdPersonTag, 1, 0}, mode));
-  KCD2S_CHECK(!decode_third_person({std::uint8_t(kThirdPersonTag + 1), 1}, mode));
+  KCD2S_CHECK(!decode_third_person(encode_third_person({3, 0, 600}), read));
+  KCD2S_CHECK(!decode_third_person(encode_third_person({0, 3, 600}), read));
+  KCD2S_CHECK(!decode_third_person(encode_third_person({0, 0, kThirdPersonLeastCm - 1}), read));
+  KCD2S_CHECK(!decode_third_person(encode_third_person({0, 0, kThirdPersonMostCm + 1}), read));
+  auto bytes = encode_third_person({});
+  bytes.push_back(0);
+  KCD2S_CHECK(!decode_third_person(bytes, read));
+  KCD2S_CHECK(!decode_third_person({kThirdPersonTag, 0}, read));
+  bytes = encode_third_person({});
+  bytes[0] = std::uint8_t(kThirdPersonTag + 1);
+  KCD2S_CHECK(!decode_third_person(bytes, read));
 }
 
 // The game's own interactions a server allows (INTERACTION_RULES) reach the player's own client

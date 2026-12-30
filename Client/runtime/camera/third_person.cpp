@@ -16,6 +16,7 @@
 #include "../keybinds/bound_keys.hpp"
 #include "../keybinds/keybinds.hpp"
 #include "MinHook.h"
+#include "camera_setting.hpp"
 #include "view_steps.hpp"
 
 namespace kcds::runtime::camera::third_person {
@@ -68,6 +69,11 @@ Mode mode = Mode::Allowed;
 bool key_was_down = false;
 // The key's step through the views (view_steps.hpp): read by the view update for the distance.
 std::atomic<int> view_step{0};
+// The distance the mouse wheel chose (metres), 0 while the key's step gives it.
+std::atomic<float> wheel_distance{0.0f};
+// The server's limits, and how far they and the player's own let the camera go now (metres).
+view_steps::Limits server_limits;
+std::atomic<float> farthest{view_steps::kUsualFarthest};
 // Whether this module changed the view since the last reset.
 bool changed_view = false;
 // The third person was put aside for a game screen and comes back when it closes.
@@ -125,6 +131,14 @@ void* local_body() {
   void* actor = (*static_cast<LocalActor**>(game))[kLocalActorSlot](game);
   return actor ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + kActorEntity)
                : nullptr;
+}
+
+// How far behind the player their own choice puts the camera: the wheel's, else the key's step,
+// within the limits.
+float player_distance() {
+  const float chosen = wheel_distance.load();
+  return (std::min)(chosen > 0.0f ? chosen : view_steps::distance(view_step.load()),
+                    farthest.load());
 }
 
 // What a client script asked for (Camera.setThirdPerson).
@@ -202,7 +216,7 @@ void place_camera(float* params) {
   const ScriptView seat = script_view();
   const float pivot_height = seat.on ? seat.height : kPivotHeight;
   const float shoulder = seat.on ? seat.shoulder : kShoulder;
-  const float distance = seat.on ? seat.distance : view_steps::distance(view_step.load());
+  const float distance = seat.on ? seat.distance : player_distance();
   const float pivot[3] = {feet[0], feet[1], feet[2] + pivot_height};
   const float ahead[3] = {0.0f, 1.0f, 0.0f};
   const float side[3] = {1.0f, 0.0f, 0.0f};
@@ -314,6 +328,21 @@ void select_view(std::uint8_t* manager, bool third_person, const char* source) {
   }
 }
 
+// The mouse wheel moves the camera nearer and farther, into the third person and out of it.
+void turn_wheel(std::uint8_t* manager, int notches, view_steps::Limits limits) {
+  if (mode != Mode::Allowed) {
+    limits.wheel = (std::min)(limits.wheel, view_steps::Wheel::Distance);
+  }
+  const bool third = manager[kManagerThirdPerson] != 0;
+  const float now = third ? player_distance() : 0.0f;
+  const float then = view_steps::after_wheel(now, notches, limits);
+  if (then == now) {
+    return;
+  }
+  wheel_distance = then;
+  select_view(manager, then > 0.0f, "wheel");
+}
+
 }  // namespace
 
 bool install(ServicesGetter services, void* view_update, Logger logger) {
@@ -383,7 +412,8 @@ void set_script_view(bool on, float distance, float height, float shoulder) {
   asked_view = {on, distance, height, shoulder};
 }
 
-void set_mode(Mode now) {
+void set_rules(Mode now, const view_steps::Limits& limits) {
+  server_limits = limits;
   if (mode == now) {
     return;
   }
@@ -393,10 +423,13 @@ void set_mode(Mode now) {
   }
 }
 
-void frame(bool game_window_foreground, bool text_input_open, bool game_screen_open) {
+void frame(bool game_window_foreground, bool text_input_open, bool game_screen_open,
+           int wheel_notches) {
   const bool key_down = keybinds::held(kViewAction);
   const bool key_pressed = key_down && !key_was_down;
   key_was_down = key_down;
+  const view_steps::Limits limits = view_steps::narrower(server_limits, setting::limits());
+  farthest = limits.farthest;
   auto* manager = camera_manager();
   if (!manager) {
     return;
@@ -427,8 +460,16 @@ void frame(bool game_window_foreground, bool text_input_open, bool game_screen_o
     }
   }
   const bool key_taken = key_pressed && game_window_foreground && !text_input_open;
+  if (wheel_notches != 0 && mode != Mode::Disabled) {
+    turn_wheel(manager, wheel_notches, limits);
+  }
+  if (key_taken) {
+    // The key's own steps again.
+    wheel_distance = 0.0f;
+  }
   if (mode == Mode::Disabled) {
     view_step = 0;
+    wheel_distance = 0.0f;
     select_view(manager, false, "server");
   } else if (mode == Mode::Forced) {
     // The key steps through the distances only.
@@ -470,6 +511,7 @@ void forget_script_view() {
 
 void reset() {
   mode = Mode::Allowed;
+  server_limits = {};
   script_view_shown = false;
   key_was_down = false;
   held_for_screen = false;

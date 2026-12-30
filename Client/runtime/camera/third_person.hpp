@@ -46,6 +46,8 @@
 
 #include <cstdint>
 
+#include "view_steps.hpp"
+
 namespace kcds::runtime::camera::third_person {
 
 using Logger = void (*)(const char* format, ...);
@@ -76,8 +78,10 @@ void test_mouse_event(float value);
 // Camera.setThirdPerson: on or off, and where the camera sits (metres). Any thread.
 void set_script_view(bool on, float distance, float height, float shoulder);
 
-// The server's mode for the local player (allowed until it says otherwise).
-void set_mode(Mode mode);
+// The server's mode and limits for the local player (allowed and the usual limits until it says
+// otherwise). The player's own limits (camera_setting.hpp) only narrow them; a script's view has
+// its own place.
+void set_rules(Mode mode, const view_steps::Limits& limits);
 
 // Whether the view is the third person now.
 bool in_third_person();
@@ -91,8 +95,12 @@ void set_script_animation(bool running, bool levels_pitch);
 // the game's own screens (inventory, map, ...) or crafting minigames is open, and the first person
 // is held until it closes. In the mode allowed the F5 key toggles the view (on its press, only
 // with the focus, no text input and no game screen); in the modes disabled and forced the view is
-// held.
-void frame(bool game_window_foreground, bool text_input_open, bool game_screen_open);
+// held. wheel_notches: the mouse wheel's turn for the camera (away from the player positive), 0
+// while something else uses the wheel: within the limits it moves the camera nearer or farther, and
+// in the mode allowed from the first person into the third and back. A script's view keeps its own
+// place.
+void frame(bool game_window_foreground, bool text_input_open, bool game_screen_open,
+           int wheel_notches);
 
 // Whether a client script holds the third person (Camera.setThirdPerson). Any thread.
 bool script_view_on();

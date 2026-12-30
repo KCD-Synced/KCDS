@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../camera/camera_setting.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "../web/web_audio.hpp"
 #include "MinHook.h"
@@ -18,6 +19,7 @@ namespace kcds::runtime::voice::settings_page {
 namespace {
 
 namespace sdk = kcd2s::sdk;
+namespace camera = kcds::runtime::camera;
 
 using SoundPage = std::int64_t(__fastcall*)(void* settings, void* page);
 using ReadVolumes = float*(__fastcall*)(void* settings, float* out);
@@ -47,6 +49,9 @@ constexpr const char* kOutput = "KcdsVoiceOutput";
 constexpr const char* kEcho = "KcdsVoiceEcho";
 constexpr const char* kTalkingIcons = "KcdsVoiceTalkingIcons";
 constexpr const char* kOwnMic = "KcdsVoiceOwnMic";
+// The third-person camera's limits (camera/camera_setting.hpp), on the same page.
+constexpr const char* kCameraWheel = "KcdsCameraWheel";
+constexpr const char* kCameraDistance = "KcdsCameraDistance";
 // The web views' sound (web/web_audio.hpp), on the same page.
 constexpr const char* kBrowserVolume = "KcdsBrowserVolume";
 
@@ -154,6 +159,14 @@ void add_rows() {
              "A microphone beside the names of the players talking.");
   add_switch(kOwnMic, "Own microphone icon", values.show_own_mic,
              "Your voice indicator lights up while you are heard.");
+  const camera::view_steps::Limits limits = camera::setting::limits();
+  add_heading("kcds_camera", "Third-person camera");
+  add_choice(kCameraWheel, "Mouse wheel", {"Off", "Distance", "Distance and first person"},
+             int(limits.wheel),
+             "What the mouse wheel does with the camera. A server can allow less.");
+  add_slider(kCameraDistance, "Farthest distance", limits.farthest,
+             camera::view_steps::kPlayerLeastFarthest, camera::view_steps::kMostFarthest,
+             "How far behind you the camera goes, in metres. A server can allow less.");
   add_heading("kcds_browser", "Browser");
   add_slider(kBrowserVolume, "Browser volume", kcds::runtime::web::audio::setting(), 0.0f, 1.0f,
              "How loud web pages play: screens in the world and the servers' pages.");
@@ -193,6 +206,9 @@ std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value
     // Heard at once, as the voice rows are.
     kcds::runtime::web::audio::set_setting(value);
     ours = false;
+  } else if (name == kCameraDistance) {
+    camera::setting::set_limits({camera::setting::limits().wheel, value});
+    ours = false;
   } else if (name == kVolume) {
     values.output_volume = value;
   } else if (name == kMicVolume) {
@@ -225,6 +241,10 @@ std::int64_t __fastcall hooked_choice_event(void* settings, void* id, unsigned c
     values.show_talking_icons = choice == 1;
   } else if (name == kOwnMic) {
     values.show_own_mic = choice == 1;
+  } else if (name == kCameraWheel) {
+    camera::setting::set_limits(
+        {camera::view_steps::Wheel(choice), camera::setting::limits().farthest});
+    ours = false;
   } else {
     ours = false;
   }

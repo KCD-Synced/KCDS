@@ -1549,6 +1549,16 @@ class ResourceHost {
       get combatMarker() {
         return host.combatMarker.shownFor(this);
       }
+      // How far behind them this player may put the third-person camera and what the mouse wheel
+      // may do with it: { maxDistance, wheel } over ThirdPerson.setLimits, null back to the
+      // server's.
+      setThirdPersonLimits(limits) {
+        host.thirdPerson.setFor(this, limits);
+      }
+      // The limits the player has now.
+      get thirdPersonLimits() {
+        return host.thirdPerson.limitsFor(this);
+      }
       // The corner of this player's screen the KCDS watermark stands in: 'bottomLeft',
       // 'bottomRight', 'topRight' or 'topLeft' over Watermark.setCorner, null back to the
       // server's. The watermark cannot be turned off.
@@ -3978,7 +3988,7 @@ class ResourceHost {
       this.restrictedAreaMarker.arrived(p);
       // And their nameplate the same way.
       this.nameplates.arrived(p);
-      // And the third-person mode the same way.
+      // And the third-person mode and limits the same way.
       this.thirdPerson.arrived(p);
       // And calls items what the server named them.
       this.playerInventories.sendAllNames(p);

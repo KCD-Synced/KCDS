@@ -1,8 +1,12 @@
 // The F5 key's steps through the views: the first person, then the third person close behind the
 // shoulder, farther, and farthest, then the first person again. Where the server forces the third
 // person, the key steps through the three distances only. Pure; the camera (third_person.cpp)
-// keeps the step and places the camera at its distance.
+// keeps the step and places the camera at its distance. The mouse wheel moves the camera between
+// and past the steps.
 #pragma once
+
+#include <algorithm>
+#include <cstdint>
 
 namespace kcds::runtime::camera::view_steps {
 
@@ -31,6 +35,52 @@ inline float distance(int step) {
     return kDistances[kUsualStep - 1];
   }
   return kDistances[step - 1];
+}
+
+// The wheel's nearest place (metres behind the point over the shoulders), and its notch.
+inline constexpr float kWheelNearest = 1.0f;
+inline constexpr float kWheelNotch = 0.5f;
+
+// What the mouse wheel does: nothing, moves the third person nearer and farther, or goes between
+// the first and the third person too. Each does all the ones before it do.
+enum class Wheel : std::uint8_t { Off = 0, Distance = 1, Full = 2 };
+
+// How far behind the player the camera may be put, by default no farther than the key goes, and the
+// most anyone may ask for (metres).
+inline constexpr float kUsualFarthest = kDistances[kThirdPersonSteps - 1];
+inline constexpr float kMostFarthest = 12.0f;
+// The least a player may choose as their own farthest place: the wheel still has two notches there.
+inline constexpr float kPlayerLeastFarthest = kWheelNearest + 2 * kWheelNotch;
+
+struct Limits {
+  Wheel wheel = Wheel::Full;
+  float farthest = kUsualFarthest;
+};
+
+// The server's limits and the player's own together: neither goes past the other.
+inline Limits narrower(const Limits& server, const Limits& player) {
+  return {(std::min)(server.wheel, player.wheel), (std::min)(server.farthest, player.farthest)};
+}
+
+// The camera's distance after the wheel turned `notches` (away from the player positive: nearer),
+// 0 for the first person. From the first person a notch back starts at the nearest distance; a
+// notch past the nearest one goes to the first person. Both only with the wheel's full reach.
+inline float after_wheel(float distance_now, int notches, const Limits& limits) {
+  const bool first_person = distance_now <= 0.0f;
+  const Wheel needed = first_person ? Wheel::Full : Wheel::Distance;
+  if (notches == 0 || limits.wheel < needed || (first_person && notches > 0)) {
+    return distance_now;
+  }
+  if (first_person) {
+    return (std::min)(kWheelNearest + kWheelNotch * float(-notches - 1), limits.farthest);
+  }
+  const float wanted = distance_now - kWheelNotch * float(notches);
+  if (wanted >= kWheelNearest) {
+    return (std::min)(wanted, limits.farthest);
+  }
+  // The nearest place first: only a turn from there leaves the third person.
+  const bool leaves = distance_now <= kWheelNearest && limits.wheel == Wheel::Full;
+  return leaves ? 0.0f : kWheelNearest;
 }
 
 }  // namespace kcds::runtime::camera::view_steps
