@@ -116,6 +116,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES keybinds/tests/key_places_test.cpp)
   kcd2s_add_test(NAME runtime.input_names TARGET test_runtime_input_names
     SOURCES keybinds/tests/input_names_test.cpp)
+  kcd2s_add_test(NAME runtime.key_chords TARGET test_runtime_key_chords
+    SOURCES keybinds/tests/chords_test.cpp)
   kcd2s_add_test(NAME runtime.wheel_pulses TARGET test_runtime_wheel_pulses
     SOURCES input/tests/wheel_pulses_test.cpp)
   kcd2s_add_test(NAME runtime.keybind_conflicts TARGET test_runtime_keybind_conflicts

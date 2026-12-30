@@ -176,6 +176,27 @@ function keyName(key) {
   return name;
 }
 
+// Key combinations: the modifiers in this order, then one key ('ctrl+shift+home').
+const MODIFIERS = ['ctrl', 'alt', 'shift'];
+const MODIFIER_KEYS = new Set(MODIFIERS.flatMap((name) => [name, `l${name}`, `r${name}`]));
+
+// The canonical name of a key or a combination of modifiers and a keyboard or mouse key.
+function combinationName(key) {
+  if (typeof key !== 'string' || !key.includes('+')) {
+    return keyName(key);
+  }
+  const parts = key.split('+').map((part) => keyName(part.trim()));
+  const last = parts.pop();
+  if (
+    parts.some((part) => !MODIFIERS.includes(part)) ||
+    MODIFIER_KEYS.has(last) ||
+    KNOWN.get(last)[1] === 'pad'
+  ) {
+    throw new Error(`'${key}' is not a combination of ctrl, alt or shift and one key`);
+  }
+  return [...MODIFIERS.filter((name) => parts.includes(name)), last].join('+');
+}
+
 // Controls.setCursor: a picture the resource ships for the pointer, at most this many bytes (it
 // goes to the game client in one message), and its hotspot within 0 .. 255 pixels.
 const MAX_CURSOR_BYTES = 32 * 1024;
@@ -207,6 +228,8 @@ class ResourceInput {
     this.cursorShown = false;
     this.binds = []; // { owner, name, state, handler }
     this.down = new Set(); // keys down while binds may fire
+    this.combinations = []; // the combinations any key binding action is bound to
+    this.taken = new Map(); // key held -> the input of the key binding actions its press is for
     this.labels = new Map(); // layout labels of the scan keys
     this.captured = false; // chat, a focused view or an overlay holds typed input
     this.pointer = false; // the game client shows the pointer (a focused view)
@@ -394,8 +417,10 @@ class ResourceInput {
     const input = this;
     return {
       getLabel(key) {
-        const name = keyName(key);
-        return input.labels.get(name) ?? KNOWN.get(name)[3];
+        return combinationName(key)
+          .split('+')
+          .map((name) => input.labels.get(name) ?? KNOWN.get(name)[3])
+          .join(' + ');
       },
 
       bind(key, stateOrHandler, handler) {
@@ -493,15 +518,47 @@ class ResourceInput {
     };
   }
 
+  // The input of the key binding actions a press of this key is for: the bound combination with the
+  // most modifiers of those held, else the key itself. It stays so until the key goes up, whatever
+  // happens to the modifiers (as the game client reads its own actions, keybinds/chords.hpp).
+  inputPressed(key) {
+    const bound = this.binds.filter((bind) => bind.keybind).map((bind) => bind.name);
+    let best = key;
+    for (const name of [...this.combinations, ...bound]) {
+      const parts = name.split('+');
+      if (
+        parts.pop() === key &&
+        name.length > best.length &&
+        parts.every((modifier) => this.down.has(modifier))
+      ) {
+        best = name;
+      }
+    }
+    return best;
+  }
+
   // { op: 'keyEdges', edges: [[name, 'down'|'up'], ...], down: [names] } from the game client.
   receiveEdges({ edges, down }) {
     this.down = new Set(Array.isArray(down) ? down : []);
+    for (const key of this.taken.keys()) {
+      if (!this.down.has(key) && !edges?.some(([name]) => name === key)) {
+        this.taken.delete(key); // its release was not told (the binds were closed meanwhile)
+      }
+    }
     if (this.paused) {
       return; // a focused native screen takes the keys (NativeScreen 'input')
     }
     for (const [name, edge] of Array.isArray(edges) ? edges : []) {
+      if (edge === 'down') {
+        this.taken.set(name, this.inputPressed(name));
+      }
+      const taken = this.taken.get(name) ?? name;
+      if (edge === 'up') {
+        this.taken.delete(name);
+      }
       for (const bind of [...this.binds]) {
-        if (bind.name !== name || (bind.state !== 'both' && bind.state !== edge)) {
+        const wanted = bind.keybind ? taken : name;
+        if (bind.name !== wanted || (bind.state !== 'both' && bind.state !== edge)) {
           continue;
         }
         if (!this.binds.includes(bind)) {
@@ -551,4 +608,4 @@ class ResourceInput {
   }
 }
 
-module.exports = { ResourceInput, keyName, KEYS };
+module.exports = { ResourceInput, keyName, combinationName, KEYS };

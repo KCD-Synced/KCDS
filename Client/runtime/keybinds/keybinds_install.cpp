@@ -27,6 +27,10 @@ void install_keybinds() {
                                      "48 8B C4 48 89 58 08 48 89 70 10 48 89 78 18 44 89 48 20 55 "
                                      "41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 60 48 8B 7D 50 4C "
                                      "8B F1 4C 63 E2");
+  natives.on_input =
+      resolve_unique("KeybindsOnInput",
+                     "48 89 5C 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 "
+                     "EC 40 83 B9 D0 01 00 00 03");
   natives.string_from_text =
       resolve_unique("CryStringFromText",
                      "48 89 5C 24 10 48 89 6C 24 18 48 89 74 24 20 57 48 83 EC 20 44 8B 05 ?? ?? "

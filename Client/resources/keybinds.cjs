@@ -16,9 +16,10 @@
 //                     { op: 'keybindSet', name, keys?, controller? }, { op: 'keybindReset', name }
 //   game -> runtime:  { op: 'keybindChoices', actions: [{ name, keys, controller }] }
 //
-// Inputs between the two are the engine's names (f6, np_1, tilde, pgup, mouse4, xi_a).
+// Inputs between the two are the engine's names (f6, np_1, tilde, pgup, mouse4, xi_a), a key also
+// with modifiers held (ctrl+f6).
 
-const { keyName, KEYS } = require('./input.cjs');
+const { keyName, combinationName, KEYS } = require('./input.cjs');
 
 // The game's own categories, in the screen's order.
 const GAME_CATEGORIES = [
@@ -54,13 +55,17 @@ const FROM_ENGINE = Object.fromEntries(
 FROM_ENGINE.np_enter = 'enter';
 
 function toEngine(name) {
-  return TO_ENGINE[name] ?? name;
+  const at = name.lastIndexOf('+') + 1;
+  const key = name.slice(at);
+  return name.slice(0, at) + (TO_ENGINE[key] ?? key);
 }
 
 // The KCDS key name of an engine input, or null for one KCDS does not poll (mouse6, ...).
 function fromEngine(input) {
-  const name = FROM_ENGINE[input] ?? input;
-  return KIND.has(name) ? name : null;
+  const at = input.lastIndexOf('+') + 1;
+  const key = input.slice(at);
+  const name = FROM_ENGINE[key] ?? key;
+  return KIND.has(name) ? input.slice(0, at) + name : null;
 }
 
 function checkId(id, what) {
@@ -79,12 +84,12 @@ function checkLabel(label, what) {
   return label;
 }
 
-// A keyboard or mouse key's name (null: none).
+// The name of a keyboard or mouse key, or of a combination of them (null: none).
 function keyboardKey(key, what) {
   if (key === null || key === undefined) {
     return null;
   }
-  const name = keyName(key);
+  const name = combinationName(key);
   if (KIND.get(name) === 'pad') {
     throw new Error(`${what} takes a keyboard or mouse key; '${key}' is a controller button`);
   }
@@ -240,7 +245,15 @@ class ResourceKeybinds {
   // { op: 'keybindChoices', actions: [{ name, keys, controller }] } from the game client.
   receiveChoices({ actions }) {
     this.choices = new Map();
+    // Those of KCDS's own actions too: Ctrl+Home for voice chat does not press Home here.
+    this.input.combinations = [];
     for (const entry of Array.isArray(actions) ? actions : []) {
+      for (const key of Array.isArray(entry?.keys) ? entry.keys : []) {
+        const name = typeof key === 'string' && key.includes('+') ? fromEngine(key) : null;
+        if (name) {
+          this.input.combinations.push(name);
+        }
+      }
       if (entry && typeof entry.name === 'string' && this.actions.has(entry.name)) {
         this.choices.set(entry.name, {
           keys: Array.isArray(entry.keys)

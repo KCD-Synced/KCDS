@@ -8,10 +8,13 @@
 #include <cstdio>
 
 #include "../input/pad_buttons.hpp"
+#include "bound_keys.hpp"
+#include "chords.hpp"
 #include "conflict_group.hpp"
 #include "input_names.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <set>
@@ -64,6 +67,18 @@ constexpr int kNotCapturing = 3;
 // F16 to F24.
 constexpr int kExtraKeys = 9;
 
+// The part of the engine's input event the capture reads.
+struct InputEvent {
+  std::uint8_t device;  // 0 keyboard, 1 mouse
+  int state;
+  const char* name;
+  int id;
+};
+static_assert(offsetof(InputEvent, state) == 4 && offsetof(InputEvent, name) == 8 &&
+              offsetof(InputEvent, id) == 16);
+constexpr int kPressed = 1;
+constexpr int kReleased = 2;
+
 using Parse = std::int64_t(__fastcall*)(void* keybinds, void** tree);
 using Apply = std::int64_t(__fastcall*)(void* keybinds, void** tree);
 using Save = std::int64_t(__fastcall*)(void* serializer, void* profile);
@@ -73,6 +88,7 @@ using LoadXml = void**(__fastcall*)(void* system, void** out, const char* buffer
 using Release = void(__fastcall*)(void* node);
 using SetInput = std::int64_t(__fastcall*)(void* keybinds, int controller, void** superaction,
                                            int slot, void** input);
+using OnInput = bool(__fastcall*)(void* keybinds, const InputEvent* event);
 using StringFromText = void*(__fastcall*)(void** string, const char* text);
 using GetManager = void*(__fastcall*)(void* framework);
 using MapByName = void*(__fastcall*)(void* manager, const char* name);
@@ -84,6 +100,9 @@ Logger log_line = nullptr;
 Parse original_parse = nullptr;
 Apply original_apply = nullptr;
 Save original_save = nullptr;
+OnInput original_on_input = nullptr;
+// A modifier pressed while the screen waits for a key: bound by itself only if it goes up first.
+std::string waiting_modifier;
 void* keybinds_object = nullptr;
 bool logged_layout = false;
 // The KCDS action map and the actions already in it.
@@ -311,6 +330,45 @@ std::int64_t __fastcall hooked_save(void* serializer, void* profile) {
   return result;
 }
 
+// Whether the screen waits for the key of a KCDS action.
+bool waits_for_ours(const void* keybinds) {
+  return read<int>(keybinds, kCaptureController) == kKeyboard &&
+         is_ours(read<const char*>(keybinds, kCaptureAction));
+}
+
+// The game's capture takes the first key that goes down. For a KCDS action a modifier waits for
+// the key it is held for, and that key is taken with the modifiers held ("ctrl+home"). The game
+// keeps the text as it is and shows it so.
+bool __fastcall hooked_on_input(void* keybinds, const InputEvent* event) {
+  if (!waits_for_ours(keybinds)) {
+    waiting_modifier.clear();
+    return original_on_input(keybinds, event);
+  }
+  if (event->device > 1 || !event->name) {
+    return original_on_input(keybinds, event);
+  }
+  const std::string name = event->name;
+  if (is_modifier_key(name)) {
+    if (event->state == kPressed) {
+      waiting_modifier = name;
+    } else if (event->state == kReleased && waiting_modifier == name) {
+      waiting_modifier.clear();
+      InputEvent alone = *event;
+      alone.state = kPressed;
+      return original_on_input(keybinds, &alone);
+    }
+    return false;
+  }
+  if (event->state != kPressed) {
+    return original_on_input(keybinds, event);
+  }
+  waiting_modifier.clear();
+  const std::string combination = held_modifiers(input_down) + name;
+  InputEvent combined = *event;
+  combined.name = combination.c_str();
+  return original_on_input(keybinds, &combined);
+}
+
 bool hook(void* target, void* detour, void** original) {
   return target && MH_CreateHook(target, detour, original) == MH_OK &&
          MH_EnableHook(target) == MH_OK;
@@ -330,6 +388,11 @@ bool install(const Natives& given, Logger logger) {
                           reinterpret_cast<void**>(&original_apply));
   const bool save = hook(natives.save, reinterpret_cast<void*>(&hooked_save),
                          reinterpret_cast<void**>(&original_save));
+  const bool combinations = hook(natives.on_input, reinterpret_cast<void*>(&hooked_on_input),
+                                 reinterpret_cast<void**>(&original_on_input));
+  if (!combinations && log_line) {
+    log_line("KEYBINDS key combinations unavailable: the screen takes single keys");
+  }
   return parse && apply && save;
 }
 
@@ -444,7 +507,8 @@ void capture_extra_keys() {
     return;
   }
   const std::string name = action;
-  const std::string key = pressed >= 0 ? "f" + std::to_string(16 + pressed) : button;
+  const std::string key =
+      pressed >= 0 ? held_modifiers(input_down) + "f" + std::to_string(16 + pressed) : button;
   bind_captured(name, key, read<int>(keybinds_object, kCaptureSlot));
   write_int(keybinds_object, kCaptureController, kNotCapturing);
   pad_watched = false;
