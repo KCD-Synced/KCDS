@@ -1,5 +1,6 @@
 #include "kcd2s/replication/world.hpp"
 
+#include <atomic>
 #include <string>
 
 #include "kcd2s/core/seq.hpp"
@@ -28,6 +29,11 @@ FieldValue default_value(FieldKind k) {
   return FieldValue{};
 }
 }  // namespace
+
+std::uint64_t World::next_world_id() {
+  static std::atomic<std::uint64_t> next{1};
+  return next.fetch_add(1, std::memory_order_relaxed);
+}
 
 World::Row* World::live_row(EntityId e) {
   const std::uint32_t index = slot_of_.find(e);
@@ -101,6 +107,8 @@ EntityId World::spawn_at(TypeId type, EntityId id) {
     row.values.push_back(default_value(fd.kind));
   row.change.assign(td->field_count(), 0);
   row.epoch_change = 0;
+  row.last_any_change = 0;
+  row.change_seq = 0;
 
   slot_of_.insert(id, index);
   ++live_count_;
@@ -118,6 +126,9 @@ void World::despawn(EntityId e) {
   row.slot.flags = 0;
   row.values.clear();
   row.change.clear();
+  row.epoch_change = 0;
+  row.last_any_change = 0;
+  row.change_seq = 0;
   free_.push_back(index);
   --live_count_;
 }
@@ -154,8 +165,11 @@ bool World::write(EntityId e, FieldId field, FieldValue value) {
     changed = !same_encoding(td->fields[field], row.values[field], value);
 
   row.values[field] = std::move(value);
-  if (changed)
+  if (changed) {
     row.change[field] = tick_;
+    row.last_any_change = tick_;
+    row.change_seq = ++change_seq_;
+  }
 
   // Keep the hot interest position in sync when the type's position field is written.
   if (td && td->position_field == field) {
@@ -185,15 +199,19 @@ Tick World::field_change_tick(EntityId e, FieldId field) const {
   return row.change[field];
 }
 
-std::vector<FieldId> World::changed_since(EntityId e, Tick baseline) const {
-  std::vector<FieldId> out;
+void World::changed_since_into(EntityId e, Tick baseline, std::vector<FieldId>& out) const {
   const Row* live = live_row(e);
   if (!live)
-    return out;
+    return;
   const Row& row = *live;
   for (std::size_t f = 0; f < row.change.size(); ++f)
     if (core::seq_greater(row.change[f], baseline))
       out.push_back(static_cast<FieldId>(f));
+}
+
+std::vector<FieldId> World::changed_since(EntityId e, Tick baseline) const {
+  std::vector<FieldId> out;
+  changed_since_into(e, baseline, out);
   return out;
 }
 
@@ -204,6 +222,8 @@ bool World::bump_state_epoch(EntityId e) {
   Row& row = *live;
   ++row.slot.stateEpoch;
   row.epoch_change = tick_;
+  row.last_any_change = tick_;
+  row.change_seq = ++change_seq_;
   return true;
 }
 
@@ -212,6 +232,43 @@ Tick World::epoch_change_tick(EntityId e) const {
   if (!live)
     return 0;
   return live->epoch_change;
+}
+
+Tick World::last_any_change(EntityId e) const {
+  const Row* live = live_row(e);
+  if (!live)
+    return 0;
+  return live->last_any_change;
+}
+
+EntityId World::row_entity(std::size_t row) const {
+  if (row >= rows_.size() || !(rows_[row].slot.flags & kFlagAlive))
+    return core::kInvalidEntity;
+  return rows_[row].slot.id;
+}
+
+Tick World::row_last_any_change(std::size_t row) const {
+  if (row >= rows_.size() || !(rows_[row].slot.flags & kFlagAlive))
+    return 0;
+  return rows_[row].last_any_change;
+}
+
+Tick World::row_epoch_change_tick(std::size_t row) const {
+  if (row >= rows_.size() || !(rows_[row].slot.flags & kFlagAlive))
+    return 0;
+  return rows_[row].epoch_change;
+}
+
+std::span<const Tick> World::row_field_change_ticks(std::size_t row) const {
+  if (row >= rows_.size() || !(rows_[row].slot.flags & kFlagAlive))
+    return {};
+  return rows_[row].change;
+}
+
+std::uint64_t World::row_change_seq(std::size_t row) const {
+  if (row >= rows_.size() || !(rows_[row].slot.flags & kFlagAlive))
+    return 0;
+  return rows_[row].change_seq;
 }
 
 std::vector<EntityId> World::live_entities() const {

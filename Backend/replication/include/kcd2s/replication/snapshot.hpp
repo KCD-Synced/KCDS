@@ -193,11 +193,14 @@ class UpdateCache {
   struct Row {
     BaselineIntervals<core::Tick> intervals;
     std::array<Entry, kVariantsPerRow> entries;
+    core::EntityId entity = core::kInvalidEntity;
+    std::uint64_t change_seq = 0;
   };
   std::unique_ptr<Row[]> entries_;
   std::size_t capacity_ = 0;
   std::size_t rows_ = 0;
   const World* world_ = nullptr;
+  std::uint64_t world_id_ = 0;
   core::Tick tick_ = 0;
   const std::size_t byte_limit_;
   std::atomic<std::size_t> retained_bytes_{0};

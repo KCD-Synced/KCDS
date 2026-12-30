@@ -35,9 +35,8 @@ void AckSystem::generate_ack(std::uint16_t& ack_seq, std::uint32_t& ack_bits) co
   ack_bits = bits;
 }
 
-std::vector<std::uint16_t> AckSystem::on_ack_received(std::uint16_t ack_seq, std::uint32_t ack_bits,
-                                                      double time) {
-  std::vector<std::uint16_t> newly;
+AckedSeqs AckSystem::on_ack_received(std::uint16_t ack_seq, std::uint32_t ack_bits, double time) {
+  AckedSeqs newly;
   // ack_seq itself, then the 32 preceding sequences flagged in ack_bits.
   for (int i = -1; i < 32; ++i) {
     bool flagged;

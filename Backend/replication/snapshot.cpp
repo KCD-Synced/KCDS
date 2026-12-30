@@ -1,8 +1,10 @@
 #include "kcd2s/replication/snapshot.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <chrono>
+#include <span>
 #include <string>
 #include <type_traits>
 
@@ -39,63 +41,107 @@ int compact_index_bits(std::size_t field_count) {
   return bits;
 }
 
-// The changed-field mask of an UPDATE in `form` (MaskForm).
-void write_mask(BitWriter& w, const std::vector<bool>& mask, MaskForm form) {
-  if (form == MaskForm::Compact) {
-    std::size_t count = 0;
-    for (bool changed : mask) {
-      count += changed ? 1 : 0;
+// Stack-backed field bitmask for common entity schemas (up to 128 fields), with a heap fallback
+// for larger schemas.
+struct FieldMask {
+  static constexpr std::size_t kStackBits = 128;
+  static constexpr std::size_t kStackWords = kStackBits / 64;
+
+  std::size_t size = 0;
+  std::array<std::uint64_t, kStackWords> words{};
+  std::vector<std::uint64_t> heap;
+
+  explicit FieldMask(std::size_t field_count) : size(field_count) {
+    if (field_count > kStackBits) {
+      heap.assign((field_count + 63) / 64, 0);
     }
-    const int index_bits = compact_index_bits(mask.size());
-    const bool list = std::size_t(index_bits) * (count + 1) < mask.size();
+  }
+
+  void set(std::size_t idx) {
+    if (size <= kStackBits) {
+      words[idx >> 6] |= (std::uint64_t{1} << (idx & 63));
+    } else {
+      heap[idx >> 6] |= (std::uint64_t{1} << (idx & 63));
+    }
+  }
+
+  bool test(std::size_t idx) const {
+    const std::uint64_t word = (size <= kStackBits) ? words[idx >> 6] : heap[idx >> 6];
+    return (word & (std::uint64_t{1} << (idx & 63))) != 0;
+  }
+
+  std::size_t popcount() const {
+    std::size_t count = 0;
+    if (size <= kStackBits) {
+      const std::size_t used = (size + 63) / 64;
+      for (std::size_t w = 0; w < used; ++w) {
+        count += static_cast<std::size_t>(std::popcount(words[w]));
+      }
+    } else {
+      for (std::uint64_t word : heap) {
+        count += static_cast<std::size_t>(std::popcount(word));
+      }
+    }
+    return count;
+  }
+};
+
+// The changed-field mask of an UPDATE in `form` (MaskForm).
+void write_mask(BitWriter& w, const FieldMask& mask, MaskForm form) {
+  if (form == MaskForm::Compact) {
+    const std::size_t count = mask.popcount();
+    const int index_bits = compact_index_bits(mask.size);
+    const bool list = std::size_t(index_bits) * (count + 1) < mask.size;
     w.write_bool(list);
     if (list) {
       w.write_bits(count, index_bits);
-      for (std::size_t f = 0; f < mask.size(); ++f) {
-        if (mask[f]) {
+      for (std::size_t f = 0; f < mask.size; ++f) {
+        if (mask.test(f)) {
           w.write_bits(f, index_bits);
         }
       }
       return;
     }
   }
-  for (bool changed : mask) {
-    w.write_bool(changed);
+  for (std::size_t f = 0; f < mask.size; ++f) {
+    w.write_bool(mask.test(f));
   }
 }
 
 // Reads a mask written by write_mask; false when it names a field the type does not have.
-bool read_mask(BitReader& r, std::vector<bool>& mask, MaskForm form) {
+bool read_mask(BitReader& r, FieldMask& mask, MaskForm form) {
   if (form == MaskForm::Compact && r.read_bool()) {
-    const int index_bits = compact_index_bits(mask.size());
+    const int index_bits = compact_index_bits(mask.size);
     const std::size_t count = r.read_bits(index_bits);
     for (std::size_t i = 0; i < count; ++i) {
       const std::size_t f = r.read_bits(index_bits);
-      if (f >= mask.size()) {
+      if (f >= mask.size) {
         return false;
       }
-      mask[f] = true;
+      mask.set(f);
     }
     return !r.overrun();
   }
-  for (std::size_t f = 0; f < mask.size(); ++f) {
-    mask[f] = r.read_bool();
+  for (std::size_t f = 0; f < mask.size; ++f) {
+    if (r.read_bool()) {
+      mask.set(f);
+    }
   }
   return !r.overrun();
 }
 
 void encode_update(BitWriter& w, const World& world, const SchemaRegistry& schema, core::EntityId e,
-                   const std::vector<core::FieldId>& changed, MaskForm form = MaskForm::Bits) {
+                   std::span<const core::FieldId> changed, MaskForm form = MaskForm::Bits) {
   const EntitySlot* s = world.slot(e);
   const TypeDef* td = schema.get(s->type);
   w.write_varuint(e);
   w.write_bits(s->stateEpoch, 8);
-  std::vector<bool> mask(td->field_count(), false);
+  FieldMask mask(td->field_count());
   for (core::FieldId f : changed)
-    mask[f] = true;
+    mask.set(f);
   write_mask(w, mask, form);
   for (std::size_t f = 0; f < td->field_count(); ++f) {
-    if (!mask[f])
+    if (!mask.test(f))
       continue;
     const FieldValue* v = world.read(e, static_cast<core::FieldId>(f));
     encode_field(w, td->fields[f], v ? *v : FieldValue{});
@@ -127,18 +173,18 @@ std::size_t varuint_bytes(std::uint64_t v) {
 }
 
 // The CONSTRUCT encoding of `e`: the tick's shared one when there is a cache, otherwise (or while
-// another build is encoding it) a copy appended to `own`. `own` must have room reserved so the
-// pointers it hands out stay valid.
+// another build is encoding it) a copy stored in the next slot provided by `next_encoding`.
+template <typename NextEncoding>
 const BitWriter* construct_encoding_of(const World& world, const SchemaRegistry& schema,
                                        core::EntityId e, const BuildOptions* opts,
-                                       std::vector<BitWriter>& own) {
+                                       NextEncoding& next_encoding) {
   if (opts && opts->constructs) {
     if (const BitWriter* shared = opts->constructs->encoding(world, e))
       return shared;
   }
-  own.emplace_back();
-  encode_construct(own.back(), world, schema, e);
-  return &own.back();
+  BitWriter& out = next_encoding();
+  encode_construct(out, world, schema, e);
+  return &out;
 }
 
 }  // namespace
@@ -187,6 +233,7 @@ void UpdateCache::reset(const World& world, std::initializer_list<MaskForm> form
     (form == MaskForm::Compact ? compact_ : bits_) = true;
   }
   const std::size_t rows = world.row_count();
+  const bool same_world = (world_ == &world && world_id_ == world.world_id());
   if (rows > capacity_) {
     entries_ = std::make_unique<Row[]>(rows);
     capacity_ = rows;
@@ -198,20 +245,33 @@ void UpdateCache::reset(const World& world, std::initializer_list<MaskForm> form
       }
     }
   }
+  // Skip rebuilding BaselineIntervals when the same live entity sits in the row and neither its
+  // fields nor its state epoch changed since its intervals were last built.
   std::vector<core::Tick> changes;
-  for (const auto entity : world.live_entities()) {
-    const auto* slot = world.slot(entity);
-    const auto* type = world.schema().get(slot->type);
-    changes.clear();
-    changes.reserve(type->field_count() + 1);
-    for (const auto& field : type->fields) {
-      changes.push_back(world.field_change_tick(entity, field.id));
+  for (std::size_t row = 0; row < rows; ++row) {
+    const core::EntityId entity = world.row_entity(row);
+    Row& cached = entries_[row];
+    if (entity == core::kInvalidEntity) {
+      cached.entity = core::kInvalidEntity;
+      cached.change_seq = 0;
+      continue;
     }
-    changes.push_back(world.epoch_change_tick(entity));
-    entries_[world.row_index(entity)].intervals.reset(changes);
+    const std::uint64_t seq = world.row_change_seq(row);
+    if (same_world && cached.entity == entity && cached.change_seq == seq) {
+      continue;
+    }
+    const std::span<const core::Tick> field_changes = world.row_field_change_ticks(row);
+    changes.clear();
+    changes.reserve(field_changes.size() + 1);
+    changes.insert(changes.end(), field_changes.begin(), field_changes.end());
+    changes.push_back(world.row_epoch_change_tick(row));
+    cached.intervals.reset(changes);
+    cached.entity = entity;
+    cached.change_seq = seq;
   }
   rows_ = rows;
   world_ = &world;
+  world_id_ = world.world_id();
   tick_ = world.tick();
 }
 
@@ -297,15 +357,35 @@ const UpdateCache::Delta* UpdateCache::delta(const World& world, core::EntityId 
 namespace {
 
 // The lists one snapshot build works through (build_snapshot_impl), kept per thread.
+struct BuildCand {
+  bool is_construct;
+  std::size_t idx;
+  float score;
+  std::size_t bytes;
+  const BitWriter* encoding;
+};
+
+struct FieldRange {
+  std::size_t offset = 0;
+  std::size_t count = 0;
+};
+
 struct BuildScratch {
   std::vector<core::EntityId> enter;
   std::vector<core::EntityId> stay;
   std::vector<core::EntityId> leave;
   std::vector<core::EntityId> updated;
+  std::vector<core::FieldId> updated_field_ids;
+  std::vector<FieldRange> updated_field_ranges;
   std::vector<const BitWriter*> update_encoding;
   std::vector<std::size_t> include_construct;
   std::vector<std::size_t> include_update;
   std::vector<const BitWriter*> construct_encoding;
+  std::vector<BitWriter> encodings;
+  std::vector<BuildCand> mandatory;
+  std::vector<BuildCand> cands;
+  std::vector<core::EntityId> deferred;
+  BitWriter writer;
 };
 
 template <typename AOI>
@@ -373,10 +453,13 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
   // Updates: entities in scope with changed fields or a newer forced-state epoch since the
   // client's baseline. An epoch-only change is an UPDATE with an empty field mask.
   auto& updated = scratch.updated;
+  auto& updated_field_ids = scratch.updated_field_ids;
+  auto& updated_field_ranges = scratch.updated_field_ranges;
   auto& update_encoding = scratch.update_encoding;
   updated.clear();
+  updated_field_ids.clear();
+  updated_field_ranges.clear();
   update_encoding.clear();
-  std::vector<std::vector<core::FieldId>> updated_fields;
   for (core::EntityId e : stay) {
     const core::Tick* baseline = client.entityBaselines.find(e);
     const core::Tick baseline_tick = baseline ? *baseline : client.ackedBaseline;
@@ -427,19 +510,21 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
       if (cached) {
         if (cached->changed) {
           updated.push_back(e);
-          updated_fields.emplace_back();
+          updated_field_ranges.push_back(FieldRange{0, 0});
           const bool compact = opts->mask_form == MaskForm::Compact;
           update_encoding.push_back(compact ? &cached->compact : &cached->bits);
         }
         continue;
       }
     }
-    auto changed = world.changed_since(e, baseline_tick);
+    const std::size_t field_offset = updated_field_ids.size();
+    world.changed_since_into(e, baseline_tick, updated_field_ids);
+    const std::size_t field_count = updated_field_ids.size() - field_offset;
     const bool epoch_changed = core::seq_greater(world.epoch_change_tick(e), baseline_tick);
-    if (changed.empty() && !epoch_changed)
+    if (field_count == 0 && !epoch_changed)
       continue;
     updated.push_back(e);
-    updated_fields.push_back(std::move(changed));
+    updated_field_ranges.push_back(FieldRange{field_offset, field_count});
     update_encoding.push_back(nullptr);
   }
   finish_phase(SnapshotPhase::Delta);
@@ -452,9 +537,6 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
   auto& include_update = scratch.include_update;        // indices into `updated`
   include_construct.clear();
   include_update.clear();
-  std::unordered_set<core::EntityId> constructed_now;
-  // Budgeted builds keep each included entry's encoding (null: encode while writing).
-  std::vector<BitWriter> encodings;
   auto& construct_encoding = scratch.construct_encoding;
   construct_encoding.assign(enter.size(), nullptr);
 
@@ -463,30 +545,35 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
       include_construct.push_back(i);
     for (std::size_t i = 0; i < updated.size(); ++i)
       include_update.push_back(i);
-    if (new_scope) {
-      for (core::EntityId e : enter) {
-        constructed_now.insert(e);
-      }
-    }
   } else {
-    struct Cand {
-      bool is_construct;
-      std::size_t idx;
-      float score;
-      std::size_t bytes;
-      const BitWriter* encoding;
-    };
     // Every pending entry is encoded once to learn its size (a CONSTRUCT possibly by another
     // client's build: see ConstructCache); included entries are spliced into the snapshot from
-    // these encodings instead of being encoded a second time. The reserve keeps the recorded
-    // pointers valid.
-    encodings.reserve(enter.size() + updated.size());
-    std::vector<Cand> mandatory;
-    std::vector<Cand> cands;
-    cands.reserve(enter.size() + updated.size());
+    // these encodings instead of being encoded a second time. Reserving upfront keeps every
+    // recorded pointer valid while reusing existing BitWriter capacities across builds.
+    const std::size_t max_encodings = enter.size() + updated.size();
+    if (scratch.encodings.capacity() < max_encodings) {
+      scratch.encodings.reserve(max_encodings);
+    }
+    std::size_t used_encodings = 0;
+    auto next_encoding = [&]() -> BitWriter& {
+      if (used_encodings == scratch.encodings.size()) {
+        scratch.encodings.emplace_back();
+      } else {
+        scratch.encodings[used_encodings].clear();
+      }
+      return scratch.encodings[used_encodings++];
+    };
+    auto& mandatory = scratch.mandatory;
+    auto& cands = scratch.cands;
+    mandatory.clear();
+    cands.clear();
+    if (cands.capacity() < max_encodings) {
+      cands.reserve(max_encodings);
+    }
     for (std::size_t i = 0; i < enter.size(); ++i) {
-      const BitWriter* encoding = construct_encoding_of(world, schema, enter[i], opts, encodings);
-      const Cand cand{true, i, 0.0f, encoding->byte_size(), encoding};
+      const BitWriter* encoding =
+          construct_encoding_of(world, schema, enter[i], opts, next_encoding);
+      const BuildCand cand{true, i, 0.0f, encoding->byte_size(), encoding};
       if (is_mandatory(opts, enter[i])) {
         mandatory.push_back(cand);
         continue;
@@ -497,12 +584,15 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
     for (std::size_t i = 0; i < updated.size(); ++i) {
       const BitWriter* encoding = update_encoding[i];
       if (!encoding) {
-        encodings.emplace_back();
-        encode_update(encodings.back(), world, schema, updated[i], updated_fields[i],
-                      opts->mask_form);
-        encoding = &encodings.back();
+        BitWriter& out = next_encoding();
+        const FieldRange range = updated_field_ranges[i];
+        encode_update(
+            out, world, schema, updated[i],
+            std::span<const core::FieldId>(updated_field_ids.data() + range.offset, range.count),
+            opts->mask_form);
+        encoding = &out;
       }
-      const Cand cand{false, i, 0.0f, encoding->byte_size(), encoding};
+      const BuildCand cand{false, i, 0.0f, encoding->byte_size(), encoding};
       if (is_mandatory(opts, updated[i])) {
         mandatory.push_back(cand);
         continue;
@@ -511,8 +601,10 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
       cands.back().score = priority_of(opts, updated[i]);
     }
     finish_phase(SnapshotPhase::Candidates);
-    auto entity_of = [&](const Cand& c) { return c.is_construct ? enter[c.idx] : updated[c.idx]; };
-    std::sort(cands.begin(), cands.end(), [&](const Cand& a, const Cand& b) {
+    auto entity_of = [&](const BuildCand& c) {
+      return c.is_construct ? enter[c.idx] : updated[c.idx];
+    };
+    std::sort(cands.begin(), cands.end(), [&](const BuildCand& a, const BuildCand& b) {
       if (a.score != b.score) {
         return a.score > b.score;
       }
@@ -523,13 +615,10 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
     });
     finish_phase(SnapshotPhase::Order);
 
-    auto include = [&](const Cand& c) {
+    auto include = [&](const BuildCand& c) {
       if (c.is_construct) {
         include_construct.push_back(c.idx);
         construct_encoding[c.idx] = c.encoding;
-        if (new_scope) {
-          constructed_now.insert(enter[c.idx]);
-        }
       } else {
         include_update.push_back(c.idx);
         update_encoding[c.idx] = c.encoding;
@@ -540,7 +629,7 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
     std::size_t running = 16;
     for (core::EntityId e : leave)
       running += varuint_bytes(e);
-    for (const Cand& c : mandatory) {
+    for (const BuildCand& c : mandatory) {
       running += c.bytes;
       include(c);
     }
@@ -552,9 +641,10 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
     if (overdrawn) {
       include(cands.front());
     }
-    std::vector<core::EntityId> deferred;
+    auto& deferred = scratch.deferred;
+    deferred.clear();
     for (std::size_t i = 0; i < cands.size(); ++i) {
-      const Cand& c = cands[i];
+      const BuildCand& c = cands[i];
       if (overdrawn) {
         if (i != 0) {
           deferred.push_back(entity_of(c));
@@ -572,12 +662,13 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
       stats->deferred_constructs = enter.size() - include_construct.size();
       stats->deferred_updates = updated.size() - include_update.size();
       stats->overdraw = overdrawn;
-      stats->deferred = std::move(deferred);
+      stats->deferred.assign(deferred.begin(), deferred.end());
     }
   }
   finish_phase(SnapshotPhase::Selection);
 
-  BitWriter w;
+  BitWriter& w = scratch.writer;
+  w.clear();
   w.write_bits(snapTick, 32);
   w.write_bits(client.ackedBaseline, 32);
 
@@ -596,8 +687,13 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
   // Every recorded encoding is already in this client's mask form.
   const MaskForm mask_form = opts ? opts->mask_form : MaskForm::Bits;
   for (std::size_t i : include_update) {
-    if (!update_encoding[i] || !w.append(*update_encoding[i]))
-      encode_update(w, world, schema, updated[i], updated_fields[i], mask_form);
+    if (!update_encoding[i] || !w.append(*update_encoding[i])) {
+      const FieldRange range = updated_field_ranges[i];
+      encode_update(
+          w, world, schema, updated[i],
+          std::span<const core::FieldId>(updated_field_ids.data() + range.offset, range.count),
+          mask_form);
+    }
     if (out_updated)
       out_updated->push_back(updated[i]);
   }
@@ -612,8 +708,8 @@ std::vector<std::uint8_t> build_snapshot_impl(const World& world, core::Tick sna
     for (core::EntityId e : stay) {
       new_scope->insert(e);
     }
-    for (core::EntityId e : constructed_now) {
-      new_scope->insert(e);
+    for (std::size_t i : include_construct) {
+      new_scope->insert(enter[i]);
     }
   }
 
@@ -716,11 +812,11 @@ bool Mirror::apply(const std::uint8_t* data, std::size_t len, MaskForm form) {
     if (!td)
       return false;
     ent.epoch = epoch;
-    std::vector<bool> mask(td->field_count(), false);
+    FieldMask mask(td->field_count());
     if (!read_mask(r, mask, form))
       return false;
     for (std::size_t f = 0; f < td->field_count(); ++f) {
-      if (!mask[f])
+      if (!mask.test(f))
         continue;
       ent.fields[f] = decode_field(r, td->fields[f]);
       ent.revision = ++next_revision_;

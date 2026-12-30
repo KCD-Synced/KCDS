@@ -343,3 +343,58 @@ KCD2S_TEST(connection, counts_what_it_sends_by_kind) {
   KCD2S_CHECK_EQ(again.resent_bytes, std::uint64_t{13});
   (void)cb;
 }
+
+KCD2S_TEST(connection, out_of_order_and_duplicate_acks_clear_outstanding_accurately) {
+  auto [a, b] = make_loopback_pair();
+  Connection ca(a.get()), cb(b.get());
+  ca.set_retransmit_params(2.0, 0.05, 1.0);
+  const auto ch = static_cast<std::uint8_t>(Channel::Events);
+
+  // Send message 0 in packet 0, message 1 in packet 1, message 2 in packet 2.
+  ca.queue(ch, one(10));
+  ca.flush(0.0);
+  kcd2s::transport::Datagram pkt0;
+  KCD2S_CHECK(b->recv(pkt0));
+
+  ca.queue(ch, one(11));
+  ca.flush(0.01);
+  kcd2s::transport::Datagram pkt1;
+  KCD2S_CHECK(b->recv(pkt1));
+
+  ca.queue(ch, one(12));
+  ca.flush(0.02);
+  kcd2s::transport::Datagram pkt2;
+  KCD2S_CHECK(b->recv(pkt2));
+  KCD2S_CHECK_EQ(ca.outstanding_reliable(), std::size_t{3});
+
+  // Ack only packet 2 (middle and front still outstanding).
+  kcd2s::wire::Packet ack;
+  ack.protocolId = kcd2s::wire::kProtocolId;
+  ack.peerSeq = 0;
+  ack.ackSeq = 2;
+  ack.ackBits = 0;
+  ack.flags = kcd2s::wire::kFlagAckValid;
+  auto bytes = kcd2s::wire::write_packet(ack);
+  b->send(bytes.data(), bytes.size());
+  (void)ca.receive(0.03);
+  KCD2S_CHECK_EQ(ca.outstanding_reliable(), std::size_t{2});
+
+  // Retransmit packet 0 only; duplicate ack of packet 2 must not double-decrement.
+  ack.peerSeq = 1;
+  ack.ackSeq = 2;
+  ack.ackBits = (1u << 1);  // acks packet 0 (2 - 1 - 1)
+  bytes = kcd2s::wire::write_packet(ack);
+  b->send(bytes.data(), bytes.size());
+  (void)ca.receive(0.04);
+  KCD2S_CHECK_EQ(ca.outstanding_reliable(), std::size_t{1});
+
+  // Finally ack packet 1 -> drains tombstoned packet 2 too.
+  ack.peerSeq = 2;
+  ack.ackSeq = 2;
+  ack.ackBits = (1u << 0) | (1u << 1);
+  bytes = kcd2s::wire::write_packet(ack);
+  b->send(bytes.data(), bytes.size());
+  (void)ca.receive(0.05);
+  KCD2S_CHECK_EQ(ca.outstanding_reliable(), std::size_t{0});
+  (void)cb;
+}

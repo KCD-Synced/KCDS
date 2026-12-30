@@ -5,9 +5,10 @@
 
 #include "kcd2s/testkit.hpp"
 
+using kcd2s::transport::AckedSeqs;
 using kcd2s::transport::AckSystem;
 
-static bool contains(const std::vector<std::uint16_t>& v, std::uint16_t x) {
+static bool contains(const AckedSeqs& v, std::uint16_t x) {
   return std::find(v.begin(), v.end(), x) != v.end();
 }
 
@@ -99,4 +100,18 @@ KCD2S_TEST(ack, roundtrip_two_systems) {
   auto acked = A.on_ack_received(ack_seq, ack_bits, 0.03);
   KCD2S_CHECK(contains(acked, s0));
   KCD2S_CHECK(contains(acked, s1));
+}
+
+KCD2S_TEST(ack, full_33_sequence_window_acks_all_without_overflow) {
+  AckSystem a;
+  for (std::uint16_t s = 0; s < 33; ++s) {
+    a.on_packet_sent(s, 0.0);
+  }
+  const AckedSeqs acked = a.on_ack_received(32, 0xFFFFFFFFu, 0.04);
+  KCD2S_CHECK_EQ(acked.size(), std::size_t{33});
+  for (std::uint16_t s = 0; s < 33; ++s) {
+    KCD2S_CHECK(contains(acked, s));
+  }
+  const AckedSeqs repeat = a.on_ack_received(32, 0xFFFFFFFFu, 0.05);
+  KCD2S_CHECK(repeat.empty());
 }
