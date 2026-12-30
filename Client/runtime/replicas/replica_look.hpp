@@ -30,6 +30,7 @@ template <class OwnerState>
 void apply_remote_aim(Remote& remote, const OwnerState& e, void* entity);
 extern template void apply_remote_aim<RemoteState>(Remote& remote, const RemoteState& e,
                                                    void* entity);
-void apply_remote_view(void* actor, const core::Vec3& direction);
+void apply_remote_view(void* actor, const core::Vec3& direction,
+                       const core::Quat* body_heading = nullptr);
 
 }  // namespace kcds::game_client

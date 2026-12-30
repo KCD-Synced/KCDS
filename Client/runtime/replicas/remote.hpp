@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "../../../Backend/integration/local/runtime.hpp"
+#include "kcd2s/integration/animation_props.hpp"
 #include "../animation/human_overlay.hpp"
 #include "../buffs/replica_buffs.hpp"
 #include "../knockout/replica_ragdoll_gate.hpp"
@@ -95,6 +96,25 @@ struct Remote {
   std::string replica_buffs_applied;
   ULONGLONG replica_buffs_applied_at = 0;
   kcds::runtime::buffs::replica::Mirror replica_buffs_mirror;
+  // Cached parsed AnimationProps field, invalidated immediately whenever the raw string changes.
+  struct CachedAnimationProps {
+    bool valid = false;
+    std::string raw;
+    std::string speed;
+    std::string pointing;
+    bool upper_body = false;
+    std::string talking;
+    std::string face_fragment;
+    std::string face_tags;
+    std::optional<kcd2s::integration::ShippedClip> shipped;
+    std::string props_field;
+    bool has_face = false;
+    bool has_speed_mark = false;
+    float mark_speed = 1.0f;
+    unsigned mark_layer = 0;
+    float mark_place = 0.0f;
+  };
+  CachedAnimationProps animation_props_cache;
   // What voice chat's effects read of the owner.
   bool voice_visor_closed = false;
   bool voice_riding = false;

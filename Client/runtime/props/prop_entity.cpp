@@ -667,14 +667,46 @@ void world_point(void* entity, const float local[3], float world[3]) {
 }
 
 void world_position(void* entity, float position[3]) {
+  if (!entity) {
+    position[0] = 0.0f;
+    position[1] = 0.0f;
+    position[2] = 0.0f;
+    return;
+  }
   const float* matrix = slot<GetWorldTM>(entity, kGetWorldTM)(entity);
+  if (!matrix) {
+    position[0] = 0.0f;
+    position[1] = 0.0f;
+    position[2] = 0.0f;
+    return;
+  }
   position[0] = matrix[3];
   position[1] = matrix[7];
   position[2] = matrix[11];
 }
 
 void world_pose(void* entity, float position[3], float rotation[4]) {
+  if (!entity) {
+    position[0] = 0.0f;
+    position[1] = 0.0f;
+    position[2] = 0.0f;
+    rotation[0] = 0.0f;
+    rotation[1] = 0.0f;
+    rotation[2] = 0.0f;
+    rotation[3] = 1.0f;
+    return;
+  }
   const float* matrix = slot<GetWorldTM>(entity, kGetWorldTM)(entity);
+  if (!matrix) {
+    position[0] = 0.0f;
+    position[1] = 0.0f;
+    position[2] = 0.0f;
+    rotation[0] = 0.0f;
+    rotation[1] = 0.0f;
+    rotation[2] = 0.0f;
+    rotation[3] = 1.0f;
+    return;
+  }
   position[0] = matrix[3];
   position[1] = matrix[7];
   position[2] = matrix[11];
@@ -800,7 +832,7 @@ bool joint_pose(void* entity, const char* joint, float position[3], float rotati
     return false;
   }
   const std::int16_t id = slot<JointId>(skeleton, kJointIdByName)(skeleton, joint);
-  if (id < 0) {
+  if (id < 0 || id >= joint_count(entity)) {
     return false;
   }
   const float* local = slot<AbsoluteJoint>(pose, kAbsoluteJoint)(pose, id);
@@ -973,7 +1005,7 @@ bool default_joint(void* entity, const char* joint, int which, float position[3]
     return false;
   }
   const std::int16_t id = slot<JointId>(skeleton, kJointIdByName)(skeleton, joint);
-  if (id < 0) {
+  if (id < 0 || id >= joint_count(entity)) {
     return false;
   }
   const float* pose = slot<DefaultJoint>(skeleton, std::size_t(which))(skeleton, id);
