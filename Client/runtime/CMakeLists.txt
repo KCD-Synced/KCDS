@@ -127,6 +127,9 @@ if(KCD2S_BUILD_TESTS)
   # What the game's profile and KCDS keep of the window mode (display).
   kcd2s_add_test(NAME runtime.window_mode_memory TARGET test_runtime_window_mode_memory
     SOURCES display/tests/window_mode_memory_test.cpp display/window_mode_memory.cpp)
+  # The pointer's scale in the borderless window's menus (display).
+  kcd2s_add_test(NAME runtime.mouse_scale TARGET test_runtime_mouse_scale
+    SOURCES display/tests/mouse_scale_test.cpp)
   # The client's logs stay small on disk (logging).
   kcd2s_add_test(NAME runtime.log_files TARGET test_runtime_log_files
     SOURCES logging/tests/log_files_test.cpp logging/log_files.cpp)

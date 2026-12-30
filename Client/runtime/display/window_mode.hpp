@@ -17,6 +17,12 @@
 //                choices set from the settings in effect, and the page shown.
 //  attribute writer (profile attributes, name, int value): the profile save writes res_fs, the
 //                window type, through it.
+//  mouse scale   (the hardware mouse's vtable + 0xA8): what the game divides the mouse's place in
+//                the window by before its menus get it. In a window it expects Windows to have
+//                shrunk the window to the desktop without the taskbar; the borderless window is
+//                never shrunk, so one taller than that had its menus lit below the pointer.
+//  renderer      gEnv->pRenderer: the size the menus are laid out in (vtable + 0x250 its width,
+//                + 0x248 its height).
 #pragma once
 
 namespace kcds::runtime::display::window_mode {
@@ -29,10 +35,15 @@ void start(Logger log);
 struct Natives {
   void* graphics_page = nullptr;
   void* write_int_attribute = nullptr;
+  void* mouse_scale = nullptr;
+  void* const* renderer = nullptr;
 };
 
-// Hooks both through the process's MinHook instance (already initialized). False, with nothing
-// enabled, when one is missing or a hook fails.
+// Hooks the first two through the process's MinHook instance (already initialized). False, with
+// nothing enabled, when one is missing or a hook fails.
 bool install(const Natives& natives);
+
+// The same for the pointer in the borderless window's menus.
+bool install_mouse_scale(const Natives& natives);
 
 }  // namespace kcds::runtime::display::window_mode
