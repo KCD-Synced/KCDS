@@ -182,6 +182,7 @@ class Host {
       server_.enable_parallel(settings_.snapshot_workers);
     // Before the resources' ids, so the first player of a session is 1.
     reserve_player_ids();
+    licence_verifier_.set_expected_port(socket_.local_port());
   }
   const config::HostSettings& settings() const {
     return settings_;
@@ -320,8 +321,15 @@ class Host {
             sdk::Value::Map{{"op", sdk::Value("masterListing")}, {"id", sdk::Value(id)}}))) {
       return false;
     }
+    licence_verifier_.set_expected_listing_id(id);
     licence_listing_pending_ = false;
     return true;
+  }
+  void set_expected_listing_id(std::string id) {
+    licence_verifier_.set_expected_listing_id(std::move(id));
+  }
+  void add_expected_licence_address(std::string_view ip) {
+    licence_verifier_.add_expected_address(ip);
   }
   // A metrics interval (metrics/server_metrics.hpp) for the resource host, which serves it as
   // Prometheus text at /metrics and as the health in /dynamic.json.
@@ -448,6 +456,7 @@ class Host {
   // Strict localhost isolation: drops any non-loopback UDP datagrams at the socket and ingress.
   void set_loopback_only(bool enabled) {
     socket_.set_loopback_only(enabled);
+    licence_verifier_.set_loopback_only(enabled);
   }
   bool loopback_only() const {
     return socket_.loopback_only();
@@ -487,6 +496,16 @@ class Host {
   void set_licence_clock(std::function<std::int64_t()> clock) {
     licence_clock_ = std::move(clock);
   }
+  void set_revocation_cache_limits(double ttl_seconds, std::size_t max_entries) {
+    revocation_ttl_seconds_ = ttl_seconds > 0.0 ? ttl_seconds : kDefaultRevocationTtlSeconds;
+    max_revoked_entries_ = max_entries > 0 ? max_entries : kDefaultMaxRevokedEntries;
+  }
+  std::size_t revoked_cache_size() const {
+    return revoked_accounts_.size() + revoked_discords_.size() + revoked_devices_.size();
+  }
+  std::size_t verified_admission_count() const {
+    return verified_admissions_.size();
+  }
   // Marks this server globally banned/revoked: immediately refuses new handshakes with
   // CONNECT_REFUSED(ServerBanned) and kicks all connected players.
   void mark_server_banned(std::string reason = {}) {
@@ -516,9 +535,9 @@ class Host {
   }
   // Applies live revocation items from Master (/v1/revocations or inline lease response) and
   // immediately kicks any active player whose verified account, Discord id, or device is revoked.
-  std::size_t apply_revocations(const std::vector<RevocationItem>& items) {
+  std::size_t apply_revocations(const std::vector<RevocationItem>& items, double now = -1.0) {
     std::size_t kicked = 0;
-    const double now = clock_seconds();
+    const double current_now = now >= 0.0 ? now : clock_seconds();
     for (const auto& item : items) {
       if (item.scope == "server") {
         const bool matches =
@@ -534,11 +553,14 @@ class Host {
         continue;
       }
       if (item.kind == "account") {
-        revoked_accounts_.insert(item.value);
+        revoked_accounts_.insert(item.value, current_now, revocation_ttl_seconds_,
+                                 max_revoked_entries_);
       } else if (item.kind == "discord") {
-        revoked_discords_.insert(item.value);
+        revoked_discords_.insert(item.value, current_now, revocation_ttl_seconds_,
+                                 max_revoked_entries_);
       } else if (item.kind == "device") {
-        revoked_devices_.insert(item.value);
+        revoked_devices_.insert(item.value, current_now, revocation_ttl_seconds_,
+                                max_revoked_entries_);
       } else {
         continue;
       }
@@ -561,7 +583,7 @@ class Host {
         if (hit) {
           server_.send_session_end(member.avatar, {integration::SessionEndKind::Banned,
                                                    "You have been globally banned from KCDS."});
-          kicks_[member.avatar] = now + 0.05;
+          kicks_[member.avatar] = current_now + 0.05;
           ++kicked;
         }
       }
@@ -654,11 +676,26 @@ class Host {
           }
         }
         if (gate_.admitted(k) && it == members_.end()) {
+          const bool enforce_native = native_licence_enforced_ || core::kPinMasterStrict;
+          std::optional<VerifiedJoinPass> verified_pass;
+          if (const auto verified = verified_admissions_.find(k);
+              verified != verified_admissions_.end()) {
+            verified_pass = std::move(verified->second.pass);
+            verified_admissions_.erase(verified);
+          } else if (enforce_native) {
+            // Fail closed: never admit or fall back to unverified JoinIdentity fields when
+            // native licence verification is enforced.
+            gate_.forget(k);
+            admitted_requests_.erase(k);
+            std::cout << "JOIN refused: missing verified licence admission state" << std::endl;
+            continue;
+          }
           const core::EntityId avatar = spawn_member_avatar();
           if (avatar == core::kInvalidEntity) {
             // Entity ids of this session are exhausted (or the world is full). Fail closed: never
             // admit a member without an avatar; the address must handshake again later.
             gate_.forget(k);
+            admitted_requests_.erase(k);
             std::cout << "JOIN refused: no entity id available" << std::endl;
             continue;
           }
@@ -676,13 +713,11 @@ class Host {
           m.peer = server_.add_client(m.frames.get(), m.avatar, settings_.interest_radius);
           m.report_slice = next_report_slice_++;
           m.session = transport::session_credentials_from_handshake(d);
-          if (const auto verified = verified_admissions_.find(k);
-              verified != verified_admissions_.end()) {
-            m.verified_store = verified->second.store;
-            m.verified_account = verified->second.account;
-            m.verified_discord_id = verified->second.discord;
-            m.verified_device_id = verified->second.device;
-            verified_admissions_.erase(verified);
+          if (verified_pass) {
+            m.verified_store = std::move(verified_pass->store);
+            m.verified_account = std::move(verified_pass->account);
+            m.verified_discord_id = std::move(verified_pass->discord);
+            m.verified_device_id = std::move(verified_pass->device);
           } else {
             const transport::JoinIdentity id = identity_of(k);
             if (!id.steam_id.empty()) {
@@ -873,6 +908,8 @@ class Host {
       // Only called after a response's cookie and identity echo agree. A new proof or
       // handshake must receive its own verdict; a late result for the old request is ignored.
       admissions_.erase(pending);
+      verified_admissions_.erase(source);
+      admitted_requests_.erase(source);
     }
   }
   void prune_abandoned_admissions(double now, std::uint64_t current_source) {
@@ -881,7 +918,17 @@ class Host {
           now - stale->second.started > kAdmissionTimeoutSeconds) {
         // Expired work must not reserve every slot and prevent queued peers from
         // reaching admission. Keep the current source long enough to send its refusal.
+        verified_admissions_.erase(stale->first);
+        admitted_requests_.erase(stale->first);
         stale = admissions_.erase(stale);
+      } else {
+        ++stale;
+      }
+    }
+    for (auto stale = verified_admissions_.begin(); stale != verified_admissions_.end();) {
+      if (stale->first != current_source && now - stale->second.at > kAdmissionTimeoutSeconds &&
+          admissions_.count(stale->first) == 0) {
+        stale = verified_admissions_.erase(stale);
       } else {
         ++stale;
       }
@@ -979,6 +1026,7 @@ class Host {
         socket_.send(from, reply);
       }
       queue_.erase(entry);
+      verified_admissions_.erase(source);
       return true;
     }
     const bool admitting = admissions_.count(source) != 0;
@@ -1033,19 +1081,20 @@ class Host {
     return nullptr;
   }
   bool is_player_revoked(const std::string& store, const std::string& account,
-                         const std::string& discord_id, const std::string& device_id) const {
+                         const std::string& discord_id, const std::string& device_id,
+                         double now) const {
     if (!account.empty()) {
-      if (revoked_accounts_.count(account) != 0) {
+      if (revoked_accounts_.contains(account, now)) {
         return true;
       }
-      if (!store.empty() && revoked_accounts_.count(store + ":" + account) != 0) {
+      if (!store.empty() && revoked_accounts_.contains(store + ":" + account, now)) {
         return true;
       }
     }
-    if (!discord_id.empty() && revoked_discords_.count(discord_id) != 0) {
+    if (!discord_id.empty() && revoked_discords_.contains(discord_id, now)) {
       return true;
     }
-    if (!device_id.empty() && revoked_devices_.count(device_id) != 0) {
+    if (!device_id.empty() && revoked_devices_.contains(device_id, now)) {
       return true;
     }
     return false;
@@ -1054,8 +1103,7 @@ class Host {
                         double now) {
     if (licence_listing_pending_)
       return false;  // public registration must supply the verifier's audience first
-    const bool enforce_native =
-        native_licence_enforced_ || (core::kPinMasterStrict && !socket_.loopback_only());
+    const bool enforce_native = native_licence_enforced_ || core::kPinMasterStrict;
     if (!scripts_ && !enforce_native)
       return !licence_listed_;  // low-level headless fixtures; the server executable latches true
     if (scripts_ && !scripts_->alive())
@@ -1065,9 +1113,10 @@ class Host {
     if (!verified_nonce || identity.echo != *verified_nonce)
       return false;
     discard_changed_admission(source, identity);
+    prune_abandoned_admissions(now, source);
 
     // Compiled C++ JoinPass verification runs BEFORE Node IPC so editing licence_gate.cjs cannot
-    // bypass Master's Ed25519 signature, binding, server pubkey binding, lifetime, or replay gate.
+    // bypass Master's Ed25519 signature, binding, server audience/pubkey, lifetime, or replay gate.
     auto send_native_refusal = [&](transport::RefusalReason reason, const std::string& text_str) {
       Datagram text;
       const bool has_text = !text_str.empty() && gate_.refusal_text(source, d, text_str, text);
@@ -1083,11 +1132,14 @@ class Host {
     if (enforce_native) {
       auto existing = admissions_.find(source);
       if (existing == admissions_.end()) {
+        verified_admissions_.erase(source);
         const std::int64_t unix_now =
             licence_clock_ ? licence_clock_() : static_cast<std::int64_t>(std::time(nullptr));
-        const LicenceCheckResult check = licence_verifier_.verify(
-            identity.licence, transport::licence_binding(*verified_nonce), unix_now);
+        const LicenceCheckResult check =
+            licence_verifier_.verify(identity.licence, transport::licence_binding(*verified_nonce),
+                                     unix_now, identity.steam_id);
         if (!check.allowed || !check.pass) {
+          verified_admissions_.erase(source);
           send_native_refusal(transport::RefusalReason::Rejected, check.reason);
           return false;
         }
@@ -1097,21 +1149,40 @@ class Host {
         }
         if (is_player_revoked(pass.store, pass.account,
                               pass.discord.empty() ? identity.discord_id : pass.discord,
-                              pass.device)) {
+                              pass.device, now)) {
+          verified_admissions_.erase(source);
           send_native_refusal(transport::RefusalReason::Banned,
                               "You have been globally banned from KCDS.");
           return false;
         }
-        if (verified_admissions_.size() >= kMaxIdentities) {
-          verified_admissions_.clear();
+        if (verified_admissions_.size() >= kMaxIdentities &&
+            verified_admissions_.count(source) == 0) {
+          for (auto it = verified_admissions_.begin(); it != verified_admissions_.end();) {
+            if (now - it->second.at > kAdmissionTimeoutSeconds ||
+                admissions_.count(it->first) == 0) {
+              it = verified_admissions_.erase(it);
+            } else {
+              ++it;
+            }
+          }
+          if (verified_admissions_.size() >= kMaxIdentities) {
+            send_native_refusal(
+                transport::RefusalReason::Rejected,
+                "This server cannot validate another licence pass yet. Please try again.");
+            return false;
+          }
         }
-        verified_admissions_[source] = std::move(pass);
+        verified_admissions_[source] = VerifiedAdmission{std::move(pass), now};
         if (!scripts_) {
-          return !licence_listed_;
+          if (licence_listed_) {
+            verified_admissions_.erase(source);
+            return false;
+          }
+          return true;
         }
       }
     } else if (is_player_revoked("steam", identity.steam_id, identity.discord_id,
-                                 identity.hardware_id)) {
+                                 identity.hardware_id, now)) {
       send_native_refusal(transport::RefusalReason::Banned,
                           "You have been globally banned from KCDS.");
       return false;
@@ -1154,7 +1225,11 @@ class Host {
     }
     if (!pending->second.decided)
       return false;
-    const bool allowed = pending->second.allowed;
+    bool allowed = pending->second.allowed;
+    if (allowed && enforce_native && verified_admissions_.count(source) == 0) {
+      allowed = false;
+      pending->second.reason = "Your licence verification expired. Please try again.";
+    }
     auto reason = transport::RefusalReason::Rejected;
     if (pending->second.timed_out) {
       reason = transport::RefusalReason::AdmissionTimeout;
@@ -1168,6 +1243,8 @@ class Host {
       reason = transport::RefusalReason::Kcd1Required;
     }
     if (!allowed) {
+      verified_admissions_.erase(source);
+      admitted_requests_.erase(source);
       // The handler's reason goes first, so it is there when the refusal ends the attempt. Both
       // answer one verified response and share one token of the refusal budget.
       Datagram text;
@@ -7054,6 +7131,8 @@ class Host {
       departures_.timeout += 1;
     }
     kicks_.erase(it->second.avatar);
+    verified_admissions_.erase(it->first);
+    admitted_requests_.erase(it->first);
     counters_.leaves += 1;
     return members_.erase(it);
   }
@@ -7180,6 +7259,64 @@ class Host {
   std::unordered_map<core::EntityId, double> kicks_;
   // How long a kicked player stays connected for its SESSION_END to arrive, in seconds.
   static constexpr double kKickDropDelaySeconds = 0.5;
+  struct VerifiedAdmission {
+    VerifiedJoinPass pass;
+    double at = 0.0;
+  };
+  // Bounded, TTL-evicted cache of recently revoked player identifiers. JoinPasses live at most
+  // 300s, so a 600s TTL blocks all pre-ban passes while bounding memory and letting lifted bans
+  // expire cleanly.
+  static constexpr double kDefaultRevocationTtlSeconds = 600.0;
+  static constexpr std::size_t kDefaultMaxRevokedEntries = 4096;
+  struct RevocationCache {
+    std::unordered_map<std::string, double> entries;
+
+    void insert(const std::string& value, double now, double ttl_seconds, std::size_t max_entries) {
+      if (value.empty()) {
+        return;
+      }
+      const double expires_at = now + ttl_seconds;
+      auto it = entries.find(value);
+      if (it != entries.end()) {
+        if (expires_at > it->second) {
+          it->second = expires_at;
+        }
+        return;
+      }
+      if (entries.size() >= max_entries) {
+        prune_expired(now);
+      }
+      while (entries.size() >= max_entries && !entries.empty()) {
+        auto oldest = entries.begin();
+        for (auto cur = entries.begin(); cur != entries.end(); ++cur) {
+          if (cur->second < oldest->second) {
+            oldest = cur;
+          }
+        }
+        entries.erase(oldest);
+      }
+      entries.emplace(value, expires_at);
+    }
+
+    bool contains(const std::string& value, double now) const {
+      const auto it = entries.find(value);
+      return it != entries.end() && it->second > now;
+    }
+
+    void prune_expired(double now) {
+      for (auto it = entries.begin(); it != entries.end();) {
+        if (it->second <= now) {
+          it = entries.erase(it);
+        } else {
+          ++it;
+        }
+      }
+    }
+
+    std::size_t size() const {
+      return entries.size();
+    }
+  };
   master::ServerIdentity server_identity_;
   std::optional<transport::MasterSignedLease> server_lease_;
   std::string server_id_;
@@ -7187,12 +7324,14 @@ class Host {
   bool native_licence_enforced_ = false;
   bool require_srv_binding_ = false;
   std::function<std::int64_t()> licence_clock_;
-  std::unordered_map<std::uint64_t, VerifiedJoinPass> verified_admissions_;
+  std::unordered_map<std::uint64_t, VerifiedAdmission> verified_admissions_;
   std::atomic<bool> server_banned_{false};
   std::string server_ban_reason_;
-  std::unordered_set<std::string> revoked_accounts_;
-  std::unordered_set<std::string> revoked_discords_;
-  std::unordered_set<std::string> revoked_devices_;
+  double revocation_ttl_seconds_ = kDefaultRevocationTtlSeconds;
+  std::size_t max_revoked_entries_ = kDefaultMaxRevokedEntries;
+  RevocationCache revoked_accounts_;
+  RevocationCache revoked_discords_;
+  RevocationCache revoked_devices_;
 };
 class Client {
  public:

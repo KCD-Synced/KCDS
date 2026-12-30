@@ -3391,12 +3391,15 @@
           var repeated = m.message && (m.reason || '').indexOf(m.message) === 0;
           if (m.message && !repeated) {
             said = el('div', 'reason-box');
-            // A central ban's words come from the KCDS Master, not the server.
+            // A central ban's or server-ban refusal's words come from the KCDS Master, not the server.
             said.appendChild(
               el(
                 'div',
                 'label',
-                m.kind === 'banned' || m.kind === 'licence' || m.kind === 'gameVersion'
+                m.kind === 'banned' ||
+                  m.kind === 'hostBanned' ||
+                  m.kind === 'licence' ||
+                  m.kind === 'gameVersion'
                   ? 'KCDS SAYS'
                   : 'THE REALM SAYS',
               ),

@@ -130,6 +130,11 @@ inline std::int64_t map_int(const sdk::Value& v, std::string_view key, std::int6
   return def;
 }
 
+inline bool map_bool(const sdk::Value& v, std::string_view key, bool def = false) {
+  const auto* f = map_field(v, key);
+  return f && f->tag() == sdk::Tag::Bool ? f->as_bool() : def;
+}
+
 inline bool is_ban_error_code(std::string_view code) {
   return code == "server_banned" || code == "token_revoked" || code == "operator_banned" ||
          code == "operator_not_in_guild";
@@ -289,28 +294,61 @@ class ServerLeaseClient {
     return request_lease_once(error_out);
   }
 
+  // Master paginates /v1/revocations at LIMIT 500; drain multiple pages per poll without ever
+  // advancing the cursor past the last item of a truncated page.
+  static constexpr std::size_t kRevocationPageLimit = 500;
+  static constexpr std::size_t kMaxRevocationPagesPerPoll = 16;
+
   bool poll_revocations_once() {
-    const std::int64_t since = revocation_epoch_.load(std::memory_order_acquire);
-    const std::string url = config_.master_url + "/v1/revocations?since=" + std::to_string(since);
-    const LeaseHttpResponse resp = config_.http_transport("GET", url, "");
-    if (!resp.error.empty() || resp.status != 200) {
-      return false;
-    }
-    const sdk::JsonResult parsed = sdk::json_to_value(resp.body);
-    if (!parsed.ok || parsed.value.tag() != sdk::Tag::Map) {
-      return false;
-    }
-    const std::int64_t epoch = lease_detail::map_int(parsed.value, "epoch", since);
-    if (epoch > since) {
-      revocation_epoch_.store(epoch, std::memory_order_release);
-    }
-    if (const auto* items = lease_detail::map_field(parsed.value, "items")) {
-      consume_revocation_array(*items);
+    for (std::size_t page = 0; page < kMaxRevocationPagesPerPoll; ++page) {
+      const std::int64_t since = revocation_epoch_.load(std::memory_order_acquire);
+      const std::string url = config_.master_url + "/v1/revocations?since=" + std::to_string(since);
+      const LeaseHttpResponse resp = config_.http_transport("GET", url, "");
+      if (!resp.error.empty() || resp.status != 200) {
+        return page > 0;
+      }
+      const sdk::JsonResult parsed = sdk::json_to_value(resp.body);
+      if (!parsed.ok || parsed.value.tag() != sdk::Tag::Map) {
+        return page > 0;
+      }
+      const std::int64_t reported_epoch = lease_detail::map_int(parsed.value, "epoch", since);
+      const bool has_more = lease_detail::map_bool(parsed.value, "hasMore", false);
+      const auto* items = lease_detail::map_field(parsed.value, "items");
+      const RevocationBatchResult batch =
+          items ? consume_revocation_array(*items) : RevocationBatchResult{};
+      const bool truncated = has_more || batch.item_count >= kRevocationPageLimit;
+      const std::int64_t next_epoch =
+          advance_revocation_epoch(since, reported_epoch, batch, truncated);
+      if (!truncated || next_epoch <= since) {
+        return true;
+      }
     }
     return true;
   }
 
  private:
+  struct RevocationBatchResult {
+    std::size_t item_count = 0;
+    std::int64_t max_item_epoch = 0;
+  };
+
+  std::int64_t advance_revocation_epoch(std::int64_t since, std::int64_t reported_epoch,
+                                        const RevocationBatchResult& batch, bool truncated) {
+    // When a page is truncated (LIMIT 500 or hasMore=true), advance strictly to the highest
+    // epoch actually received in items so items 501+ are never skipped even if an older Master
+    // reports a higher global MAX(epoch).
+    std::int64_t target = since;
+    if (truncated && batch.max_item_epoch > 0) {
+      target = std::max(since, batch.max_item_epoch);
+    } else {
+      target = std::max({since, batch.max_item_epoch, reported_epoch});
+    }
+    if (target > since) {
+      revocation_epoch_.store(target, std::memory_order_release);
+    }
+    return target;
+  }
+
   std::int64_t now_unix() const {
     return config_.unix_clock ? config_.unix_clock()
                               : static_cast<std::int64_t>(std::time(nullptr));
@@ -326,9 +364,10 @@ class ServerLeaseClient {
     banned_.store(true, std::memory_order_release);
   }
 
-  void consume_revocation_array(const sdk::Value& arr) {
+  RevocationBatchResult consume_revocation_array(const sdk::Value& arr) {
+    RevocationBatchResult result;
     if (arr.tag() != sdk::Tag::Array) {
-      return;
+      return result;
     }
     std::string my_sid;
     {
@@ -339,18 +378,18 @@ class ServerLeaseClient {
     }
     const std::string& my_spk = config_.identity.public_key_b64url();
     std::vector<RevocationItem> newly_seen;
-    std::int64_t highest_epoch = revocation_epoch_.load(std::memory_order_acquire);
     for (const sdk::Value& entry : arr.as_array()) {
       if (entry.tag() != sdk::Tag::Map) {
         continue;
       }
+      ++result.item_count;
       RevocationItem item;
       item.epoch = lease_detail::map_int(entry, "epoch", 0);
       item.scope = lease_detail::map_str(entry, "scope");
       item.kind = lease_detail::map_str(entry, "kind");
       item.value = lease_detail::map_str(entry, "value");
-      if (item.epoch > highest_epoch) {
-        highest_epoch = item.epoch;
+      if (item.epoch > result.max_item_epoch) {
+        result.max_item_epoch = item.epoch;
       }
       if (item.scope == "server") {
         const bool hits_us = (item.kind == "pubkey" && item.value == my_spk) ||
@@ -368,15 +407,13 @@ class ServerLeaseClient {
         newly_seen.push_back(std::move(item));
       }
     }
-    if (highest_epoch > revocation_epoch_.load(std::memory_order_acquire)) {
-      revocation_epoch_.store(highest_epoch, std::memory_order_release);
-    }
     if (!newly_seen.empty()) {
       std::lock_guard<std::mutex> lock(state_mutex_);
       for (auto& item : newly_seen) {
         pending_revocations_.push_back(std::move(item));
       }
     }
+    return result;
   }
 
   bool request_lease_once(std::string& error_out) {
@@ -485,14 +522,15 @@ class ServerLeaseClient {
       }
     }
 
-    const std::int64_t rev_epoch = lease_detail::map_int(
-        parsed.value, "revocationEpoch", revocation_epoch_.load(std::memory_order_acquire));
-    if (rev_epoch > revocation_epoch_.load(std::memory_order_acquire)) {
-      revocation_epoch_.store(rev_epoch, std::memory_order_release);
-    }
-    if (const auto* revs = lease_detail::map_field(parsed.value, "revocations")) {
-      consume_revocation_array(*revs);
-    }
+    const std::int64_t prev_epoch = revocation_epoch_.load(std::memory_order_acquire);
+    const std::int64_t rev_epoch =
+        lease_detail::map_int(parsed.value, "revocationEpoch", prev_epoch);
+    const bool has_more = lease_detail::map_bool(parsed.value, "hasMore", false);
+    const auto* revs = lease_detail::map_field(parsed.value, "revocations");
+    const RevocationBatchResult batch =
+        revs ? consume_revocation_array(*revs) : RevocationBatchResult{};
+    const bool truncated = has_more || batch.item_count >= kRevocationPageLimit;
+    advance_revocation_epoch(prev_epoch, rev_epoch, batch, truncated);
     return true;
   }
 

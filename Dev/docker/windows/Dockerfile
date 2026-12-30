@@ -117,6 +117,10 @@ ARG DEPS_DIR=""
 # A hotfix that keeps the previous release's wire label: kcds-<previous version> (as the server's
 # Dockerfile); empty: the version's own.
 ARG KCD2S_BUILD_SALT=""
+# Optional Master Ed25519 root public key overrides (64 hex chars) for zero-downtime key rotation;
+# empty: uses the baked k1 default in CMakeLists.txt.
+ARG KCDS_MASTER_PUBKEY_K1=""
+ARG KCDS_MASTER_PUBKEY_K2=""
 WORKDIR /src
 COPY . .
 # Every Release client target: the game client with its CEF runtime and web helper, the launch
@@ -125,7 +129,7 @@ COPY . .
 # copies of the game too (KCDS_MSSTORE_LAUNCH), whose licence the GDK proof checks. The build
 # secret is a BuildKit secret: CMake derives the handshake key from it, and it never lands in a
 # layer.
-RUN --mount=type=secret,id=build_secret,required=true --mount=type=secret,id=sentry_dsn,required=true     cmake -S . -B /build -G "Ninja Multi-Config" -DCMAKE_CONFIGURATION_TYPES=Release         -DKCDS_RELEASE_BUILD=ON -DKCDS_BUILD_SECRET_FILE=/run/secrets/build_secret -DKCDS_CRASH_DSN_FILE=/run/secrets/sentry_dsn ${KCD2S_BUILD_SALT:+-DKCD2S_BUILD_SALT=$KCD2S_BUILD_SALT} ${DEPS_DIR:+-DKCDS_DEPS_DIR=$DEPS_DIR}        -DCMAKE_TOOLCHAIN_FILE=/src/Dev/cmake/clang-cl-xwin.cmake        -DKCD2S_BUILD_GAME_CLIENT=ON -DKCD2S_BUILD_SERVER=OFF -DKCD2S_BUILD_TESTS=OFF -DKCDS_ENABLE_SENTRY=ON        -DKCD2S_MINHOOK_DIR=/deps/minhook -DKCDS_WEBVIEW2_ROOT=/deps/webview2        -DKCDS_GDK_INCLUDE_DIR=/deps/gdk/include -DKCDS_MSSTORE_LAUNCH=ON        -DKCDS_OPENSSL_INCLUDE=/deps/libressl/include        -DKCDS_OPENSSL_LIBCRYPTO=/deps/libressl/lib/crypto.lib     && cmake --build /build --config Release --parallel ${BUILD_JOBS}
+RUN --mount=type=secret,id=build_secret,required=true --mount=type=secret,id=sentry_dsn,required=true     cmake -S . -B /build -G "Ninja Multi-Config" -DCMAKE_CONFIGURATION_TYPES=Release         -DKCDS_RELEASE_BUILD=ON -DKCDS_BUILD_SECRET_FILE=/run/secrets/build_secret -DKCDS_CRASH_DSN_FILE=/run/secrets/sentry_dsn ${KCD2S_BUILD_SALT:+-DKCD2S_BUILD_SALT=$KCD2S_BUILD_SALT} ${KCDS_MASTER_PUBKEY_K1:+-DKCDS_MASTER_PUBKEY_K1=$KCDS_MASTER_PUBKEY_K1} ${KCDS_MASTER_PUBKEY_K2:+-DKCDS_MASTER_PUBKEY_K2=$KCDS_MASTER_PUBKEY_K2} ${DEPS_DIR:+-DKCDS_DEPS_DIR=$DEPS_DIR}        -DCMAKE_TOOLCHAIN_FILE=/src/Dev/cmake/clang-cl-xwin.cmake        -DKCD2S_BUILD_GAME_CLIENT=ON -DKCD2S_BUILD_SERVER=OFF -DKCD2S_BUILD_TESTS=OFF -DKCDS_ENABLE_SENTRY=ON        -DKCD2S_MINHOOK_DIR=/deps/minhook -DKCDS_WEBVIEW2_ROOT=/deps/webview2        -DKCDS_GDK_INCLUDE_DIR=/deps/gdk/include -DKCDS_MSSTORE_LAUNCH=ON        -DKCDS_OPENSSL_INCLUDE=/deps/libressl/include        -DKCDS_OPENSSL_LIBCRYPTO=/deps/libressl/lib/crypto.lib     && cmake --build /build --config Release --parallel ${BUILD_JOBS}
 
 # Every shipped client binary with its PDB, in the build's layout: the release uploads the symbols
 # to the crash server from here (Dev/tools/release/upload_symbols.py --build).

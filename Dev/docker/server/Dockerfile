@@ -17,9 +17,13 @@ COPY . .
 #   --build-arg KCD2S_BUILD_SALT=kcds-<previous version>
 # (the Windows release build takes the same -DKCD2S_BUILD_SALT); empty: the version's own.
 ARG KCD2S_BUILD_SALT=
+# Optional Master Ed25519 root public key overrides (64 hex chars) for zero-downtime key rotation;
+# empty: uses the baked k1 default in CMakeLists.txt.
+ARG KCDS_MASTER_PUBKEY_K1=""
+ARG KCDS_MASTER_PUBKEY_K2=""
 # How many compile jobs at once (--build-arg BUILD_JOBS=22); empty: one per core.
 ARG BUILD_JOBS=""
-RUN --mount=type=secret,id=build_secret,required=true     cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DKCD2S_BUILD_TESTS=OFF         -DKCDS_RELEASE_BUILD=ON -DKCDS_BUILD_SECRET_FILE=/run/secrets/build_secret         -DKCD2S_BUILD_GAME_CLIENT=OFF         ${KCD2S_BUILD_SALT:+-DKCD2S_BUILD_SALT=$KCD2S_BUILD_SALT}     && cmake --build /build --parallel ${BUILD_JOBS} --target kcd2s-server kcds-voice     && strip /build/Backend/integration/kcd2s-server
+RUN --mount=type=secret,id=build_secret,required=true     cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DKCD2S_BUILD_TESTS=OFF         -DKCDS_RELEASE_BUILD=ON -DKCDS_BUILD_SECRET_FILE=/run/secrets/build_secret         -DKCD2S_BUILD_GAME_CLIENT=OFF         ${KCD2S_BUILD_SALT:+-DKCD2S_BUILD_SALT=$KCD2S_BUILD_SALT}         ${KCDS_MASTER_PUBKEY_K1:+-DKCDS_MASTER_PUBKEY_K1=$KCDS_MASTER_PUBKEY_K1}         ${KCDS_MASTER_PUBKEY_K2:+-DKCDS_MASTER_PUBKEY_K2=$KCDS_MASTER_PUBKEY_K2}     && cmake --build /build --parallel ${BUILD_JOBS} --target kcd2s-server kcds-voice     && strip /build/Backend/integration/kcd2s-server
 
 # The runtime C# server resources run on: .NET compiled to WebAssembly, built by
 # Dev/tools/build_csharp_host.py with the SDK the CI pins (the official tarball, checked against

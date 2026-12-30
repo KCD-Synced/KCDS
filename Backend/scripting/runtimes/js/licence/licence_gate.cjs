@@ -289,9 +289,19 @@ class LicenceGate {
       ) {
         throw new Error('invalid configuration');
       }
-      const master = masterURL(raw.master ?? this.config.master, this.allowLoopbackHTTP);
-      if (!master) {
-        throw new Error('invalid master URL');
+      let master = this.config.master;
+      if ('master' in raw) {
+        if (this.allowLoopbackHTTP) {
+          master = masterURL(raw.master, true);
+          if (!master) {
+            throw new Error('invalid master URL');
+          }
+        } else {
+          this.host.bridge.log(
+            'host',
+            `${CONFIG_FILE}: "master" is not read; using the official KCDS Master`,
+          );
+        }
       }
       if ('required' in raw) {
         this.host.bridge.log(

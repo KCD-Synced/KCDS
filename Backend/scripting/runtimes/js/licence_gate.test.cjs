@@ -246,14 +246,22 @@ test('malformed configuration cannot disable the gate', async (t) => {
   }
 });
 
-test('production requires HTTPS; only an explicitly injected loopback transport may use HTTP', (t) => {
-  const log = { bridge: { log: () => {} } };
-  const root = configDirectory(t, '{"master":"http://127.0.0.1:12345"}');
-  const production = new LicenceGate(log);
-  production.load(root);
-  assert.equal(production.configInvalid, true);
+test('production ignores licence.json master overrides; only an injected test transport may override it', (t) => {
+  const logs = [];
+  const log = { bridge: { log: (_owner, text) => logs.push(text) } };
+  const httpRoot = configDirectory(t, '{"master":"http://127.0.0.1:12345"}');
+  const httpsEvilRoot = configDirectory(t, '{"master":"https://evil.example"}');
+
+  for (const root of [httpRoot, httpsEvilRoot]) {
+    const production = new LicenceGate(log);
+    production.load(root);
+    assert.equal(production.configInvalid, false);
+    assert.equal(production.config.master, 'https://master.kcdsynced.com');
+  }
+  assert.ok(logs.some((line) => /"master" is not read/.test(line)));
+
   const fixture = new LicenceGate(log, { fetch: async () => Response.json({}) });
-  fixture.load(root);
+  fixture.load(httpRoot);
   assert.equal(fixture.configInvalid, false);
   assert.equal(fixture.config.master, 'http://127.0.0.1:12345');
 });

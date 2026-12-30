@@ -17,6 +17,7 @@
 #include "kcd2s/core/version.hpp"
 #include "kcd2s/sdk/nui.hpp"
 #include "kcd2s/sdk/value.hpp"
+#include "kcd2s/transport/handshake.hpp"
 
 namespace kcd2s::local {
 
@@ -84,8 +85,30 @@ class LicenceVerifier {
     return own_server_pubkey_;
   }
 
+  void set_expected_listing_id(std::string listing_id) {
+    expected_listing_id_ = std::move(listing_id);
+  }
+
+  void set_expected_port(std::uint16_t port) {
+    expected_port_ = port;
+  }
+
+  void set_loopback_only(bool enabled) {
+    loopback_only_ = enabled;
+  }
+
+  void add_expected_address(std::string_view ip) {
+    const std::string norm = transport::normalize_ip_address(ip);
+    if (!norm.empty() && is_valid_ip_literal(norm) &&
+        std::find(expected_addresses_.begin(), expected_addresses_.end(), norm) ==
+            expected_addresses_.end()) {
+      expected_addresses_.push_back(norm);
+    }
+  }
+
   LicenceCheckResult verify(std::string_view pass_text, std::string_view expected_binding,
-                            std::int64_t now_unix = static_cast<std::int64_t>(std::time(nullptr))) {
+                            std::int64_t now_unix = static_cast<std::int64_t>(std::time(nullptr)),
+                            std::string_view claimed_steam_id = {}) {
     auto refuse = [](std::string why, std::string reason) {
       return LicenceCheckResult{false, std::move(why), std::move(reason), std::nullopt};
     };
@@ -213,7 +236,13 @@ class LicenceVerifier {
                     "Your licence pass is for another connection. Rejoin through the launcher.");
     }
 
-    // 4. Server public key binding check (v2 JoinPass "srv" field).
+    // 4. Server audience check (pass.server against expected listing ID or addr:<ip>:<port>).
+    if (has_server_audience_constraints() && !matches_server_audience(pass.server)) {
+      return refuse("wrongServer",
+                    "Your licence pass is for another server. Rejoin through the KCDS launcher.");
+    }
+
+    // 5. Server public key binding check (v2 JoinPass "srv" field).
     if (!pass.srv.empty()) {
       if (!own_server_pubkey_.empty() && pass.srv != own_server_pubkey_) {
         return refuse("wrongServer",
@@ -224,12 +253,19 @@ class LicenceVerifier {
                     "Your licence pass is not bound to this server. Rejoin through the launcher.");
     }
 
-    // 5. Strength check.
+    // 6. Strength check.
     if (pass.strength != "licence") {
       return refuse("strength", "Your store could not confirm a current game licence.");
     }
 
-    // 6. Anti-replay nonce check & consumption.
+    // 7. Steam account consistency check against claimed handshake Steam ID.
+    if (pass.store == "steam" && !claimed_steam_id.empty() && claimed_steam_id != pass.account) {
+      return refuse(
+          "unsigned",
+          "Your licence pass does not match your Steam account. Rejoin through the launcher.");
+    }
+
+    // 8. Anti-replay nonce check & consumption.
     if (nonces_.find(pass.nonce) != nonces_.end()) {
       return refuse("reused",
                     "Your licence pass was already used. Rejoin through the KCDS launcher.");
@@ -310,6 +346,173 @@ class LicenceVerifier {
     return true;
   }
 
+  static bool is_valid_ipv4(std::string_view s) {
+    if (s.empty() || s.size() > 15) {
+      return false;
+    }
+    int parts = 0;
+    std::size_t pos = 0;
+    while (pos <= s.size()) {
+      const std::size_t dot = s.find('.', pos);
+      const std::string_view part =
+          dot == std::string_view::npos ? s.substr(pos) : s.substr(pos, dot - pos);
+      if (part.empty() || part.size() > 3 || (part.size() > 1 && part[0] == '0')) {
+        return false;
+      }
+      int val = 0;
+      for (char c : part) {
+        if (c < '0' || c > '9') {
+          return false;
+        }
+        val = val * 10 + (c - '0');
+      }
+      if (val > 255) {
+        return false;
+      }
+      ++parts;
+      if (dot == std::string_view::npos) {
+        break;
+      }
+      pos = dot + 1;
+    }
+    return parts == 4;
+  }
+
+  static bool is_valid_ipv6(std::string_view s) {
+    if (s.size() < 2 || s.size() > 45 || s.find(':') == std::string_view::npos) {
+      return false;
+    }
+    bool seen_double_colon = false;
+    int groups = 0;
+    std::size_t i = 0;
+    if (s.rfind("::", 0) == 0) {
+      seen_double_colon = true;
+      i = 2;
+      if (i == s.size()) {
+        return true;
+      }
+    } else if (s[0] == ':') {
+      return false;
+    }
+    while (i < s.size()) {
+      const std::size_t colon = s.find(':', i);
+      const std::string_view token =
+          colon == std::string_view::npos ? s.substr(i) : s.substr(i, colon - i);
+      if (token.empty()) {
+        return false;
+      }
+      if (token.find('.') != std::string_view::npos) {
+        if (colon != std::string_view::npos || !is_valid_ipv4(token)) {
+          return false;
+        }
+        groups += 2;
+        break;
+      }
+      if (token.size() > 4) {
+        return false;
+      }
+      for (char c : token) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+          return false;
+        }
+      }
+      ++groups;
+      if (colon == std::string_view::npos) {
+        break;
+      }
+      if (colon + 1 < s.size() && s[colon + 1] == ':') {
+        if (seen_double_colon) {
+          return false;
+        }
+        seen_double_colon = true;
+        i = colon + 2;
+        if (i == s.size()) {
+          break;
+        }
+      } else {
+        i = colon + 1;
+        if (i == s.size()) {
+          return false;
+        }
+      }
+    }
+    return seen_double_colon ? (groups < 8) : (groups == 8);
+  }
+
+  static bool is_valid_ip_literal(std::string_view norm) {
+    return is_valid_ipv4(norm) || is_valid_ipv6(norm);
+  }
+
+  static bool parse_addr_audience(std::string_view server, std::string& ip_out,
+                                  std::uint16_t& port_out) {
+    if (server.size() > 128 || server.rfind("addr:", 0) != 0) {
+      return false;
+    }
+    const std::string_view rest = server.substr(5);
+    const std::size_t last_colon = rest.rfind(':');
+    if (last_colon == std::string_view::npos || last_colon == 0 || last_colon + 1 >= rest.size()) {
+      return false;
+    }
+    const std::string_view host_part = rest.substr(0, last_colon);
+    const std::string_view port_part = rest.substr(last_colon + 1);
+    if (port_part.empty() || port_part.size() > 5) {
+      return false;
+    }
+    std::uint32_t parsed_port = 0;
+    for (char c : port_part) {
+      if (c < '0' || c > '9') {
+        return false;
+      }
+      parsed_port = parsed_port * 10u + static_cast<std::uint32_t>(c - '0');
+    }
+    if (parsed_port < 1u || parsed_port > 65535u) {
+      return false;
+    }
+    const bool bracketed =
+        host_part.size() >= 2 && host_part.front() == '[' && host_part.back() == ']';
+    if (!bracketed && (host_part.find('[') != std::string_view::npos ||
+                       host_part.find(']') != std::string_view::npos)) {
+      return false;
+    }
+    const std::string norm = transport::normalize_ip_address(host_part);
+    if (!is_valid_ip_literal(norm)) {
+      return false;
+    }
+    ip_out = norm;
+    port_out = static_cast<std::uint16_t>(parsed_port);
+    return true;
+  }
+
+  bool has_server_audience_constraints() const {
+    return !expected_listing_id_.empty() || expected_port_ != 0 || loopback_only_ ||
+           !expected_addresses_.empty();
+  }
+
+  bool matches_server_audience(std::string_view server) const {
+    if (!loopback_only_ && !expected_listing_id_.empty() && server == expected_listing_id_) {
+      return true;
+    }
+    std::string addr_ip;
+    std::uint16_t addr_port = 0;
+    if (!parse_addr_audience(server, addr_ip, addr_port)) {
+      return false;
+    }
+    if (expected_port_ != 0 && addr_port != expected_port_) {
+      return false;
+    }
+    if (loopback_only_) {
+      return transport::is_strict_loopback_ip(addr_ip);
+    }
+    if (!expected_addresses_.empty()) {
+      if (transport::is_strict_loopback_ip(addr_ip)) {
+        return true;
+      }
+      return std::find(expected_addresses_.begin(), expected_addresses_.end(), addr_ip) !=
+             expected_addresses_.end();
+    }
+    return true;
+  }
+
   bool remember_nonce(const std::string& nonce, std::int64_t exp, std::int64_t now_unix) {
     if (nonces_.size() >= kMaxNonces) {
       for (auto it = nonces_.begin(); it != nonces_.end();) {
@@ -330,6 +533,10 @@ class LicenceVerifier {
   std::vector<core::PinnedMasterKey> keys_;
   std::string own_server_pubkey_;
   bool require_srv_ = false;
+  std::string expected_listing_id_;
+  std::uint16_t expected_port_ = 0;
+  bool loopback_only_ = false;
+  std::vector<std::string> expected_addresses_;
   std::unordered_map<std::string, std::int64_t> nonces_;
 };
 

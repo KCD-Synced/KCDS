@@ -6,6 +6,9 @@
 #include "kcd2s/core/crypto/ed25519.hpp"
 #include "kcd2s/testkit.hpp"
 
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -45,13 +48,13 @@ KCD2S_TEST(localhost_isolation, server_json_reads_server_token_without_overridin
       R"({"bind":"0.0.0.0","serverToken":"kcds_srv_example_token"})",
       [](const char*) { return false; }, problems);
   KCD2S_CHECK(problems.empty());
-  bool found = false;
+  KCD2S_CHECK(file.server_token.has_value());
+  KCD2S_CHECK_EQ(file.server_token.value_or(""), std::string("kcds_srv_example_token"));
+  // serverToken must NEVER be placed into file.variables (which is exported to child processes).
   for (const auto& [k, v] : file.variables) {
-    if (k == "KCDS_SERVER_TOKEN" && v == "kcds_srv_example_token") {
-      found = true;
-    }
+    (void)v;
+    KCD2S_CHECK(k != "KCDS_SERVER_TOKEN");
   }
-  KCD2S_CHECK(found);
 
   // Environment variable takes precedence over server.json.
   problems.clear();
@@ -59,7 +62,57 @@ KCD2S_TEST(localhost_isolation, server_json_reads_server_token_without_overridin
       R"({"serverToken":"from_file"})",
       [](const char* name) { return std::string(name) == "KCDS_SERVER_TOKEN"; }, problems);
   KCD2S_CHECK(problems.empty());
+  KCD2S_CHECK(!overridden.server_token.has_value());
   KCD2S_CHECK(overridden.variables.empty());
+}
+
+KCD2S_TEST(localhost_isolation, server_token_scrubbed_before_child_process_spawn) {
+#ifdef _WIN32
+  _putenv_s("KCDS_SERVER_TOKEN", "kcds_srv_super_secret_env_token");
+#else
+  setenv("KCDS_SERVER_TOKEN", "kcds_srv_super_secret_env_token", 1);
+#endif
+  const std::string token =
+      config::take_server_token_and_scrub_env(std::optional<std::string>("kcds_srv_from_file"));
+  KCD2S_CHECK_EQ(token, std::string("kcds_srv_super_secret_env_token"));
+  KCD2S_CHECK(std::getenv("KCDS_SERVER_TOKEN") == nullptr);
+
+  // Fallback to server.json token when env is unset, still keeping env scrubbed.
+  const std::string from_file =
+      config::take_server_token_and_scrub_env(std::optional<std::string>("kcds_srv_from_file"));
+  KCD2S_CHECK_EQ(from_file, std::string("kcds_srv_from_file"));
+  KCD2S_CHECK(std::getenv("KCDS_SERVER_TOKEN") == nullptr);
+
+#ifdef KCDS_TEST_NODE_PATH
+  const auto folder =
+      std::filesystem::temp_directory_path() / ("kcds-env-scrub-" + std::to_string(nonce()));
+  std::filesystem::create_directory(folder);
+  const auto out_file = folder / "env_check.txt";
+  {
+    std::ofstream script(folder / "check_env.cjs");
+    script << R"JS('use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const out = path.join(process.argv[2], 'env_check.txt');
+fs.writeFileSync(out, Object.prototype.hasOwnProperty.call(process.env, 'KCDS_SERVER_TOKEN') ? 'LEAKED' : 'CLEAN');
+)JS";
+  }
+  {
+    ScriptProcess child(process_text(KCDS_TEST_NODE_PATH),
+                        process_text((folder / "check_env.cjs").string()),
+                        process_text(folder.string()));
+    const double deadline = clock_seconds() + 3.0;
+    while (clock_seconds() < deadline && !std::filesystem::exists(out_file)) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
+  std::ifstream result(out_file);
+  std::string verdict;
+  std::getline(result, verdict);
+  KCD2S_CHECK_EQ(verdict, std::string("CLEAN"));
+  std::error_code ec;
+  std::filesystem::remove_all(folder, ec);
+#endif
 }
 
 KCD2S_TEST(localhost_isolation, loopback_socket_allows_loopback_and_blocks_remote_egress) {

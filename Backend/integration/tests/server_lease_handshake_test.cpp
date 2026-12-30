@@ -109,6 +109,7 @@ KCD2S_TEST(server_lease_handshake, valid_mutual_handshake_passes_and_binds_licen
                                           "::ffff:203.0.113.10", port, kNow - 10, kNow + 900);
   host.set_server_identity(identity);
   host.set_server_lease(lease, "srv-eu-1");
+  host.set_expected_listing_id("srv-eu-1");
   host.enable_native_licence_verifier(keys, identity.public_key_b64url(), true);
   host.set_licence_clock([kNow] { return kNow; });
 
@@ -292,6 +293,93 @@ KCD2S_TEST(server_lease_handshake, native_cpp_licence_verifier_blocks_forged_and
       master.sign_join_pass(2, "steam", "76561198000000099", "srv-a", srv_a.public_key_b64url(),
                             binding, "nonce_unique_00007", kNow - 300, kNow - 1);
   KCD2S_CHECK_EQ(verifier.verify(expired, binding, kNow).why, std::string("expired"));
+
+  // Mismatched claimed Steam ID rejected (without burning nonce).
+  const std::string steam_pass =
+      master.sign_join_pass(2, "steam", "76561198000000099", "srv-a", srv_a.public_key_b64url(),
+                            binding, "nonce_unique_00008", kNow - 5, kNow + 120);
+  KCD2S_CHECK_EQ(verifier.verify(steam_pass, binding, kNow, "76561198000000100").why,
+                 std::string("unsigned"));
+  KCD2S_CHECK(verifier.verify(steam_pass, binding, kNow, "76561198000000099").allowed);
+
+  // Audience validation: listing ID and addr:<ip>:<port> (including strict loopback-only mode).
+  LicenceVerifier listed_verifier;
+  listed_verifier.set_master_keys({master.pinned()});
+  listed_verifier.set_expected_listing_id("list123");
+  listed_verifier.set_expected_port(7777);
+  KCD2S_CHECK(
+      listed_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "list123", "", binding,
+                                        "nonce_aud_00000001", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .allowed);
+  KCD2S_CHECK_EQ(
+      listed_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "other999", "", binding,
+                                        "nonce_aud_00000002", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .why,
+      std::string("wrongServer"));
+  KCD2S_CHECK(
+      listed_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "addr:203.0.113.10:7777",
+                                        "", binding, "nonce_aud_00000003", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .allowed);
+  KCD2S_CHECK_EQ(
+      listed_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "addr:203.0.113.10:7778",
+                                        "", binding, "nonce_aud_00000004", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .why,
+      std::string("wrongServer"));
+
+  LicenceVerifier loopback_verifier;
+  loopback_verifier.set_master_keys({master.pinned()});
+  loopback_verifier.set_expected_port(7841);
+  loopback_verifier.set_loopback_only(true);
+  KCD2S_CHECK(
+      loopback_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "addr:127.0.0.1:7841", "",
+                                        binding, "nonce_lo_000000001", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .allowed);
+  KCD2S_CHECK(
+      loopback_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "addr:[::1]:7841", "",
+                                        binding, "nonce_lo_000000002", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .allowed);
+  KCD2S_CHECK_EQ(
+      loopback_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "addr:192.168.1.5:7841",
+                                        "", binding, "nonce_lo_000000003", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .why,
+      std::string("wrongServer"));
+  KCD2S_CHECK_EQ(
+      loopback_verifier
+          .verify(master.sign_join_pass(2, "steam", "76561198000000099", "list123", "", binding,
+                                        "nonce_lo_000000004", kNow - 5, kNow + 120),
+                  binding, kNow)
+          .why,
+      std::string("wrongServer"));
+}
+
+KCD2S_TEST(server_lease_handshake, baked_default_master_k1_pubkey_matches_live_master) {
+  const auto keys = kcd2s::core::pinned_master_keys();
+  const auto k1 = kcd2s::core::find_master_key(keys, "k1");
+  KCD2S_CHECK(k1.has_value());
+  if (!k1) {
+    return;
+  }
+  // Base64 VPXFL/OgWaEuuvN4t7fKP1EhUlmDBxJQ5fr5+3uYVE0=
+  static constexpr std::array<std::uint8_t, 32> kExpectedK1 = {
+      0x54, 0xf5, 0xc5, 0x2f, 0xf3, 0xa0, 0x59, 0xa1, 0x2e, 0xba, 0xf3,
+      0x78, 0xb7, 0xb7, 0xca, 0x3f, 0x51, 0x21, 0x52, 0x59, 0x83, 0x07,
+      0x12, 0x50, 0xe5, 0xfa, 0xf9, 0xfb, 0x7b, 0x98, 0x54, 0x4d,
+  };
+  KCD2S_CHECK(*k1 == kExpectedK1);
 }
 
 KCD2S_TEST(server_lease_handshake, server_identity_persists_across_reloads) {
@@ -347,6 +435,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 
   Host host("127.0.0.1", 0);
   host.set_server_identity(identity);
+  host.set_expected_listing_id("srv-t");
   host.enable_native_licence_verifier({master.pinned()}, identity.public_key_b64url(), true);
   host.set_licence_clock([kNow] { return kNow; });
   host.start_resources(process_text(KCDS_TEST_NODE_PATH),
@@ -394,6 +483,105 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   }
   KCD2S_CHECK(valid_client.established());
   KCD2S_CHECK_EQ(host.member_count(), std::size_t{1});
+  KCD2S_CHECK_EQ(host.verified_admission_count(), std::size_t{0});
+
+  std::error_code ec;
+  std::filesystem::remove_all(folder, ec);
+}
+
+KCD2S_TEST(server_lease_handshake,
+           verified_admissions_erased_on_script_reject_and_localhost_native_enforced) {
+  Winsock winsock;
+  const std::int64_t kNow = 1800000000;
+  const auto master = MasterSigner::make("k1", 0x91);
+
+  const auto folder =
+      std::filesystem::temp_directory_path() / ("kcds-reject-js-" + std::to_string(nonce()));
+  std::filesystem::create_directory(folder);
+  {
+    std::ofstream script(folder / "reject.cjs");
+    script << R"JS('use strict';
+const readline = require('node:readline');
+const { encode, decode } = require(process.env.KCDS_TEST_CODEC);
+const send = value => process.stdout.write(encode(value).toString('hex') + '\n');
+readline.createInterface({ input: process.stdin }).on('line', line => {
+  const event = decode(Buffer.from(line, 'hex'));
+  if (event.op === 'playerConnecting') {
+    const ok = event.nickname === 'AllowedPlayer';
+    send({ op: 'playerConnectingResult', request: event.request, allowed: ok, reason: ok ? '' : 'denied by script' });
+  }
+});
+)JS";
+  }
+#ifdef _WIN32
+  SetEnvironmentVariableA("KCDS_TEST_CODEC", KCDS_TEST_CODEC_PATH);
+#else
+  setenv("KCDS_TEST_CODEC", KCDS_TEST_CODEC_PATH, 1);
+#endif
+
+  Host host("127.0.0.1", 0);
+  host.set_loopback_only(true);
+  host.enable_native_licence_verifier({master.pinned()}, {}, false);
+  host.set_licence_clock([kNow] { return kNow; });
+  host.start_resources(process_text(KCDS_TEST_NODE_PATH),
+                       process_text((folder / "reject.cjs").string()),
+                       process_text(folder.string()));
+
+  const std::string addr_server = "addr:127.0.0.1:" + std::to_string(host.port());
+
+  // 1. Valid pass for localhost rejected by script -> verified_admissions_ is cleaned up.
+  Client rejected_client("127.0.0.1", host.port());
+  rejected_client.set_identity("BlockedPlayer", "76561198000000501", "", "");
+  rejected_client.set_licence_request_provider([&](const Client::LicenceRequest& req) {
+    return Client::LicenceProof{master.sign_join_pass(2, "steam", "76561198000000501", addr_server,
+                                                      "", transport::licence_binding(req.nonce),
+                                                      "nonce_reject_clean_1", kNow - 5, kNow + 120),
+                                120.0};
+  });
+  const double reject_deadline = clock_seconds() + 3.0;
+  while (clock_seconds() < reject_deadline && !rejected_client.last_refusal().has_value()) {
+    host.tick(clock_seconds());
+    rejected_client.tick(clock_seconds());
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  KCD2S_CHECK(!rejected_client.established());
+  KCD2S_CHECK(rejected_client.last_refusal() == transport::RefusalReason::Rejected);
+  KCD2S_CHECK_EQ(host.member_count(), std::size_t{0});
+  KCD2S_CHECK_EQ(host.verified_admission_count(), std::size_t{0});
+
+  // 2. Wrong-port pass on localhost rejected natively before script runs.
+  Client wrong_port_client("127.0.0.1", host.port());
+  wrong_port_client.set_identity("AllowedPlayer", "76561198000000502", "", "");
+  wrong_port_client.set_licence_request_provider([&](const Client::LicenceRequest& req) {
+    return Client::LicenceProof{
+        master.sign_join_pass(2, "steam", "76561198000000502", "addr:127.0.0.1:65534", "",
+                              transport::licence_binding(req.nonce), "nonce_wrong_port_1", kNow - 5,
+                              kNow + 120),
+        120.0};
+  });
+  tick_both(host, wrong_port_client, 0.35);
+  KCD2S_CHECK(!wrong_port_client.established());
+  KCD2S_CHECK_EQ(host.member_count(), std::size_t{0});
+  KCD2S_CHECK_EQ(host.verified_admission_count(), std::size_t{0});
+
+  // 3. Valid pass for localhost with matching Steam ID and addr:127.0.0.1:<port> succeeds.
+  Client good_client("127.0.0.1", host.port());
+  good_client.set_identity("AllowedPlayer", "76561198000000503", "", "");
+  good_client.set_licence_request_provider([&](const Client::LicenceRequest& req) {
+    return Client::LicenceProof{master.sign_join_pass(2, "steam", "76561198000000503", addr_server,
+                                                      "", transport::licence_binding(req.nonce),
+                                                      "nonce_good_local_1", kNow - 5, kNow + 120),
+                                120.0};
+  });
+  const double good_deadline = clock_seconds() + 3.0;
+  while (clock_seconds() < good_deadline && !good_client.established()) {
+    host.tick(clock_seconds());
+    good_client.tick(clock_seconds());
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  KCD2S_CHECK(good_client.established());
+  KCD2S_CHECK_EQ(host.member_count(), std::size_t{1});
+  KCD2S_CHECK_EQ(host.verified_admission_count(), std::size_t{0});
 
   std::error_code ec;
   std::filesystem::remove_all(folder, ec);

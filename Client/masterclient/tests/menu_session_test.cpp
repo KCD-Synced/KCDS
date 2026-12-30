@@ -209,6 +209,15 @@ KCD2S_TEST(menu_session, failures_carry_kind_reason_and_code) {
   KCD2S_CHECK(!out.empty() && contains(out[0], "refused: KCDS central ban"));
   KCD2S_CHECK(!out.empty() && contains(out[0], R"("message":"Reason: Cheating.")"));
 
+  // A banned/unauthorized host server: distinct hostBanned kind with player-reassuring copy.
+  session.handle_page_message(R"({"type":"connect","id":"kit"})");
+  out = session.join_failed(JoinFailure::HostBanned, JoinStep::Admission, "",
+                            "Server token revoked.");
+  KCD2S_CHECK(!out.empty() && contains(out[0], R"("kind":"hostBanned")"));
+  KCD2S_CHECK(!out.empty() && contains(out[0], "Other servers are unaffected."));
+  KCD2S_CHECK(!out.empty() && contains(out[0], "refused: server unauthorized or banned"));
+  KCD2S_CHECK(!out.empty() && contains(out[0], R"("message":"Server token revoked.")"));
+
   session.handle_page_message(R"({"type":"connect","id":"kit"})");
   out = session.join_failed(JoinFailure::Timeout, JoinStep::Reaching, "");
   KCD2S_CHECK(!out.empty() && contains(out[0], R"("kind":"timeout","step":0)"));

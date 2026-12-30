@@ -13,6 +13,7 @@
 // as it always did, and a variable set by the owner wins. Unknown keys and values of the wrong type
 // are reported and left out; nothing in the file can stop the server from starting.
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <optional>
@@ -42,7 +43,6 @@ inline constexpr FileSetting kFileSettings[] = {
     {"tags", "KCDS_SERVER_TAGS", SettingKind::List},
     {"website", "KCDS_SERVER_WEBSITE", SettingKind::Text},
     {"master", "KCDS_MASTER_URL", SettingKind::SwitchOrText},
-    {"serverToken", "KCDS_SERVER_TOKEN", SettingKind::Text},
     {"password", "KCDS_SERVER_PASSWORD", SettingKind::Text},
     {"requireDiscord", "KCDS_REQUIRE_DISCORD", SettingKind::Switch},
     {"kcd1Map", "KCDS_KCD1_MAP", SettingKind::Switch},
@@ -176,11 +176,47 @@ inline std::optional<std::string> setting_text(const sdk::Value& value, SettingK
 }
 
 struct ServerFile {
-  // Variables to set: those of server.json the environment leaves unset.
+  // Variables to set: those of server.json the environment leaves unset (never KCDS_SERVER_TOKEN).
   std::vector<std::pair<std::string, std::string>> variables;
+  // Sensitive server registration token from server.json (kept out of process env for child
+  // process isolation).
+  std::optional<std::string> server_token;
   // port, bind, level, node, resourceHost and resources from the file.
   ServerStart start;
 };
+
+// Removes an environment variable from this process so child processes (e.g. Node.js resources)
+// cannot inherit it.
+inline void unset_environment_variable(const char* name) {
+#ifdef _WIN32
+  _putenv_s(name, "");
+#else
+  unsetenv(name);
+#endif
+}
+
+// Reads KCDS_SERVER_TOKEN from the environment (preferred) or server.json, then immediately
+// strips KCDS_SERVER_TOKEN from the process environment before any child process is spawned.
+inline std::string take_server_token_and_scrub_env(const std::optional<std::string>& file_token) {
+  std::string token;
+#ifdef _WIN32
+  char* value = nullptr;
+  std::size_t length = 0;
+  if (_dupenv_s(&value, &length, "KCDS_SERVER_TOKEN") == 0 && value) {
+    token.assign(value);
+    std::free(value);
+  }
+#else
+  if (const char* value = std::getenv("KCDS_SERVER_TOKEN")) {
+    token.assign(value);
+  }
+#endif
+  if (token.empty() && file_token && !file_token->empty()) {
+    token = *file_token;
+  }
+  unset_environment_variable("KCDS_SERVER_TOKEN");
+  return token;
+}
 
 // Reads server.json's text. is_set(variable) tells whether the environment has the variable.
 inline ServerFile read_server_file(const std::string& text,
@@ -209,6 +245,15 @@ inline ServerFile read_server_file(const std::string& text,
         *start_key->second = *text_value;
       } else {
         problems.push_back("server.json: ignoring " + key + " (wrong type)");
+      }
+      continue;
+    }
+    if (key == "serverToken") {
+      const auto text_value = setting_text(value, SettingKind::Text);
+      if (!text_value) {
+        problems.push_back("server.json: ignoring serverToken (wrong type)");
+      } else if (!is_set("KCDS_SERVER_TOKEN")) {
+        file.server_token = *text_value;
       }
       continue;
     }

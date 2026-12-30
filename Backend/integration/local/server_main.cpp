@@ -81,6 +81,45 @@ double tick_rate_from_environment() {
   }
   return *parsed;
 }
+// Parses a dev/test Master public key override ("<kid>:<64-hex>") when !kPinMasterStrict.
+bool parse_test_master_pubkey(const std::optional<std::string>& raw, std::string& kid_storage,
+                              kcd2s::core::PinnedMasterKey& out) {
+  if (!raw || raw->empty()) {
+    return false;
+  }
+  const std::size_t colon = raw->find(':');
+  if (colon == std::string::npos || colon == 0 || colon > 32) {
+    return false;
+  }
+  const std::string_view hex = std::string_view(*raw).substr(colon + 1);
+  if (hex.size() != 64) {
+    return false;
+  }
+  std::array<std::uint8_t, 32> bytes{};
+  auto nibble = [](char c) -> int {
+    if (c >= '0' && c <= '9') {
+      return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+      return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+      return c - 'A' + 10;
+    }
+    return -1;
+  };
+  for (std::size_t i = 0; i < 32; ++i) {
+    const int hi = nibble(hex[2 * i]);
+    const int lo = nibble(hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) {
+      return false;
+    }
+    bytes[i] = static_cast<std::uint8_t>((hi << 4) | lo);
+  }
+  kid_storage = raw->substr(0, colon);
+  out = kcd2s::core::PinnedMasterKey{kid_storage, bytes};
+  return out.active();
+}
 }  // namespace
 int main(int argc, char** argv) {
   try {
@@ -94,6 +133,7 @@ int main(int argc, char** argv) {
       return 2;
     }
     settings_file::ServerStart from_file;
+    std::optional<std::string> file_server_token;
     const std::string config_path = start.config.value_or("server.json");
     // KCDS-Admin edits this file: the resource host learns where it is.
     std::error_code absolute_error;
@@ -121,6 +161,7 @@ int main(int argc, char** argv) {
       for (const auto& [name, value] : file.variables)
         set_environment(name, value);
       from_file = file.start;
+      file_server_token = file.server_token;
       std::cout << "CONFIG " << config_path << ": " << file.variables.size()
                 << " settings the environment does not set" << std::endl;
     } else if (start.config) {
@@ -138,8 +179,13 @@ int main(int argc, char** argv) {
     }
     const std::string ip = settings_file::first_of(
         start.bind, environment_value("KCDS_SERVER_BIND"), from_file.bind, "127.0.0.1");
-    // Server token: required for every non-localhost server (listed AND unlisted). Never logged.
-    const std::string server_token = environment_value("KCDS_SERVER_TOKEN").value_or("");
+    // Server token: required for every non-localhost server (listed AND unlisted). Never logged
+    // and immediately stripped from the process environment before Node.js resources are spawned.
+    std::string server_token = settings_file::take_server_token_and_scrub_env(file_server_token);
+    if (file_server_token) {
+      kcd2s::core::crypto::wipe_memory(file_server_token->data(), file_server_token->size());
+      file_server_token.reset();
+    }
     const bool localhost_only = server_token.empty();
     if (localhost_only && !kcd2s::local::master::is_strict_loopback_bind(ip)) {
       std::cerr << "ERROR: Refusing to bind non-loopback address \"" << ip
@@ -284,8 +330,22 @@ int main(int argc, char** argv) {
     std::unique_ptr<kcd2s::local::master::MasterRegistration> listing;
     std::unique_ptr<kcd2s::local::master::UnlistedCount> unlisted_count;
     std::unique_ptr<kcd2s::local::master::ServerLeaseClient> lease_client;
+    std::string test_master_kid_storage;
     if (localhost_only) {
-      // Strict localhost isolation: no Master/remote outbound calls.
+      // Strict localhost isolation: no Master/remote outbound calls, while compiled C++
+      // LicenceVerifier still enforces Master-signed JoinPasses for addr:127.0.0.1:<port> /
+      // addr:[::1]:<port> so editing licence_gate.cjs cannot weaken global player bans.
+      std::vector<kcd2s::core::PinnedMasterKey> master_keys = kcd2s::core::pinned_master_keys();
+      if constexpr (!kcd2s::core::kPinMasterStrict) {
+        kcd2s::core::PinnedMasterKey test_key{};
+        if (parse_test_master_pubkey(environment_value("KCDS_TEST_MASTER_PUBKEY"),
+                                     test_master_kid_storage, test_key)) {
+          master_keys.push_back(test_key);
+        }
+      }
+      if (!master_keys.empty() || kcd2s::core::kPinMasterStrict) {
+        host.enable_native_licence_verifier(std::move(master_keys), {}, false);
+      }
       std::cout << "LOCALHOST strictly isolated to loopback (" << ip
                 << "): non-loopback packets dropped, Master outbound calls disabled" << std::endl;
     } else {
@@ -312,7 +372,8 @@ int main(int argc, char** argv) {
           lease_cfg.master_url = kcd2s::core::kPinnedMasterUrl;
         }
       }
-      lease_cfg.server_token = server_token;
+      lease_cfg.server_token = std::move(server_token);
+      kcd2s::core::crypto::wipe_memory(server_token.data(), server_token.size());
       lease_cfg.identity = identity;
       lease_cfg.host_components = kcd2s::local::master::collect_host_components();
       lease_cfg.port = host.port();

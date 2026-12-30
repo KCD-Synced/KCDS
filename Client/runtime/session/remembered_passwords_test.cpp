@@ -49,8 +49,10 @@ KCD2S_TEST(remembered_passwords, remembered_sealed_and_given_back) {
   Store store(path, seal, unseal);
   store.load();
   std::vector<std::string> replies;
-  KCD2S_CHECK(
-      store.handle(R"({"type":"rememberPassword","key":"id:abc","password":"se\"cret"})", replies));
+  // Quotes escaped in JSON (raw strings with \" kept out of KCD2S_CHECK macros for MSVC).
+  const std::string remember_msg =
+      R"({"type":"rememberPassword","key":"id:abc","password":"se\"cret"})";
+  KCD2S_CHECK(store.handle(remember_msg, replies));
   KCD2S_CHECK(replies.empty());
   // The file never holds the password as text.
   const std::string file = read_all(path);
@@ -61,8 +63,8 @@ KCD2S_TEST(remembered_passwords, remembered_sealed_and_given_back) {
   again.load();
   KCD2S_CHECK(again.handle(R"({"type":"passwords"})", replies));
   KCD2S_CHECK_EQ(replies.size(), std::size_t(1));
-  KCD2S_CHECK_EQ(replies[0],
-                 std::string(R"({"type":"passwords","passwords":{"id:abc":"se\"cret"}})"));
+  const std::string expected_reply = R"({"type":"passwords","passwords":{"id:abc":"se\"cret"}})";
+  KCD2S_CHECK_EQ(replies[0], expected_reply);
   // An empty password forgets the key.
   replies.clear();
   KCD2S_CHECK(again.handle(R"({"type":"rememberPassword","key":"id:abc","password":""})", replies));
@@ -82,9 +84,10 @@ KCD2S_TEST(remembered_passwords, other_messages_and_bad_values_are_left) {
   // Taken as the store's, but not kept: a control character, a password too long.
   KCD2S_CHECK(
       store.handle(R"({"type":"rememberPassword","key":"id:a\u0001","password":"x"})", replies));
-  KCD2S_CHECK(store.handle(std::string(R"({"type":"rememberPassword","key":"id:b","password":")") +
-                               std::string(65, 'p') + "\"}",
-                           replies));
+  const std::string long_password_msg =
+      std::string(R"({"type":"rememberPassword","key":"id:b","password":")") +
+      std::string(65, 'p') + "\"}";
+  KCD2S_CHECK(store.handle(long_password_msg, replies));
   KCD2S_CHECK(store.passwords().empty());
   // A file another Windows user's DPAPI sealed does not unseal: left out.
   {

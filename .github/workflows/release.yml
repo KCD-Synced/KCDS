@@ -111,6 +111,8 @@ jobs:
         env:
           KCDS_BUILD_SECRET: ${{ secrets.KCDS_BUILD_SECRET }}
           KCD2S_BUILD_SALT: ${{ vars.KCD2S_BUILD_SALT }}
+          KCDS_MASTER_PUBKEY_K1: ${{ vars.KCDS_MASTER_PUBKEY_K1 }}
+          KCDS_MASTER_PUBKEY_K2: ${{ vars.KCDS_MASTER_PUBKEY_K2 }}
         run: |
           if [ -z "${KCDS_BUILD_SECRET:-}" ]; then
             echo "KCDS_BUILD_SECRET is not set (environment build)"
@@ -120,6 +122,8 @@ jobs:
           printf '%s' "$KCDS_BUILD_SECRET" > "$secrets/build-secret"
           docker build -f Dev/docker/server/Dockerfile \
             --build-arg "KCD2S_BUILD_SALT=${KCD2S_BUILD_SALT:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K1=${KCDS_MASTER_PUBKEY_K1:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K2=${KCDS_MASTER_PUBKEY_K2:-}" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.licenses=PolyForm-Strict-1.0.0" \
             --secret "id=build_secret,src=$secrets/build-secret" -t kcds-server:build .
@@ -154,6 +158,8 @@ jobs:
           KCDS_CRASH_DSN: ${{ secrets.KCDS_CRASH_DSN }}
           KCDS_BUILD_SECRET: ${{ secrets.KCDS_BUILD_SECRET }}
           KCD2S_BUILD_SALT: ${{ vars.KCD2S_BUILD_SALT }}
+          KCDS_MASTER_PUBKEY_K1: ${{ vars.KCDS_MASTER_PUBKEY_K1 }}
+          KCDS_MASTER_PUBKEY_K2: ${{ vars.KCDS_MASTER_PUBKEY_K2 }}
         run: |
           # Every release reports its crashes: a build without the crash DSN is refused, not
           # quietly built without reports.
@@ -173,6 +179,8 @@ jobs:
             --secret "id=build_secret,src=$secrets/build-secret" \
             --build-arg "UPDATE_ORIGIN=https://updates.kcdsynced.com" \
             --build-arg "KCD2S_BUILD_SALT=${KCD2S_BUILD_SALT:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K1=${KCDS_MASTER_PUBKEY_K1:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K2=${KCDS_MASTER_PUBKEY_K2:-}" \
             --output dist .
           # The same build's binaries with their PDBs (the layers are the package's), for the
           # crash server's symbols below.
@@ -180,9 +188,13 @@ jobs:
             --secret "id=sentry_dsn,src=$secrets/sentry-dsn" \
             --secret "id=build_secret,src=$secrets/build-secret" \
             --build-arg "KCD2S_BUILD_SALT=${KCD2S_BUILD_SALT:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K1=${KCDS_MASTER_PUBKEY_K1:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K2=${KCDS_MASTER_PUBKEY_K2:-}" \
             --output symbols .
           docker build -f Dev/docker/server/Dockerfile --target package \
             --build-arg "KCD2S_BUILD_SALT=${KCD2S_BUILD_SALT:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K1=${KCDS_MASTER_PUBKEY_K1:-}" \
+            --build-arg "KCDS_MASTER_PUBKEY_K2=${KCDS_MASTER_PUBKEY_K2:-}" \
             --secret "id=build_secret,src=$secrets/build-secret" --output dist .
           rm -rf "$secrets"
           cat dist/SHA256SUMS.txt dist/SHA256SUMS-linux.txt

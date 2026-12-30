@@ -71,7 +71,7 @@ KCD2S_TEST(live_revocation, lease_client_signs_request_verifies_lease_and_evicts
   cfg.name = "Live Revocation Test";
   cfg.listed = false;
   cfg.max_players = 16;
-  cfg.version = "1.3.5";
+  cfg.version = "1.4.0";
   cfg.master_keys = keys;
   cfg.unix_clock = [kNow] { return kNow; };
   cfg.http_transport = [&](const char* method, const std::string& url,
@@ -130,6 +130,7 @@ KCD2S_TEST(live_revocation, lease_client_signs_request_verifies_lease_and_evicts
 
   host.set_server_identity(identity);
   host.set_server_lease(lease_client.current_lease(), "srv-live");
+  host.set_expected_listing_id("srv-live");
   host.enable_native_licence_verifier(keys, identity.public_key_b64url(), true);
   host.set_licence_clock([kNow] { return kNow; });
 
@@ -211,4 +212,77 @@ KCD2S_TEST(live_revocation, lease_client_signs_request_verifies_lease_and_evicts
   if (ended_b) {
     KCD2S_CHECK(ended_b->kind == kcd2s::integration::SessionEndKind::Banned);
   }
+}
+
+KCD2S_TEST(live_revocation, paginated_revocations_drain_all_pages_without_skipping_items) {
+  const auto identity = master::ServerIdentity::generate();
+  std::vector<std::string> observed_urls;
+
+  master::ServerLeaseConfig cfg;
+  cfg.master_url = "https://master.test";
+  cfg.server_token = "kcds_srv_pagination_test";
+  cfg.identity = identity;
+  cfg.http_transport = [&](const char* method, const std::string& url,
+                           const std::string&) -> master::LeaseHttpResponse {
+    if (std::string(method) != "GET") {
+      return {405, "{}", ""};
+    }
+    observed_urls.push_back(url);
+    if (url == "https://master.test/v1/revocations?since=0") {
+      // Simulate 500 items (epochs 1..500) even with a higher reported global epoch (505) to
+      // prove client never skips epochs 501..505 on a truncated page.
+      std::string body = R"({"epoch":505,"items":[)";
+      for (int i = 1; i <= 500; ++i) {
+        if (i > 1) {
+          body.push_back(',');
+        }
+        body += R"({"epoch":)" + std::to_string(i) +
+                R"(,"scope":"player","kind":"account","value":"steam:)" + std::to_string(1000 + i) +
+                R"("})";
+      }
+      body += "]}";
+      return {200, body, ""};
+    }
+    if (url == "https://master.test/v1/revocations?since=500") {
+      std::string body = R"({"epoch":505,"items":[)";
+      for (int i = 501; i <= 505; ++i) {
+        if (i > 501) {
+          body.push_back(',');
+        }
+        body += R"({"epoch":)" + std::to_string(i) +
+                R"(,"scope":"player","kind":"account","value":"steam:)" + std::to_string(1000 + i) +
+                R"("})";
+      }
+      body += "]}";
+      return {200, body, ""};
+    }
+    return {404, "{}", ""};
+  };
+
+  master::ServerLeaseClient lease_client(std::move(cfg));
+  KCD2S_CHECK(lease_client.poll_revocations_once());
+  KCD2S_CHECK_EQ(observed_urls.size(), std::size_t{2});
+  KCD2S_CHECK_EQ(lease_client.revocation_epoch(), std::int64_t{505});
+  const auto items = lease_client.take_revocations();
+  KCD2S_CHECK_EQ(items.size(), std::size_t{505});
+  KCD2S_CHECK_EQ(items.front().epoch, std::int64_t{1});
+  KCD2S_CHECK_EQ(items.back().epoch, std::int64_t{505});
+}
+
+KCD2S_TEST(live_revocation, host_revocation_cache_is_bounded_and_ttl_evicted) {
+  Winsock winsock;
+  Host host("127.0.0.1", 0);
+  host.set_revocation_cache_limits(10.0, 4);
+
+  std::vector<RevocationItem> batch;
+  for (int i = 1; i <= 6; ++i) {
+    batch.push_back(RevocationItem{i, "player", "account", "steam:acc" + std::to_string(i)});
+  }
+  host.apply_revocations(batch, 100.0);
+  // Bounded to max_entries (4), never grows unboundedly.
+  KCD2S_CHECK_EQ(host.revoked_cache_size(), std::size_t{4});
+
+  // After TTL expires, stale entries are pruned when new revocations arrive.
+  host.apply_revocations({RevocationItem{7, "player", "account", "steam:fresh"}}, 115.0);
+  KCD2S_CHECK_EQ(host.revoked_cache_size(), std::size_t{1});
 }

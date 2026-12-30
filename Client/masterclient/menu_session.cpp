@@ -121,7 +121,8 @@ const char* failure_reason(JoinFailure kind) {
     case JoinFailure::ServerBanned:
       return "This server has banned you, so it does not let you in. Other servers still do.";
     case JoinFailure::HostBanned:
-      return "This server is not authorized or has been banned from KCDS.";
+      return "This server is not authorized or has been banned from KCDS. Other servers are "
+             "unaffected.";
     case JoinFailure::Discord:
       return "This server lets in only players who verified their Discord account. Verify yours "
              "in your browser, then join again.";

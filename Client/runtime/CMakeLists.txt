@@ -294,7 +294,8 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.needs TARGET test_runtime_needs
     SOURCES needs/needs_test.cpp needs/needs.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.bug_report TARGET test_runtime_bug_report
-    SOURCES bugreport/bug_report_test.cpp bugreport/bug_report.cpp LIBS kcd2s::masterclient)
+    SOURCES bugreport/bug_report_test.cpp bugreport/bug_report.cpp loader_link/payload_link.cpp
+    LIBS kcd2s::masterclient kcds::loader_abi kcd2s::bridge psapi)
   kcd2s_add_test(NAME runtime.asset_container TARGET test_runtime_asset_container
     SOURCES assets/asset_container_test.cpp assets/asset_container.cpp LIBS bcrypt)
   kcd2s_add_test(NAME runtime.texture_dds TARGET test_runtime_texture_dds
