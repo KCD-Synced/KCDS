@@ -542,6 +542,10 @@ void frame(const float* view, bool allowed) {
   turn_wheel();
 }
 
+bool takes_wheel() {
+  return wheel_taken;
+}
+
 std::vector<std::uint32_t> take_fired() {
   std::lock_guard<std::mutex> lock(fired_mutex);
   return std::exchange(fired, {});

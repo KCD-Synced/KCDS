@@ -13,11 +13,9 @@
 #include "../camera/free_look.hpp"
 #include "../camera/photo_mode.hpp"
 #include "../camera/third_person.hpp"
+#include "../camera/third_person_tick.hpp"
 #include "../character_creator/creator_stage.hpp"
 #include "../chat/chat_overlay.hpp"
-#include "../crafting/alchemy.hpp"
-#include "../crafting/grinding.hpp"
-#include "../crafting/smithing.hpp"
 #include "../core/engine_loop.hpp"
 #include "../core/log.hpp"
 #include "character_stats/character_stats.hpp"
@@ -128,7 +126,7 @@ void run_hud_calls(bool in_world) {
   std::optional<kcd2s::integration::WatermarkCorner> watermark_corner;
   std::optional<bool> needs;
   std::optional<bool> restricted_area_marker;
-  std::optional<std::uint8_t> third_person;
+  std::optional<kcd2s::integration::ThirdPersonRules> third_person;
   std::optional<bool> cuffs;
   std::optional<bool> frozen;
   std::optional<bool> lobby;
@@ -196,9 +194,11 @@ void run_hud_calls(bool in_world) {
   kcds::runtime::interactions::frame(view_matrix_valid ? view_matrix.data() : nullptr,
                                      can_interact);
   if (third_person) {
-    // The server's ThirdPerson.setMode.
-    kcds::runtime::camera::third_person::set_mode(
-        static_cast<kcds::runtime::camera::third_person::Mode>(*third_person));
+    // The server's ThirdPerson and Player.setThirdPersonLimits.
+    namespace camera = kcds::runtime::camera;
+    camera::third_person::set_rules(camera::third_person::Mode(third_person->mode),
+                                    {camera::view_steps::Wheel(third_person->wheel),
+                                     float(third_person->farthest_cm) / 100.0f});
   }
   // The server's whistles: the local player's own (Player.whistle) and nearby players'.
   kcds::runtime::riding::whistle::apply(whistles);
@@ -257,21 +257,7 @@ void run_hud_calls(bool in_world) {
     log("NOCLIP %s by the server", *noclip_allowed ? "allowed" : "forbidden");
   }
   if (in_world) {
-    DWORD foreground_pid = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &foreground_pid);
-    // The game's screens and its crafting minigames are drawn for the first person.
-    const bool game_screen = game_menu_open() || kcds::runtime::crafting::alchemy::own_running() ||
-                             kcds::runtime::crafting::smithing::own_running() ||
-                             kcds::runtime::crafting::grinding::own_running();
-    static bool game_screen_logged = false;
-    if (game_screen != game_screen_logged) {
-      game_screen_logged = game_screen;
-      log("CAMERA game screen %s (menu=%u)", game_screen ? "open" : "closed",
-          unsigned(game_menu_open()));
-    }
-    kcds::runtime::camera::third_person::frame(foreground_pid == GetCurrentProcessId(),
-                                               ui_owns_input() || page_over_world.load(),
-                                               game_screen);
+    tick_third_person();
   }
   if (combat_marker) {
     // The server's CombatMarker.setEnabled.

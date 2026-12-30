@@ -42,6 +42,9 @@ void set_list(std::vector<kcd2s::integration::Interaction> list);
 // while a menu, the chat or another UI owns the input. Shows or takes away the hint.
 void frame(const float* view, bool allowed);
 
+// Whether a choice on a hint has the mouse wheel now.
+bool takes_wheel();
+
 // The interactions the player used since the last call, to report to the server.
 std::vector<std::uint32_t> take_fired();
 

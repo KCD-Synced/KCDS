@@ -1,6 +1,6 @@
 // KCDS's settings in the game's own settings: the KCDS category of its settings list
-// (menu_native) opens a page of rows laid out as the Sound page: the voice chat's and the browser's
-// volume. The rows apply and save at once.
+// (menu_native) opens a page of rows laid out as the Sound page: the voice chat's, the
+// third-person camera's and the browser's volume. The rows apply and save at once.
 //
 // WHGame.dll 1.5.5, resolved by unique signature
 // (voice_settings_page_install):
@@ -44,7 +44,7 @@ struct Natives {
 bool install(const Natives& natives);
 
 // The KCDS page of the game's settings (menu_native set_settings_page): its rows, the voice
-// chat's and the browser's (engine thread, while the page is built), and its closing.
+// chat's, the camera's and the browser's (engine thread, while the page is built), and its closing.
 void add_kcds_rows();
 void kcds_page_closed();
 

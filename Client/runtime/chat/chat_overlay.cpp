@@ -52,6 +52,8 @@ std::atomic<ULONGLONG> damage_flash{0};
 std::atomic<int> wheel_turned{0};
 // All of it since the start (wheel_total).
 std::atomic<std::int64_t> wheel_all{0};
+// The same turns counted apart for the third-person camera (take_camera_wheel).
+std::atomic<int> camera_wheel_turned{0};
 constexpr int kMostWheel = 120 * 1000;
 constexpr ULONGLONG kDamageFlashMs = 1200;
 // The chat's state is also locked inside the window procedure, and a Windows call made under it
@@ -306,13 +308,19 @@ void keep_keyboard_focus(HWND window) {
   log("CHAT game window in front without the keyboard focus; focus given back");
 }
 
+// Adds a turn of the wheel to a count; kept small when nobody reads it.
+void count_wheel(std::atomic<int>& count, int delta) {
+  const int turned = count.load() + delta;
+  count.store(turned > kMostWheel || turned < -kMostWheel ? 0 : turned);
+}
+
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
   keep_keyboard_focus(window);
   if (message == WM_MOUSEWHEEL) {
     wheel_all.fetch_add(GET_WHEEL_DELTA_WPARAM(w));
-    // Counted for the editors' scrolling (take_wheel); kept small when nobody reads it.
-    const int turned = wheel_turned.load() + GET_WHEEL_DELTA_WPARAM(w);
-    wheel_turned.store(turned > kMostWheel || turned < -kMostWheel ? 0 : turned);
+    // Counted for the editors' scrolling (take_wheel) and the camera.
+    count_wheel(wheel_turned, GET_WHEEL_DELTA_WPARAM(w));
+    count_wheel(camera_wheel_turned, GET_WHEEL_DELTA_WPARAM(w));
   }
   // Alt+F4 and the close button: the game ignores the WM_CLOSE they would send.
   if (message == WM_SYSCOMMAND && (w & 0xFFF0) == SC_CLOSE) {
@@ -1128,6 +1136,9 @@ int take_wheel() {
 }
 std::int64_t wheel_total() {
   return wheel_all.load();
+}
+int take_camera_wheel() {
+  return camera_wheel_turned.exchange(0);
 }
 void flash_damage() {
   damage_flash.store(GetTickCount64());

@@ -546,10 +546,9 @@ class Server {
   // Tells the player's client whether it shows the game's restricted-area marker
   // (RESTRICTED_AREA_MARKER). False when the player is unknown.
   bool send_restricted_area_marker(EntityId player, bool shown);
-  // Tells the player's client which third-person mode applies (THIRD_PERSON): 0
-  // allowed, 1 disabled, 2 forced. False when the player is unknown or the mode is not one of
-  // those.
-  bool send_third_person(EntityId player, std::uint8_t mode);
+  // Tells the player's client which third-person mode and limits apply (THIRD_PERSON). False when
+  // the player is unknown or a value is out of range.
+  bool send_third_person(EntityId player, const ThirdPersonRules& rules);
   // Asks a ready player's client to trace a ray (WORLD_RAYCAST). False when the player
   // has no ready world or the ray is not valid_ray.
   bool send_world_raycast(EntityId player, const WorldRayRequest& ray);

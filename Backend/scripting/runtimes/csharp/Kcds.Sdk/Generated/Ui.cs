@@ -92,7 +92,10 @@ public static class LocalVoice
 /// and farthest (4 m), and back to first person; 'disabled' for first person only; and 'forced' for
 /// third person only, where F5 steps through the three distances. The camera sits over the right
 /// shoulder, behind a point at head height, and stops in front of walls, trees and the ground
-/// rather than passing through. (Server only.)
+/// rather than passing through. The mouse wheel moves it nearer and farther, 1 m to 4 m, and goes
+/// between the first and the third person; setLimits and player.setThirdPersonLimits change that,
+/// and each player can narrow it further, or switch the wheel off, in Settings &gt; KCDS. (Server
+/// only.)
 /// </summary>
 public static class ThirdPerson
 {
@@ -111,6 +114,26 @@ public static class ThirdPerson
     /// <param name="mode">'allowed', 'disabled' or 'forced'.</param>
     /// <returns>void</returns>
     public static void SetMode(object? mode) => Sdk.Call("ui", "ThirdPerson", "setMode", mode);
+
+    /// <summary>
+    /// The limits players without their own have, as { maxDistance, wheel }: { maxDistance: 4, wheel:
+    /// 'full' } until setLimits changes them. (Server only.)
+    /// </summary>
+    public static JsValue Limits
+    {
+        get => Sdk.Get<JsValue>("ui", "ThirdPerson", "limits");
+    }
+
+    /// <summary>
+    /// Sets for all players how far behind them they may put the camera and what the mouse wheel does
+    /// with it. Both hold for F5 and the wheel, at once for players already in; a client script's
+    /// Camera.setThirdPerson keeps the place it asked for. A player's own settings can only narrow
+    /// them. player.setThirdPersonLimits gives one player other limits. Throws a TypeError for anything
+    /// else than such an object, and a RangeError for a distance out of range. (Server only.)
+    /// </summary>
+    /// <param name="limits">{ maxDistance, wheel }: `maxDistance`, the farthest place in metres, 1 to 12, 4 unless you say; `wheel`, 'off' for a wheel that leaves the camera alone, 'distance' for one that moves the third person nearer and farther, or 'full' for one that also goes between the first and the third person, as it does unless you say. One left out goes back to these.</param>
+    /// <returns>void</returns>
+    public static void SetLimits(object? limits) => Sdk.Call("ui", "ThirdPerson", "setLimits", limits);
 }
 
 /// <summary>
