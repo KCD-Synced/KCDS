@@ -754,13 +754,13 @@ public partial class Npc : Kcds.Players.Entity
 
     /// <summary>
     /// Walks to a seat, bed or work place and uses it until stopUsingObject or another order. At a
-    /// scribe's desk the NPC sits down and starts writing. Each place takes one NPC at a time,
-    /// including while it walks there. npcObjectUseStarted follows when it starts using the place, and
-    /// npcObjectUseEnded when the use ends. Nearby players see it, and so does a player who comes
-    /// later. Returns false when no place is free, the NPC is dead, in another dimension or uses
-    /// something already, or the approach point is off the map. Throws TypeError for an invalid object,
-    /// an object without a usable place or non-object options, and RangeError for a place or side it
-    /// does not have. (Server only.)
+    /// scribe's desk the NPC sits down and starts writing. Changing the scribe's dimension interrupts
+    /// the work and releases the desk. Each place takes one NPC at a time, including while it walks
+    /// there. npcObjectUseStarted follows when it starts using the place, and npcObjectUseEnded when
+    /// the use ends. Nearby players see it, and so does a player who comes later. Returns false when no
+    /// place is free, the NPC is dead, in another dimension or uses something already, or the approach
+    /// point is off the map. Throws TypeError for an invalid object, an object without a usable place
+    /// or non-object options, and RangeError for a place or side it does not have. (Server only.)
     /// </summary>
     /// <param name="object">A SmartObject from SmartObject.spawn with seats or beds, such as 'Bench/bench_2places_low', or a place from SmartObject.levelPlaces, such as a scribe's desk.</param>
     /// <param name="options">{ place?, side? }. A level place has only place 0. For a placed object the first free place is the default. `side` is where the NPC comes from, such as 'front', 'back', 'left' or 'right', the first available side by default.</param>
@@ -769,8 +769,8 @@ public partial class Npc : Kcds.Players.Entity
 
     /// <summary>
     /// Leaves the seat, bed or work place with the game's own animation, or stops walking there. A
-    /// scribe puts the quill down before standing up. npcObjectUseEnded follows with 'stopped'. Returns
-    /// false when it uses nothing. (Server only.)
+    /// scribe finishes writing before standing up. On a normal exit npcObjectUseEnded follows with
+    /// 'stopped'. Returns false when it uses nothing. (Server only.)
     /// </summary>
     /// <returns>boolean</returns>
     public bool StopUsingObject() => CallMember<bool>("stopUsingObject");

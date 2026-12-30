@@ -2160,6 +2160,12 @@ class Npcs {
     if (!validWorld(world)) {
       throw new TypeError('Invalid dimension');
     }
+    if (npc[npcState].dimension !== world) {
+      this.host.objectUses?.changingDimension(npc);
+      if (!this.live(npc)) {
+        return;
+      }
+    }
     npc[npcState].dimension = world;
     this.host.areas.touch('npc', npc, npc[npcState].position, world, npc[npcState].map);
     this.host.stashes.npcCorpse(npc, { moved: true });
