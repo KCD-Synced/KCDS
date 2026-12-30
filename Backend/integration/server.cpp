@@ -2555,37 +2555,91 @@ bool motion_field(core::TypeId type, core::FieldId field) {
 }
 }  // namespace
 
-void Server::note_urgent_changes() {
-  urgent_tick_.clear();
-  if (!distance_rates_) {
-    return;
+const std::vector<core::FieldId>& Server::not_motion_fields(core::TypeId type) {
+  std::size_t index = 0;
+  if (type == kPlayerType) {
+    index = 0;
+  } else if (type == kNpcType) {
+    index = 1;
+  } else {
+    index = 2;
   }
-  for (EntityId e : world_.live_entities()) {
-    const replication::EntitySlot* slot = world_.slot(e);
-    if (!slot || !is_character(slot->type)) {
-      continue;
-    }
-    auto known = not_motion_.find(slot->type);
-    if (known == not_motion_.end()) {
-      std::vector<core::FieldId> fields;
-      if (const replication::TypeDef* def = world_.schema().get(slot->type)) {
-        for (std::size_t field = 0; field < def->fields.size(); ++field) {
-          if (!motion_field(slot->type, static_cast<core::FieldId>(field))) {
-            fields.push_back(static_cast<core::FieldId>(field));
-          }
+  if (!not_motion_ready_[index]) {
+    std::vector<core::FieldId> fields;
+    if (const replication::TypeDef* def = world_.schema().get(type)) {
+      for (std::size_t field = 0; field < def->fields.size(); ++field) {
+        if (!motion_field(type, static_cast<core::FieldId>(field))) {
+          fields.push_back(static_cast<core::FieldId>(field));
         }
       }
-      known = not_motion_.emplace(slot->type, std::move(fields)).first;
     }
+    not_motion_cache_[index] = std::move(fields);
+    not_motion_ready_[index] = true;
+  }
+  return not_motion_cache_[index];
+}
+
+void Server::note_urgent_changes() {
+  if (!distance_rates_) {
+    urgent_tick_.clear();
+    urgent_rows_.clear();
+    return;
+  }
+  const std::size_t row_count = world_.row_count();
+  if (urgent_rows_.size() < row_count) {
+    urgent_rows_.resize(row_count);
+  }
+  for (std::size_t row = 0; row < row_count; ++row) {
+    UrgentRowState& cached = urgent_rows_[row];
+    const EntityId e = world_.row_entity(row);
+    if (e == core::kInvalidEntity) {
+      if (cached.entity != core::kInvalidEntity) {
+        if (cached.is_character) {
+          urgent_tick_.erase(cached.entity);
+        }
+        animation_starts_.erase(cached.entity);
+        cached = {};
+      }
+      continue;
+    }
+    const std::uint64_t seq = world_.row_change_seq(row);
+    if (cached.entity == e && cached.change_seq == seq) {
+      continue;
+    }
+    if (cached.entity != e) {
+      if (cached.entity != core::kInvalidEntity) {
+        if (cached.is_character) {
+          urgent_tick_.erase(cached.entity);
+        }
+        animation_starts_.erase(cached.entity);
+      }
+      const replication::EntitySlot* slot = world_.slot(e);
+      if (!slot) {
+        cached = {};
+        continue;
+      }
+      cached.entity = e;
+      cached.type = slot->type;
+      cached.is_character = is_character(slot->type);
+    }
+    cached.change_seq = seq;
+    if (!cached.is_character) {
+      continue;
+    }
+    const std::span<const core::Tick> change_ticks = world_.row_field_change_ticks(row);
     core::Tick latest = 0;
-    for (core::FieldId field : known->second) {
-      const core::Tick changed = world_.field_change_tick(e, field);
-      if (core::seq_greater(changed, latest)) {
-        latest = changed;
+    for (core::FieldId field : not_motion_fields(cached.type)) {
+      if (field < change_ticks.size()) {
+        const core::Tick changed = change_ticks[field];
+        if (core::seq_greater(changed, latest)) {
+          latest = changed;
+        }
       }
     }
-    if (slot->type == kPlayerType) {
-      const core::Tick started = animation_started_tick(e);
+    if (cached.type == kPlayerType) {
+      const core::Tick anim_changed =
+          local::Animations < change_ticks.size() ? change_ticks[local::Animations] : core::Tick{0};
+      const core::Tick started = animation_started_tick(e, anim_changed);
       if (core::seq_greater(started, latest)) {
         latest = started;
       }
@@ -2598,8 +2652,7 @@ void Server::note_urgent_changes() {
 // read saw. With hundreds of players in one place every one of them re-sent its animation state
 // every tick only because the playing time went on, so no crowd rate held anyone back and the
 // byte budget served each player about once a second.
-core::Tick Server::animation_started_tick(EntityId e) {
-  const core::Tick changed = world_.field_change_tick(e, local::Animations);
+core::Tick Server::animation_started_tick(EntityId e, core::Tick changed) {
   AnimationStarts& starts = animation_starts_[e];
   if (changed == starts.read_at) {
     return starts.started;
@@ -2885,9 +2938,44 @@ std::vector<std::pair<PeerId, std::vector<std::uint8_t>>> Server::build_all(core
   // index owned and always-visible entities for the read-only build below.
   owned_.clear();
   always_visible_.clear();
-  for (EntityId e : world_.live_entities()) {
+  const std::size_t row_count = world_.row_count();
+  if (grid_rows_.size() < row_count) {
+    grid_rows_.resize(row_count);
+  }
+  for (std::size_t row = 0; row < row_count; ++row) {
+    GridRowState& cached = grid_rows_[row];
+    const EntityId e = world_.row_entity(row);
+    if (e == core::kInvalidEntity) {
+      if (cached.entity != core::kInvalidEntity) {
+        grid_.remove(cached.entity);
+        cached = {};
+      }
+      continue;
+    }
     const replication::EntitySlot* s = world_.slot(e);
-    grid_.set_position(e, s->position);
+    if (!s) {
+      if (cached.entity != core::kInvalidEntity) {
+        grid_.remove(cached.entity);
+        cached = {};
+      }
+      continue;
+    }
+    const std::uint64_t seq = world_.row_change_seq(row);
+    if (cached.entity != e) {
+      if (cached.entity != core::kInvalidEntity) {
+        grid_.remove(cached.entity);
+      }
+      grid_.set_position(e, s->position);
+      cached = GridRowState{e, seq, s->position};
+    } else {
+      const bool moved = cached.position.x != s->position.x || cached.position.y != s->position.y ||
+                         cached.position.z != s->position.z;
+      if (moved) {
+        grid_.set_position(e, s->position);
+        cached.position = s->position;
+      }
+      cached.change_seq = seq;
+    }
     if (s->owner != 0)
       owned_[s->owner].push_back(e);
     if (s->flags & replication::kFlagAlwaysVisible)
@@ -5154,10 +5242,8 @@ void Server::handle_message(PeerId pid, Client& c, transport::DeliveredMessage& 
             observer.world_config->map != c.world_config->map ||
             !observer.confirmed.count(e.source) || !observer.confirmed.count(e.target) ||
             !observer.interest_built ||
-            std::find(observer.interest.begin(), observer.interest.end(), e.source) ==
-                observer.interest.end() ||
-            std::find(observer.interest.begin(), observer.interest.end(), e.target) ==
-                observer.interest.end()) {
+            !std::binary_search(observer.interest.begin(), observer.interest.end(), e.source) ||
+            !std::binary_search(observer.interest.begin(), observer.interest.end(), e.target)) {
           continue;
         }
         const auto* observer_slot = world_.slot(observer.viewer);

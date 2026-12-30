@@ -83,13 +83,25 @@ struct RawOwner {
 struct DroppableLink : transport::IDatagramLink {
   transport::IDatagramLink* link = nullptr;
   bool drop = false;
+  bool drop_snapshots = false;
   void send(const std::uint8_t* data, std::size_t length) override {
     if (!drop) {
       link->send(data, length);
     }
   }
   bool recv(transport::Datagram& data) override {
-    return link->recv(data);
+    if (!link->recv(data)) {
+      return false;
+    }
+    wire::Packet packet;
+    if (drop_snapshots && wire::read_packet(data.data(), data.size(), packet)) {
+      std::erase_if(packet.channels, [](const wire::ChannelPayload& channel) {
+        return channel.channel == static_cast<std::uint8_t>(wire::Channel::Snapshot) ||
+               channel.channel == kCompactSnapshotChannel;
+      });
+      data = wire::write_packet(packet);
+    }
+    return true;
   }
   void poll() override {
     link->poll();
@@ -457,4 +469,120 @@ KCD2S_TEST(player_input_publication,
   pair.server.world().slot(pair.entity)->stateEpoch = 1;
   pair.send(fields, .04, 1);
   KCD2S_CHECK_EQ(pair.clock(), 2000);
+}
+
+namespace {
+std::vector<core::FieldId> read_upstream_field_ids(transport::IDatagramLink& link) {
+  std::vector<core::FieldId> ids;
+  transport::Datagram raw;
+  while (link.recv(raw)) {
+    wire::Packet packet;
+    if (!wire::read_packet(raw, packet)) {
+      continue;
+    }
+    for (const auto& block : packet.channels) {
+      if (block.channel != static_cast<std::uint8_t>(wire::Channel::Upstream)) {
+        continue;
+      }
+      core::BitReader r(block.bytes);
+      const std::uint64_t count = r.read_bits(16);
+      for (std::uint64_t i = 0; i < count; ++i) {
+        (void)r.read_bits(16);
+        const std::uint64_t len = r.read_bits(16);
+        std::vector<std::uint8_t> body(static_cast<std::size_t>(len));
+        r.read_byte_run(body.data(), body.size());
+        core::BitReader ur(body);
+        (void)ur.read_varuint();
+        (void)ur.read_bits(8);
+        const std::uint64_t fcount = ur.read_bits(16);
+        const auto schema = local::player_schema();
+        const auto& td = *schema.get("NetworkPlayer");
+        for (std::uint64_t f = 0; f < fcount; ++f) {
+          const auto fid = static_cast<core::FieldId>(ur.read_bits(16));
+          (void)replication::decode_field(ur, td.fields[fid]);
+          ids.push_back(fid);
+        }
+      }
+    }
+  }
+  return ids;
+}
+}  // namespace
+
+KCD2S_TEST(player_input_publication,
+           mirror_diff_omits_confirmed_slow_fields_and_resends_on_loss_or_epoch) {
+  OwnerPeer pair;
+  auto contains = [](const std::vector<core::FieldId>& ids, core::FieldId id) {
+    return std::find(ids.begin(), ids.end(), id) != ids.end();
+  };
+  const std::vector<core::FieldId> slow_fields = {
+      local::Outfit, local::Appearance, local::BodyParts, local::ReplicaSoul, local::ReplicaBuffs,
+      local::Stats,  local::Abilities,  local::Grime,     local::Language,    local::Disguise};
+
+  auto fields = idle_fields();
+  set(fields, local::Velocity, core::Vec3{1, 0, 0});
+  for (core::FieldId fid : slow_fields) {
+    set(fields, fid, std::string("confirmed-") + std::to_string(fid));
+  }
+
+  // First send reaches the server and returns in a snapshot so mirror_ confirms all slow fields.
+  pair.send(fields, 0.01);
+  for (unsigned i = 0; i < 4; ++i) {
+    pair.server.world().set_tick(pair.server.world().tick() + 1);
+    pair.server.tick(0.02 + i * 0.01);
+    pair.peer->tick(0.02 + i * 0.01);
+  }
+  KCD2S_CHECK(pair.peer->mirror().get(pair.entity) != nullptr);
+
+  // Unchanged confirmed slow fields are omitted; motion and idle() fields stay present.
+  set(fields, local::Position, core::Vec3{2, 2, 3});
+  pair.peer->send_input(pair.entity, fields);
+  pair.peer->tick(0.10);
+  auto sent_ids = read_upstream_field_ids(*pair.links.first);
+  KCD2S_CHECK(contains(sent_ids, local::Position));
+  KCD2S_CHECK(contains(sent_ids, local::Velocity));
+  KCD2S_CHECK(contains(sent_ids, local::Posture));
+  KCD2S_CHECK(contains(sent_ids, local::MotionClock));
+  for (core::FieldId fid : slow_fields) {
+    KCD2S_CHECK(!contains(sent_ids, fid));
+  }
+
+  // Simulate packet loss on an outfit update: mirror_ keeps the old value, so resend includes it.
+  set(fields, local::Outfit, std::string("new-outfit-after-loss"));
+  pair.send(fields, 0.12, true);
+  set(fields, local::Position, core::Vec3{3, 2, 3});
+  pair.peer->send_input(pair.entity, fields);
+  pair.peer->tick(0.14);
+  sent_ids = read_upstream_field_ids(*pair.links.first);
+  KCD2S_CHECK(contains(sent_ids, local::Outfit));
+  KCD2S_CHECK(!contains(sent_ids, local::Language));
+
+  // Deliver the update and let the snapshot confirm it, then verify Outfit is omitted again.
+  pair.send(fields, 0.16, false);
+  for (unsigned i = 0; i < 4; ++i) {
+    pair.server.world().set_tick(pair.server.world().tick() + 1);
+    pair.server.tick(0.17 + i * 0.01);
+    pair.peer->tick(0.17 + i * 0.01);
+  }
+  set(fields, local::Position, core::Vec3{4, 2, 3});
+  pair.peer->send_input(pair.entity, fields);
+  pair.peer->tick(0.25);
+  sent_ids = read_upstream_field_ids(*pair.links.first);
+  KCD2S_CHECK(!contains(sent_ids, local::Outfit));
+
+  // Force an epoch bump and drop snapshots so owned_ has the new epoch while mirror_ lags behind:
+  // all slow fields must be sent again until mirror_ catches up to the new epoch.
+  pair.link.drop_snapshots = true;
+  pair.server.force_state(pair.entity);
+  pair.server.world().set_tick(pair.server.world().tick() + 1);
+  pair.server.tick(0.26);
+  pair.peer->tick(0.26);  // adopts FORCE_STATE epoch (mirror_ not yet updated to new snapshot)
+  set(fields, local::Position, core::Vec3{5, 2, 3});
+  pair.peer->send_input(pair.entity, fields);
+  pair.peer->tick(0.27);
+  sent_ids = read_upstream_field_ids(*pair.links.first);
+  for (core::FieldId fid : slow_fields) {
+    KCD2S_CHECK(contains(sent_ids, fid));
+  }
+  pair.link.drop_snapshots = false;
 }
