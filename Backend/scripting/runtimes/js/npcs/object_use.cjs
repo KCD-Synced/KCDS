@@ -194,6 +194,7 @@ class ObjectUses {
     this.host = host;
     // "<object id>:<place>", or "level:<guid>" for a level place -> the NPC on it.
     this.taken = new Map();
+    this.changingWorld = new WeakSet();
     // A level place's handle by its GUID (SmartObject.levelPlaces gives the same one each time).
     this.levelPlaceHandles = new Map();
     host.on('npcIntentDone', (npc, status) => this.walked(npc, status));
@@ -328,6 +329,7 @@ class ObjectUses {
     if (
       !npc.alive ||
       npc[useState] ||
+      this.changingWorld.has(npc) ||
       (target.dimension !== null && npc.dimension !== target.dimension)
     ) {
       return false;
@@ -551,7 +553,7 @@ class ObjectUses {
     if (state.phase === 'sitting') {
       npc.position = state.seatAt;
       npc.rotation = state.start.end;
-      // The helper seats the scribe. Writing is a separate action in that stance.
+      // Scribe_TableLoop is the seated idle. Start the writing action in its place.
       if (state.scribing) {
         state.phase = 'takingQuill';
         this.blendWriting(npc, state, 'scribe_table_writing_in');
@@ -596,12 +598,19 @@ class ObjectUses {
     if (!state?.scribing) {
       return;
     }
-    if (state.phase === 'walking') {
-      this.host.npcs.endOrder(npc);
-      this.end(npc, 'interrupted');
-      return;
+    // End handlers run before the dimension changes. Don't let them reserve another
+    // place for this NPC in the world it is leaving.
+    this.changingWorld.add(npc);
+    try {
+      if (state.phase === 'walking') {
+        this.host.npcs.endOrder(npc);
+        this.end(npc, 'interrupted');
+      } else {
+        this.ordered(npc);
+      }
+    } finally {
+      this.changingWorld.delete(npc);
     }
-    this.ordered(npc);
   }
 
   // A script's order (moveTo, follow, flee, patrol, attack) ends the use first; one sitting or
