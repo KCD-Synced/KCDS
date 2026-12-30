@@ -21,6 +21,8 @@
   "LieDown|liePlaceGround+lieSideRight+lyingVarIn01": [-0.11, 0.99, 88.5],
   "LieDown|liePlaceGround+lieSideRight+lyingVarIn02": [-0.11, 0.99, 88.5],
   "LieDown|liePlaceShelter": [-0.15, 0.92, -85.6],
+  "Scribe_TableSit|sitPlaceBench": [0.0, 1.17, 0.0],
+  "Scribe_TableStand|sitting": [0.0, -1.16, 180.0],
   "SitDown|sitPlaceChair+sitSideBackLeft": [0.01, 1.03, 34.6],
   "SitDown|sitPlaceChair+sitSideBackRight": [-0.48, 0.67, 0.0],
   "SitDown|sitPlaceChairNoble+sitSideBackLeft": [0.24, 1.3, 38.1],

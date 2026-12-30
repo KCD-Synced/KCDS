@@ -1606,3 +1606,157 @@ test("useObject takes the level's own places from SmartObject.levelPlaces", asyn
   assert.equal(smith.stopUsingObject(), true);
   assert.deepEqual(lastAnimation().slice(1), ['0', '', 'BlacksmithBehaviorForgingOut', '']);
 });
+
+async function scribingTable() {
+  const { host, Npc, sent } = await startedHost();
+  const { SmartObject } = host.makeAPI();
+  // The scribe's desk in the Troskovice town hall.
+  const desk = SmartObject.levelPlaces({ x: 2310.6, y: 2058.8, z: 110.7 }, 1).find(
+    (place) => place.guid === 'a217642900780fe5',
+  );
+  assert.ok(desk);
+  assert.equal(desk.kind, 'work');
+  const scribe = Npc.create({ position: { x: 2310, y: 2060, z: 110.7 } });
+  const second = Npc.create({ position: { x: 2311, y: 2060, z: 110.7 } });
+  const arrive = (npc) => {
+    const [sequence, kind] = sent('npcIntent').at(-1).intent.split('|');
+    assert.equal(kind, 'moveTo');
+    host.npcs.intentDone({ id: npc.id, status: 'reached', sequence: Number(sequence) });
+  };
+  const lastAnimation = () => sent('npcAnimation').at(-1).animation.split('|');
+  const end = (npc, reason) => {
+    host.npcs.animationEnded({ id: npc.id, sequence: Number(lastAnimation()[0]), reason });
+  };
+  return { host, desk, scribe, second, arrive, end, lastAnimation, sent };
+}
+
+test('a scribe holds the desk while sitting, writing with a quill and standing up', async () => {
+  const { desk, scribe, second, arrive, end, lastAnimation, sent } = await scribingTable();
+  assert.equal(scribe.useObject(desk), true);
+  assert.equal(second.useObject(desk), false);
+  arrive(scribe);
+  // The desk faces out. The scribe starts one sit-down behind the bench, facing the desk.
+  assert.ok(Math.abs(scribe.position.x - 2310.557) < 0.01);
+  assert.ok(Math.abs(scribe.position.y - 2060.012) < 0.01);
+  assert.ok(Math.abs(scribe.rotation.z) > 0.99);
+  assert.deepEqual(lastAnimation().slice(1), ['0', '', 'Scribe_TableSit', 'sitPlaceBench']);
+  end(scribe, 'finished');
+  assert.deepEqual({ ...scribe.position }, desk.position);
+  assert.deepEqual(lastAnimation().slice(1), ['0', '', 'TranscribingIn', '']);
+  assert.equal(sent('propSpawn').length, 0);
+  end(scribe, 'finished');
+  assert.deepEqual(lastAnimation().slice(1), ['1', '', 'TranscribingLoop', '']);
+  const [quill] = sent('propSpawn');
+  assert.equal(quill.body, scribe.id);
+  assert.equal(quill.joint, 'RightHandSlot');
+  assert.match(quill.model, /inkwell\/quill\.cgf$/);
+  assert.equal(scribe.stopUsingObject(), true);
+  assert.deepEqual(lastAnimation().slice(1), ['0', '', 'TranscribingOut', '']);
+  assert.equal(sent('propDestroy').at(-1).id, quill.id);
+  end(scribe, 'finished');
+  assert.deepEqual(lastAnimation().slice(1), ['0', '', 'Scribe_TableStand', 'sitting']);
+  assert.equal(desk.free, false);
+  end(scribe, 'finished');
+  assert.equal(desk.free, true);
+  assert.ok(Math.abs(scribe.position.y - 2060.002) < 0.01);
+
+  assert.equal(second.useObject(desk), true);
+  arrive(second);
+  end(second, 'refused');
+  assert.equal(second.usingObject, null);
+  assert.equal(scribe.useObject(desk), true);
+});
+
+test('a refused or interrupted writing loop releases the desk and its quill', async () => {
+  const { host, desk, scribe, arrive, end, sent } = await scribingTable();
+  const reasons = [];
+  host.on('npcObjectUseEnded', (npc, object, place, reason) => reasons.push(reason));
+  for (const reason of ['refused', 'interrupted']) {
+    assert.equal(scribe.useObject(desk), true);
+    arrive(scribe);
+    end(scribe, 'finished');
+    end(scribe, 'finished');
+    const quill = sent('propSpawn').at(-1);
+    end(scribe, reason);
+    assert.equal(sent('propDestroy').at(-1).id, quill.id);
+    assert.equal(desk.free, true);
+    assert.equal(scribe.usingObject, null);
+  }
+  assert.deepEqual(reasons, ['refused', 'interrupted']);
+});
+
+test('cancelling the approach prevents a late arrival from seating the scribe', async () => {
+  const { host, desk, scribe, sent } = await scribingTable();
+  assert.equal(scribe.useObject(desk), true);
+  const sequence = Number(sent('npcIntent').at(-1).intent.split('|')[0]);
+  assert.equal(scribe.stopUsingObject(), true);
+  assert.equal(sent('npcIntent').at(-1).intent, '');
+  host.npcs.intentDone({ id: scribe.id, status: 'reached', sequence });
+  assert.equal(desk.free, true);
+  assert.equal(sent('npcAnimation').length, 0);
+});
+
+test('another order from a quill event takes precedence over writing', async () => {
+  for (const event of ['propSpawn', 'propDestroy']) {
+    const { host, desk, scribe, arrive, end, sent } = await scribingTable();
+    let starts = 0;
+    host.on('npcObjectUseStarted', () => starts++);
+    host.on(event, () => scribe.moveTo({ x: 2312, y: 2060, z: 110.7 }));
+    scribe.useObject(desk);
+    arrive(scribe);
+    end(scribe, 'finished');
+    end(scribe, 'finished');
+    if (event === 'propDestroy') {
+      scribe.stopUsingObject();
+    }
+    assert.equal(starts, event === 'propSpawn' ? 0 : 1);
+    assert.equal(desk.free, true);
+    assert.equal(sent('propDestroy').length, 1);
+    assert.equal(
+      sent('npcAnimation').some((op) => op.animation.includes('TranscribingOut')),
+      false,
+    );
+  }
+});
+
+test('a scribe keeps the desk until it stands or another animation takes over', async () => {
+  const { desk, scribe, second, arrive, end } = await scribingTable();
+  for (const stand of [false, true]) {
+    assert.equal(scribe.useObject(desk), true);
+    arrive(scribe);
+    end(scribe, 'finished');
+    end(scribe, 'finished');
+    scribe.stopUsingObject();
+    if (stand) {
+      end(scribe, 'finished');
+    }
+    assert.equal(second.useObject(desk), false);
+    assert.equal(scribe.playAnimation('Wave'), true);
+    assert.equal(desk.free, true);
+    assert.equal(scribe.usingObject, null);
+    end(scribe, 'finished');
+  }
+});
+
+test('a scribe can stop before taking the quill or leave the desk on another order', async () => {
+  const { desk, scribe, arrive, end, lastAnimation, sent } = await scribingTable();
+  assert.equal(scribe.useObject(desk), true);
+  arrive(scribe);
+  end(scribe, 'finished');
+  scribe.stopUsingObject();
+  assert.deepEqual(lastAnimation().slice(1), ['0', '', 'Scribe_TableStand', 'sitting']);
+  assert.equal(sent('propSpawn').length, 0);
+  assert.equal(desk.free, false);
+  end(scribe, 'finished');
+
+  for (const leave of [() => scribe.moveTo({ x: 2312, y: 2060, z: 110.7 }), () => scribe.kill()]) {
+    assert.equal(scribe.useObject(desk), true);
+    arrive(scribe);
+    end(scribe, 'finished');
+    end(scribe, 'finished');
+    const quill = sent('propSpawn').at(-1);
+    leave();
+    assert.equal(sent('propDestroy').at(-1).id, quill.id);
+    assert.equal(desk.free, true);
+  }
+});
