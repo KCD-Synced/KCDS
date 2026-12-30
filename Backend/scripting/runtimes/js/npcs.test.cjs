@@ -1548,6 +1548,24 @@ test('useObject leaves a body its stand-up carried out of the seat where the gam
   assert.ok(Math.abs(sitter.position.y - 0.3) < 1e-3, 'not moved again');
 });
 
+test('a script replacing a stand-up releases the bench immediately', async () => {
+  const { host, Npc, sent } = await startedHost();
+  const { SmartObject } = host.makeAPI();
+  const bench = SmartObject.spawn({ blueprint: 'Bench/bench_2places_low', position: [5, 0, 0] });
+  const sitter = Npc.create({ position: { x: 5, y: 5, z: 0 } });
+  const reasons = [];
+  host.on('npcObjectUseEnded', (npc, object, place, reason) => reasons.push(reason));
+  assert.equal(sitter.useObject(bench), true);
+  const intent = Number(sent('npcIntent').at(-1).intent.split('|')[0]);
+  host.npcs.intentDone({ id: sitter.id, status: 'reached', sequence: intent });
+  const sequence = Number(sent('npcAnimation').at(-1).animation.split('|')[0]);
+  host.npcs.animationEnded({ id: sitter.id, sequence, reason: 'finished' });
+  sitter.stopUsingObject();
+  sitter.playAnimation('Wave', { loop: true });
+  assert.equal(sitter.usingObject, null);
+  assert.deepEqual(reasons, ['interrupted']);
+});
+
 test("useObject takes the level's own places from SmartObject.levelPlaces", async () => {
   const { host, Npc, sent } = await startedHost();
   const { SmartObject } = host.makeAPI();
@@ -1608,7 +1626,7 @@ test("useObject takes the level's own places from SmartObject.levelPlaces", asyn
 });
 
 async function scribingTable() {
-  const { host, Npc, sent } = await startedHost();
+  const { host, Npc, sent, logs } = await startedHost();
   const { SmartObject } = host.makeAPI();
   // The scribe's desk in the Troskovice town hall.
   const desk = SmartObject.levelPlaces({ x: 2310.6, y: 2058.8, z: 110.7 }, 1).find(
@@ -1627,7 +1645,16 @@ async function scribingTable() {
   const end = (npc, reason) => {
     host.npcs.animationEnded({ id: npc.id, sequence: Number(lastAnimation()[0]), reason });
   };
-  return { host, desk, scribe, second, arrive, end, lastAnimation, sent };
+  const events = [];
+  host.on('npcObjectUseStarted', () => events.push('started'));
+  host.on('npcObjectUseEnded', (npc, object, place, reason) => events.push(reason));
+  const write = () => {
+    assert.equal(scribe.useObject(desk), true);
+    arrive(scribe);
+    end(scribe, 'finished');
+    end(scribe, 'finished');
+  };
+  return { host, desk, scribe, second, arrive, end, lastAnimation, sent, write, events, logs };
 }
 
 test('a scribe holds the desk while sitting, writing with a quill and standing up', async () => {
@@ -1649,6 +1676,8 @@ test('a scribe holds the desk while sitting, writing with a quill and standing u
   const [quill] = sent('propSpawn');
   assert.equal(quill.body, scribe.id);
   assert.equal(quill.joint, 'RightHandSlot');
+  assert.deepEqual(quill.position, { x: -0.001484, y: 0.008622, z: -0.036214 });
+  assert.deepEqual(quill.rotation, { x: 0.125794, y: -0.070987, z: 0.66426, w: 0.733414 });
   assert.match(quill.model, /inkwell\/quill\.cgf$/);
   assert.equal(scribe.stopUsingObject(), true);
   assert.deepEqual(lastAnimation().slice(1), ['0', '', 'TranscribingOut', '']);
@@ -1665,6 +1694,104 @@ test('a scribe holds the desk while sitting, writing with a quill and standing u
   end(second, 'refused');
   assert.equal(second.usingObject, null);
   assert.equal(scribe.useObject(desk), true);
+});
+
+test('a seated scribe blends the native fragments and ignores their late reports', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { host, desk, scribe, arrive, end, lastAnimation, sent, events } = await scribingTable();
+  const blend = (duration, next) => {
+    const previous = lastAnimation();
+    t.mock.timers.tick(duration - 350 - 1);
+    assert.deepEqual(lastAnimation(), previous);
+    t.mock.timers.tick(1);
+    assert.deepEqual(lastAnimation().slice(1), next);
+    host.npcs.animationEnded({ id: scribe.id, sequence: Number(previous[0]), reason: 'finished' });
+    assert.deepEqual(lastAnimation().slice(1), next);
+    assert.equal(desk.free, false);
+  };
+  assert.equal(scribe.useObject(desk), true);
+  arrive(scribe);
+  scribe.position = desk.position;
+  blend(5033, ['0', '', 'TranscribingIn', '']);
+  assert.equal(sent('propSpawn').length, 0);
+  assert.deepEqual(events, []);
+  blend(3933, ['1', '', 'TranscribingLoop', '']);
+  assert.equal(sent('propSpawn').length, 1);
+  assert.deepEqual(events, ['started']);
+  scribe.stopUsingObject();
+  assert.deepEqual(lastAnimation().slice(1), ['0', '', 'TranscribingOut', '']);
+  assert.equal(sent('propDestroy').at(-1).id, sent('propSpawn')[0].id);
+  blend(6333, ['0', '', 'Scribe_TableStand', 'sitting']);
+  t.mock.timers.tick(10000);
+  assert.equal(desk.free, false);
+  end(scribe, 'finished');
+  assert.equal(desk.free, true);
+  assert.deepEqual(events, ['started', 'stopped']);
+});
+
+test('a scribe still outside the seat waits for the sit-down report', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { desk, scribe, arrive, end, lastAnimation, sent } = await scribingTable();
+  scribe.useObject(desk);
+  arrive(scribe);
+  scribe.position = { ...desk.position, x: desk.position.x + 0.16 };
+  t.mock.timers.tick(5033);
+  assert.equal(lastAnimation()[3], 'Scribe_TableSit');
+  assert.equal(sent('propSpawn').length, 0);
+  end(scribe, 'finished');
+  assert.equal(lastAnimation()[3], 'TranscribingIn');
+});
+
+test('cancelling a desk action prevents its pending blend', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const phase of ['sit', 'reach', 'exit']) {
+    const { desk, scribe, arrive, end, sent } = await scribingTable();
+    scribe.useObject(desk);
+    arrive(scribe);
+    scribe.position = desk.position;
+    if (phase !== 'sit') {
+      end(scribe, 'finished');
+    }
+    if (phase === 'exit') {
+      end(scribe, 'finished');
+      scribe.stopUsingObject();
+    }
+    scribe.moveTo({ x: 2312, y: 2060, z: 110.7 });
+    const count = sent('npcAnimation').length;
+    t.mock.timers.tick(10000);
+    assert.equal(sent('npcAnimation').length, count);
+    assert.equal(sent('propSpawn').length, phase === 'exit' ? 1 : 0);
+    assert.equal(desk.free, true);
+  }
+});
+
+test('another animation started during a desk blend keeps control', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const target of ['Scribe_TableSit', 'TranscribingIn', 'TranscribingOut']) {
+    const { host, desk, scribe, arrive, lastAnimation, sent, events } = await scribingTable();
+    host.on('npcAnimationEnd', (npc, fragment, reason) => {
+      if (fragment === target && reason === 'replaced') {
+        npc.playAnimation('Wave', { loop: true });
+      }
+    });
+    scribe.useObject(desk);
+    arrive(scribe);
+    scribe.position = desk.position;
+    t.mock.timers.tick(5033 - 350);
+    if (target !== 'Scribe_TableSit') {
+      t.mock.timers.tick(3933 - 350);
+    }
+    const exiting = target === 'TranscribingOut';
+    if (exiting) {
+      scribe.stopUsingObject();
+      t.mock.timers.tick(6333 - 350);
+    }
+    t.mock.timers.tick(10000);
+    assert.equal(lastAnimation()[3], 'Wave');
+    assert.equal(sent('propSpawn').length, exiting ? 1 : 0);
+    assert.equal(desk.free, true);
+    assert.deepEqual(events, exiting ? ['started', 'interrupted'] : ['interrupted']);
+  }
 });
 
 test('a refused or interrupted writing loop releases the desk and its quill', async () => {
@@ -1694,6 +1821,31 @@ test('cancelling the approach prevents a late arrival from seating the scribe', 
   host.npcs.intentDone({ id: scribe.id, status: 'reached', sequence });
   assert.equal(desk.free, true);
   assert.equal(sent('npcAnimation').length, 0);
+});
+
+test('removing a placed desk during propSpawn stops the pending writing loop', async (t) => {
+  const { host, scribe, arrive, end, lastAnimation, sent, events } = await scribingTable();
+  const { SmartObject } = host.makeAPI();
+  // The shipped desks are level places. Exercise the placed-object path with a test helper.
+  const { BLUEPRINTS } = require('./smart_objects/smart_objects.cjs');
+  const name = 'test/placed_scribe';
+  BLUEPRINTS.set(name, {
+    ...BLUEPRINTS.get('bench/bench_2places_low'),
+    name,
+    kind: 'work',
+    uses: [[1, [0, 0, 0], [0, 0, 0, 1], 'scribingTable']],
+  });
+  t.after(() => BLUEPRINTS.delete(name));
+  const table = SmartObject.spawn({ blueprint: name, position: [5, 0, 0], furniture: false });
+  host.on('propSpawn', () => table.destroy());
+  assert.equal(scribe.useObject(table), true);
+  arrive(scribe);
+  end(scribe, 'finished');
+  end(scribe, 'finished');
+  assert.deepEqual(lastAnimation(), ['']);
+  assert.equal(sent('propDestroy').length, 1);
+  assert.deepEqual(events, ['interrupted']);
+  assert.equal(scribe.usingObject, null);
 });
 
 test('another order from a quill event takes precedence over writing', async () => {
@@ -1759,4 +1911,139 @@ test('a scribe can stop before taking the quill or leave the desk on another ord
     assert.equal(sent('propDestroy').at(-1).id, quill.id);
     assert.equal(desk.free, true);
   }
+});
+
+test('a quill event may replace or stop writing without a stale start or exit', async () => {
+  for (const event of ['propSpawn', 'propDestroy']) {
+    for (const replace of [true, false]) {
+      const { host, desk, scribe, write, sent, events } = await scribingTable();
+      host.on(event, () => {
+        if (replace) {
+          scribe.playAnimation('Wave');
+        } else {
+          scribe.stopAnimation();
+        }
+      });
+      write();
+      if (event === 'propDestroy') {
+        scribe.stopUsingObject();
+      }
+      const last = sent('npcAnimation').at(-1).animation;
+      assert.equal(replace ? last.split('|')[3] : last, replace ? 'Wave' : '');
+      assert.deepEqual(
+        events,
+        event === 'propSpawn' ? ['interrupted'] : ['started', 'interrupted'],
+      );
+      assert.equal(desk.free, true);
+      assert.equal(sent('propDestroy').length, 1);
+    }
+  }
+});
+
+test('stopping from a quill event plays a single stand-up and holds the desk until it ends', async () => {
+  for (const event of ['propSpawn', 'propDestroy']) {
+    const { host, desk, scribe, write, sent, end, events, lastAnimation } = await scribingTable();
+    host.on(event, () => scribe.stopUsingObject());
+    write();
+    if (event === 'propDestroy') {
+      scribe.stopUsingObject();
+      assert.equal(lastAnimation()[3], 'TranscribingOut');
+      end(scribe, 'finished');
+    }
+    assert.equal(lastAnimation()[3], 'Scribe_TableStand');
+    assert.equal(desk.free, false);
+    end(scribe, 'finished');
+    assert.equal(desk.free, true);
+    assert.deepEqual(events, event === 'propSpawn' ? ['stopped'] : ['started', 'stopped']);
+    assert.equal(sent('propDestroy').length, 1);
+  }
+});
+
+test('a failed exit from writing still holds the desk until the scribe stands', async () => {
+  for (const reason of ['refused', 'interrupted']) {
+    const { desk, scribe, write, end, lastAnimation, events } = await scribingTable();
+    write();
+    scribe.stopUsingObject();
+    end(scribe, reason);
+    assert.equal(lastAnimation()[3], 'Scribe_TableStand');
+    assert.equal(desk.free, false);
+    end(scribe, 'finished');
+    assert.ok(Math.abs(scribe.position.y - 2060.002) < 0.01);
+    assert.equal(desk.free, true);
+    assert.deepEqual(events, ['started', 'stopped']);
+  }
+});
+
+test('an unfinished stand-up still leaves the desk clear when the body has not moved', async () => {
+  for (const reason of ['refused', 'interrupted']) {
+    const { desk, scribe, write, end, events } = await scribingTable();
+    write();
+    scribe.stopUsingObject();
+    end(scribe, 'finished');
+    end(scribe, reason);
+    assert.ok(Math.abs(scribe.position.y - 2060.002) < 0.01);
+    assert.deepEqual(events, ['started', 'stopped']);
+    assert.equal(desk.free, true);
+  }
+});
+
+test('a scribe can replace an earlier idle without losing the desk', async () => {
+  const { desk, scribe, write, lastAnimation, events } = await scribingTable();
+  scribe.playAnimation('Wave', { loop: true });
+  write();
+  assert.equal(lastAnimation()[3], 'TranscribingLoop');
+  assert.equal(desk.free, false);
+  assert.deepEqual(events, ['started']);
+});
+
+test('a dimension change on patrol cancellation aborts the walk to the desk', async () => {
+  const { host, desk, scribe, sent, events } = await scribingTable();
+  assert.equal(scribe.patrol([{ x: 2312, y: 2060, z: 110.7 }]), true);
+  host.on('patrolFinished', (npc, run) => {
+    if (run.status === 'cancelled') {
+      npc.setDimension(47);
+    }
+  });
+  assert.equal(scribe.useObject(desk), false);
+  assert.equal(scribe.dimension, 47);
+  assert.equal(sent('npcIntent').at(-1).intent, '');
+  assert.equal(scribe.usingObject, null);
+  assert.equal(desk.free, true);
+  assert.deepEqual(events, ['interrupted']);
+});
+
+test('changing dimension or removing a scribe leaves no desk claim or quill behind', async () => {
+  for (const action of ['dimension', 'remove', 'removeOnSpawn']) {
+    const { host, desk, scribe, write, sent, events } = await scribingTable();
+    if (action === 'removeOnSpawn') {
+      host.on('propSpawn', () => scribe.remove());
+    }
+    write();
+    if (action === 'dimension') {
+      scribe.setDimension(scribe.dimension);
+      assert.equal(desk.free, false);
+      scribe.setDimension(47);
+      assert.equal(sent('npcAnimation').at(-1).animation, '');
+    } else if (action === 'remove') {
+      scribe.remove();
+    }
+    assert.equal(desk.free, true);
+    assert.equal(sent('propDestroy').length, 1);
+    assert.deepEqual(
+      events,
+      action === 'removeOnSpawn' ? ['interrupted'] : ['started', 'interrupted'],
+    );
+  }
+});
+
+test('a failed quill attachment is logged and leaves the writing action usable', async () => {
+  const { host, scribe, write, lastAnimation, logs, sent } = await scribingTable();
+  host.props.attach = () => {
+    throw new Error('no prop available');
+  };
+  write();
+  assert.equal(lastAnimation()[3], 'TranscribingLoop');
+  assert.ok(logs.some((text) => text.includes('no prop available')));
+  assert.equal(scribe.stopUsingObject(), true);
+  assert.equal(sent('propDestroy').length, 0);
 });

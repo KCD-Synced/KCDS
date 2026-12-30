@@ -13,9 +13,21 @@
 //       walk there), 'interrupted' (another order, an animation of a script, a hit, death,
 //       removal) or 'refused' (its body lacks the fragment)
 
+const { clipLength } = require('../animation/catalog.cjs');
 const HELPERS = require('../smart_objects/use_helpers.json');
 const MOTION = require('../smart_objects/use_motion.json');
 const { BLUEPRINTS, worldPoint } = require('../smart_objects/smart_objects.cjs');
+
+// playAnimation reports the previous action synchronously. Ignore that one replacement
+// only. An animation a script starts from a prop or animation event still cancels work.
+function transition(npc, state, fragment, options) {
+  state.replacing = true;
+  try {
+    npc.playAnimation(fragment, options);
+  } finally {
+    state.replacing = false;
+  }
+}
 
 function putDownQuill(npc, state) {
   if (state.quill) {
@@ -32,6 +44,8 @@ const APPROACH_RADIUS = 0.3;
 const LEAVE_SHARE = 0.45;
 // A body nearer its seat than this (metres) after the stand-up was not carried out of it.
 const STILL_SEATED = 0.15;
+// Leave enough of the outgoing seated pose to blend into the next fragment.
+const SCRIBE_BLEND_MS = 350;
 
 // a * b for quaternions { x, y, z, w }.
 function multiply(a, b) {
@@ -183,7 +197,7 @@ class ObjectUses {
     // A level place's handle by its GUID (SmartObject.levelPlaces gives the same one each time).
     this.levelPlaceHandles = new Map();
     host.on('npcIntentDone', (npc, status) => this.walked(npc, status));
-    host.on('npcAnimationEnd', (npc, fragment, reason) => this.animated(npc, fragment, reason));
+    host.on('npcAnimationEnd', (npc, fragment, reason) => this.animated(npc, reason));
     host.on('npcDeath', (npc) => this.end(npc, 'interrupted'));
     host.on('npcDestroy', (npc) => this.end(npc, 'interrupted'));
   }
@@ -379,7 +393,8 @@ class ObjectUses {
       this.taken.delete(key);
       return false;
     }
-    return true;
+    // Cancelling a patrol can synchronously change the NPC's dimension and end this use.
+    return npc[useState] === state;
   }
 
   // Npc.stopUsingObject: it stands up (or stops walking there). False when it uses nothing.
@@ -400,11 +415,12 @@ class ObjectUses {
       return true;
     }
     if (state.phase === 'using' && state.scribing) {
-      state.phase = 'puttingQuill';
+      // A propDestroy handler can take over the animation or start the exit itself.
       putDownQuill(npc, state);
-      // A propDestroy handler can give the NPC another order.
-      if (npc[useState] === state && state.phase === 'puttingQuill') {
-        npc.playAnimation('TranscribingOut');
+      if (npc[useState] === state && state.phase === 'using') {
+        state.phase = 'puttingQuill';
+        this.blendWriting(npc, state, 'scribe_table_writing_out');
+        transition(npc, state, 'TranscribingOut');
       }
     } else if (state.phase === 'using' || state.phase === 'takingQuill') {
       this.stand(npc, state);
@@ -412,10 +428,38 @@ class ObjectUses {
     return true;
   }
 
+  // Waiting for a round trip after a one-shot leaves the game free to play its
+  // standing idle between seated actions. Overlap only a scribe already on the seat.
+  // A late sit-down still advances on the simulator's normal completion report.
+  blendWriting(npc, state, clip) {
+    clearTimeout(state.blend);
+    const duration = clipLength(clip);
+    if (!duration) {
+      return;
+    }
+    const phase = state.phase;
+    state.blend = setTimeout(() => {
+      if (npc[useState] !== state || state.phase !== phase) {
+        return;
+      }
+      const at = npc.position;
+      const seat = state.seatAt;
+      if (Math.hypot(at.x - seat.x, at.y - seat.y, at.z - seat.z) < STILL_SEATED) {
+        if (phase === 'puttingQuill') {
+          this.stand(npc, state);
+        } else {
+          this.seated(npc, state);
+        }
+      }
+    }, Math.round(duration * 1000) - SCRIBE_BLEND_MS);
+    state.blend.unref();
+  }
+
   stand(npc, state) {
+    clearTimeout(state.blend);
     state.phase = 'standing';
     const [fragment, tags] = state.approach.up;
-    npc.playAnimation(fragment, { tags });
+    transition(npc, state, fragment, { tags });
   }
 
   // What the NPC uses now: { object, place }, or null.
@@ -445,77 +489,41 @@ class ObjectUses {
     npc.rotation = state.start.facing;
     state.phase = 'sitting';
     const [fragment, tags] = state.approach.down;
-    npc.playAnimation(fragment, { tags });
+    if (state.scribing) {
+      this.blendWriting(npc, state, 'scribe_table_writing_sitdown');
+    }
+    transition(npc, state, fragment, { tags });
   }
 
-  animated(npc, fragment, reason) {
+  animated(npc, reason) {
     const state = npc[useState];
-    if (!state) {
+    if (!state || state.phase === 'walking' || state.phase === 'ending') {
       return;
     }
-    if (state.scribing && state.phase !== 'walking' && state.phase !== 'ending') {
-      // Stopping replaces either the writing loop or the unfinished reach for the quill.
-      if (
-        reason === 'replaced' &&
-        ((state.phase === 'puttingQuill' && fragment === 'TranscribingLoop') ||
-          (state.phase === 'standing' && fragment === 'TranscribingIn'))
-      ) {
-        return;
-      }
-      if (reason !== 'finished') {
-        this.end(npc, reason === 'refused' ? 'refused' : 'interrupted');
-        return;
-      }
+    if (reason === 'replaced' && state.replacing) {
+      state.replacing = false;
+      return;
     }
-    if (state.phase === 'puttingQuill') {
+    if (state.phase === 'using' || reason === 'replaced') {
+      // A script took over, or the running loop stopped on its own.
+      this.end(npc, state.scribing && reason === 'refused' ? 'refused' : 'interrupted');
+      return;
+    }
+    // The quill is already gone. A failed exit from writing still needs a stand-up.
+    if (state.phase === 'puttingQuill' && reason !== 'stopped') {
       this.stand(npc, state);
       return;
     }
+    // Even if the stand-up fails, clear the seat with the measured exit below.
+    if (state.phase !== 'standing' && reason !== 'finished') {
+      this.end(npc, reason === 'refused' ? 'refused' : 'interrupted');
+      return;
+    }
     if (state.phase === 'sitting' || state.phase === 'takingQuill') {
-      if (reason !== 'finished') {
-        this.end(npc, reason === 'refused' ? 'refused' : 'interrupted');
-        return;
-      }
-      // The sit-down's motion carries the body onto the seat in the simulator's game, but an NPC's
-      // place is the server's: the body is put where the sit-down ends, on the seat and turned as
-      // the fragment leaves it, so every game shows it seated there (it sat in the air beside a
-      // bench, as far from it as the sit-down moves, 1 to 2.5 m).
-      if (state.phase === 'sitting') {
-        npc.position = state.seatAt;
-        npc.rotation = state.start.end;
-        // The helper seats the scribe. Writing is a separate action in that stance.
-        if (state.scribing) {
-          state.phase = 'takingQuill';
-          npc.playAnimation('TranscribingIn');
-          return;
-        }
-      }
-      if (state.scribing) {
-        try {
-          state.quill = npc.attachProp({ model: 'quill', hand: 'right' });
-        } catch (error) {
-          this.host.log?.(`Cannot attach the scribe's quill: ${error.message}`);
-        }
-        // A propSpawn handler may already have stopped the work or sent the NPC elsewhere.
-        if (npc[useState] !== state || state.phase !== 'takingQuill') {
-          putDownQuill(npc, state);
-          return;
-        }
-        npc.playAnimation('TranscribingLoop', { loop: true });
-      } else if (state.idle) {
-        const [fragment, tags] = state.idle;
-        npc.playAnimation(fragment, { tags, loop: true });
-      }
-      state.phase = 'using';
-      this.host.emit('npcObjectUseStarted', npc, state.object, state.place);
+      this.seated(npc, state);
       return;
     }
-    if (state.phase === 'using') {
-      // Its idle ended by something else than stopUsingObject: a script's animation, a hit.
-      this.end(npc, 'interrupted');
-      return;
-    }
-    if (state.phase === 'standing' && reason !== 'replaced') {
+    if (state.phase === 'standing') {
       // A body its simulator's stand-up carried out of the seat stays where the game put it. One
       // still at the seat (the motion reached no game) is put where the stand-up ends; one whose
       // motion is not known, out of it towards the side it came from.
@@ -534,6 +542,68 @@ class ObjectUses {
     }
   }
 
+  seated(npc, state) {
+    clearTimeout(state.blend);
+    // The sit-down's motion carries the body onto the seat in the simulator's game, but an NPC's
+    // place is the server's: the body is put where the sit-down ends, on the seat and turned as
+    // the fragment leaves it, so every game shows it seated there (it sat in the air beside a
+    // bench, as far from it as the sit-down moves, 1 to 2.5 m).
+    if (state.phase === 'sitting') {
+      npc.position = state.seatAt;
+      npc.rotation = state.start.end;
+      // The helper seats the scribe. Writing is a separate action in that stance.
+      if (state.scribing) {
+        state.phase = 'takingQuill';
+        this.blendWriting(npc, state, 'scribe_table_writing_in');
+        transition(npc, state, 'TranscribingIn');
+        return;
+      }
+    }
+    if (state.scribing) {
+      // Start the loop before propSpawn so a handler can replace or stop it.
+      transition(npc, state, 'TranscribingLoop', { loop: true });
+      // Replacing the approach can itself give a script control of the NPC.
+      if (npc[useState] !== state || state.phase !== 'takingQuill') {
+        return;
+      }
+      try {
+        // NPC props attach at the model origin. Invert the quill's slt_0 grip just as
+        // the player's game attachment does, so the shaft sits between the fingers.
+        state.quill = npc.attachProp({
+          model: 'quill',
+          hand: 'right',
+          position: { x: -0.001484, y: 0.008622, z: -0.036214 },
+          rotation: { x: 0.125794, y: -0.070987, z: 0.66426, w: 0.733414 },
+        });
+      } catch (error) {
+        this.host.bridge.log('host', `Cannot attach the scribe's quill: ${error.message}`);
+      }
+      if (npc[useState] !== state || state.phase !== 'takingQuill') {
+        putDownQuill(npc, state);
+        return;
+      }
+    } else if (state.idle) {
+      const [fragment, tags] = state.idle;
+      npc.playAnimation(fragment, { tags, loop: true });
+    }
+    state.phase = 'using';
+    this.host.emit('npcObjectUseStarted', npc, state.object, state.place);
+  }
+
+  // A quill is attached in the writer's current dimension. Leave it and the desk behind.
+  changingDimension(npc) {
+    const state = npc[useState];
+    if (!state?.scribing) {
+      return;
+    }
+    if (state.phase === 'walking') {
+      this.host.npcs.endOrder(npc);
+      this.end(npc, 'interrupted');
+      return;
+    }
+    this.ordered(npc);
+  }
+
   // A script's order (moveTo, follow, flee, patrol, attack) ends the use first; one sitting or
   // lying stands where it is.
   ordered(npc) {
@@ -541,6 +611,10 @@ class ObjectUses {
     if (!state || state.ordering) {
       return;
     }
+    this.interrupt(npc, state);
+  }
+
+  interrupt(npc, state) {
     if (state.phase === 'using' || (state.scribing && state.phase !== 'walking')) {
       state.phase = 'ending';
       npc.stopAnimation();
@@ -553,6 +627,7 @@ class ObjectUses {
     if (!state) {
       return;
     }
+    clearTimeout(state.blend);
     npc[useState] = undefined;
     this.taken.delete(state.key);
     putDownQuill(npc, state);
@@ -564,11 +639,9 @@ class ObjectUses {
     // Players on it first (smart_objects/player_seats.cjs): they share these seats.
     this.host.playerSeats?.objectGone(object);
     for (const [key, npc] of [...this.taken]) {
-      if (key.startsWith(`${object.id}:`)) {
-        if (npc[useState]?.phase === 'using') {
-          npc.stopAnimation();
-        }
-        this.end(npc, 'interrupted');
+      const state = npc[useState];
+      if (state?.key === key && key.startsWith(`${object.id}:`)) {
+        this.interrupt(npc, state);
       }
     }
   }
