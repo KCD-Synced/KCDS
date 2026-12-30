@@ -131,59 +131,69 @@ void send_local_state(const Frame& frame, bool& sent) {
   }
   // Observe the actual local outcome after the pair exits, including frames
   // where no new button event arrives. Original input/animation calls unchanged.
-  auto foot_input =
-      *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(local_actor) + 2952);
-  const auto observation_tick = GetTickCount64();
-  static ULONGLONG next_pipeline = 0;
-  DWORD foreground_pid = 0;
-  GetWindowThreadProcessId(GetForegroundWindow(), &foreground_pid);
-  const bool physical_move =
-      foreground_pid == GetCurrentProcessId() && ((GetAsyncKeyState('W') | GetAsyncKeyState('A') |
-                                                   GetAsyncKeyState('S') | GetAsyncKeyState('D')) &
-                                                  0x8000) != 0;
-  const bool raw_move = foot_input && (*reinterpret_cast<float*>(foot_input + 88) != 0.f ||
-                                       *reinterpret_cast<float*>(foot_input + 92) != 0.f);
-  if (foot_input && observation_tick >= next_pipeline &&
-      (physical_move || raw_move ||
-       (last_local_pair_exit && observation_tick - last_local_pair_exit < 10000))) {
-    next_pipeline = observation_tick + 100;
-    auto movement =
-        *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(local_actor) + 632);
-    auto native_core = movement ? *reinterpret_cast<std::uint8_t**>(movement + 528) : nullptr;
-    auto model = *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(local_actor) + 2448);
-    auto controller = movement ? *reinterpret_cast<std::uint8_t**>(movement + 1104) : nullptr;
-    auto filter = controller ? *reinterpret_cast<std::uint8_t**>(controller + 56) : nullptr;
-    const auto flags = *reinterpret_cast<std::uint64_t*>(foot_input + 224);
-    log("CONTROL pipeline action=%u state=%u clinch=%u physical=%u foreground=%lu raw=(%.3f %.3f) "
-        "filtered=(%.3f %.3f) gate=%u filter=%u request_flags=%llx request=(%.3f %.3f %.3f) "
-        "actual=(%.3f %.3f %.3f) position=(%.3f %.3f %.3f) tick=%llu",
-        native_action_type(movement),
-        native_core ? *reinterpret_cast<unsigned*>(native_core + 56) : 0u,
-        native_core ? *reinterpret_cast<unsigned*>(native_core + 104) : 0u, unsigned(physical_move),
-        foreground_pid, *reinterpret_cast<float*>(foot_input + 88),
-        *reinterpret_cast<float*>(foot_input + 92), *reinterpret_cast<float*>(foot_input + 100),
-        *reinterpret_cast<float*>(foot_input + 104), model ? unsigned(model[965]) : 0u,
-        filter ? unsigned(filter[22]) : 0u, flags, valid ? motion.velocity.x : 0.f,
-        valid ? motion.velocity.y : 0.f, valid ? motion.velocity.z : 0.f, velocity.x, velocity.y,
-        velocity.z, p.x, p.y, p.z, observation_tick);
-    if (auto skeleton = local_skeleton.load())
-      if ((*reinterpret_cast<void***>(skeleton))[28] ==
-          reinterpret_cast<void*>(native_animation_progress)) {
-        const auto count = slot<unsigned(__fastcall*)(void*, unsigned)>(skeleton, 15)(skeleton, 0);
-        if (count <= 16)
-          for (unsigned i = 0; i < count; ++i) {
-            auto entry = slot<const std::uint8_t*(__fastcall*)(void*, unsigned, unsigned)>(
-                skeleton, 18)(skeleton, 0, i);
-            if (entry)
-              log("CONTROL pipeline root entry=%u clip=%d progress=%.4f flags=%x token=%u "
-                  "user_token=%u tick=%llu",
-                  i, *reinterpret_cast<const int*>(entry + 16),
-                  native_animation_progress(skeleton, entry),
-                  *reinterpret_cast<const unsigned*>(entry + 76),
-                  *reinterpret_cast<const unsigned*>(entry + 48),
-                  *reinterpret_cast<const unsigned*>(entry + 84), observation_tick);
-          }
-      }
+  static const bool control_trace_wanted = []() {
+    wchar_t value[8]{};
+    const DWORD length = GetEnvironmentVariableW(L"KCDS_TEST_CONTROL_TRACE", value, 8);
+    return length > 0 && value[0] != L'0';
+  }();
+  if (control_trace_wanted) {
+    auto foot_input =
+        *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(local_actor) + 2952);
+    const auto observation_tick = GetTickCount64();
+    static ULONGLONG next_pipeline = 0;
+    DWORD foreground_pid = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &foreground_pid);
+    const bool physical_move = foreground_pid == GetCurrentProcessId() &&
+                               ((GetAsyncKeyState('W') | GetAsyncKeyState('A') |
+                                 GetAsyncKeyState('S') | GetAsyncKeyState('D')) &
+                                0x8000) != 0;
+    const bool raw_move = foot_input && (*reinterpret_cast<float*>(foot_input + 88) != 0.f ||
+                                         *reinterpret_cast<float*>(foot_input + 92) != 0.f);
+    if (foot_input && observation_tick >= next_pipeline &&
+        (physical_move || raw_move ||
+         (last_local_pair_exit && observation_tick - last_local_pair_exit < 10000))) {
+      next_pipeline = observation_tick + 100;
+      auto movement =
+          *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(local_actor) + 632);
+      auto native_core = movement ? *reinterpret_cast<std::uint8_t**>(movement + 528) : nullptr;
+      auto model =
+          *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(local_actor) + 2448);
+      auto controller = movement ? *reinterpret_cast<std::uint8_t**>(movement + 1104) : nullptr;
+      auto filter = controller ? *reinterpret_cast<std::uint8_t**>(controller + 56) : nullptr;
+      const auto flags = *reinterpret_cast<std::uint64_t*>(foot_input + 224);
+      log("CONTROL pipeline action=%u state=%u clinch=%u physical=%u foreground=%lu raw=(%.3f "
+          "%.3f) "
+          "filtered=(%.3f %.3f) gate=%u filter=%u request_flags=%llx request=(%.3f %.3f %.3f) "
+          "actual=(%.3f %.3f %.3f) position=(%.3f %.3f %.3f) tick=%llu",
+          native_action_type(movement),
+          native_core ? *reinterpret_cast<unsigned*>(native_core + 56) : 0u,
+          native_core ? *reinterpret_cast<unsigned*>(native_core + 104) : 0u,
+          unsigned(physical_move), foreground_pid, *reinterpret_cast<float*>(foot_input + 88),
+          *reinterpret_cast<float*>(foot_input + 92), *reinterpret_cast<float*>(foot_input + 100),
+          *reinterpret_cast<float*>(foot_input + 104), model ? unsigned(model[965]) : 0u,
+          filter ? unsigned(filter[22]) : 0u, flags, valid ? motion.velocity.x : 0.f,
+          valid ? motion.velocity.y : 0.f, valid ? motion.velocity.z : 0.f, velocity.x, velocity.y,
+          velocity.z, p.x, p.y, p.z, observation_tick);
+      if (auto skeleton = local_skeleton.load())
+        if ((*reinterpret_cast<void***>(skeleton))[28] ==
+            reinterpret_cast<void*>(native_animation_progress)) {
+          const auto count =
+              slot<unsigned(__fastcall*)(void*, unsigned)>(skeleton, 15)(skeleton, 0);
+          if (count <= 16)
+            for (unsigned i = 0; i < count; ++i) {
+              auto entry = slot<const std::uint8_t*(__fastcall*)(void*, unsigned, unsigned)>(
+                  skeleton, 18)(skeleton, 0, i);
+              if (entry)
+                log("CONTROL pipeline root entry=%u clip=%d progress=%.4f flags=%x token=%u "
+                    "user_token=%u tick=%llu",
+                    i, *reinterpret_cast<const int*>(entry + 16),
+                    native_animation_progress(skeleton, entry),
+                    *reinterpret_cast<const unsigned*>(entry + 76),
+                    *reinterpret_cast<const unsigned*>(entry + 48),
+                    *reinterpret_cast<const unsigned*>(entry + 84), observation_tick);
+            }
+        }
+    }
   }
   std::vector<std::pair<core::FieldId, replication::FieldValue>> input{
       {local::Position, p},
