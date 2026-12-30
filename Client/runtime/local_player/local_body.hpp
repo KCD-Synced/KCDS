@@ -28,6 +28,9 @@ struct Body {
   kcd2s::core::Vec3 velocity{};
   kcd2s::core::Vec3 gaze{};
   std::optional<std::array<float, 9>> vitals;
+  // Where the head is in the world, when the skeleton tells: for this game's own use (voice), not
+  // part of the message.
+  std::optional<kcd2s::core::Vec3> head;
 };
 
 // Engine thread, every frame in a world: the local body now.
