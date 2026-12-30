@@ -48,52 +48,64 @@ void Connection::queue(std::uint8_t channel, const std::uint8_t* data, std::size
   OutMsg m;
   m.seq = co.next_seq++;
   m.bytes.assign(data, data + len);
-  if (is_reliable(tier_[channel]))
+  if (is_reliable(tier_[channel])) {
     co.outstanding.push_back(std::move(m));
-  else
+    ++co.outstanding_count;
+  } else {
     co.pending.push_back(std::move(m));
+  }
 }
 
 void Connection::flush(double now) {
-  wire::Packet p;
-  p.protocolId = wire::kProtocolId;
-  std::vector<std::pair<std::uint8_t, std::uint16_t>> mapping;
+  for (auto& cp : flush_packet_.channels) {
+    flush_channel_pool_.push_back(std::move(cp.bytes));
+  }
+  flush_packet_.channels.clear();
+  flush_packet_.protocolId = wire::kProtocolId;
+  flush_packet_.peerSeq = 0;
+  flush_packet_.ackSeq = 0;
+  flush_packet_.ackBits = 0;
+  flush_packet_.flags = 0;
+  flush_mapping_.clear();
   const double rto = retransmit_timeout();
 
   for (auto& [ch, co] : out_) {
     const bool reliable = is_reliable(tier_[ch]);
-    std::vector<OutMsg>& src = reliable ? co.outstanding : co.pending;
+    std::deque<OutMsg>& src = reliable ? co.outstanding : co.pending;
     if (src.empty())
       continue;
 
     // Unreliable: everything pending ships once. Reliable: only messages never sent, or whose last
     // send is at least one RTO old, are (re)transmitted this flush — a still-fresh unacked message
     // waits rather than riding every datagram.
-    std::vector<OutMsg*> due;
-    due.reserve(src.size());
+    flush_due_.clear();
+    if (flush_due_.capacity() < src.size())
+      flush_due_.reserve(src.size());
     std::size_t payload_bytes = 2;
     for (auto& m : src) {
+      if (m.acked)
+        continue;
       if (!reliable || m.last_send < 0.0 || (now - m.last_send) >= rto) {
         const auto required = m.bytes.size() + 4;
         const bool own_budget = channel_budget_[ch] != 0;
         const std::size_t limit = own_budget ? channel_budget_[ch] : kMaxChannelPayloadBytes;
-        const bool first = due.empty();
+        const bool first = flush_due_.empty();
         if (payload_bytes + required > limit && (own_budget || !first))
           break;
-        due.push_back(&m);
+        flush_due_.push_back(&m);
         payload_bytes += required;
       }
     }
-    if (due.empty())
+    if (flush_due_.empty())
       continue;
 
-    BitWriter w;
-    w.write_bits(due.size(), 16);
-    for (OutMsg* m : due) {
-      w.write_bits(m->seq, 16);
-      w.write_bits(m->bytes.size(), 16);
+    flush_writer_.clear();
+    flush_writer_.write_bits(flush_due_.size(), 16);
+    for (OutMsg* m : flush_due_) {
+      flush_writer_.write_bits(m->seq, 16);
+      flush_writer_.write_bits(m->bytes.size(), 16);
       if (!m->bytes.empty())
-        w.write_bytes(m->bytes.data(), m->bytes.size());
+        flush_writer_.write_bytes(m->bytes.data(), m->bytes.size());
       SentKind& kind = sent_kinds_[sent_kind(ch, m->bytes)];
       if (m->last_send >= 0.0) {
         kind.resent_bytes += m->bytes.size() + 4;
@@ -102,7 +114,7 @@ void Connection::flush(double now) {
         kind.bytes += m->bytes.size() + 4;
       }
       if (reliable) {
-        mapping.emplace_back(ch, m->seq);
+        flush_mapping_.emplace_back(ch, m->seq);
         ++reliable_sent_;  // every reliable copy written: first sends + retransmits
         if (m->last_send >= 0.0) {
           ++reliable_retransmits_;
@@ -112,17 +124,22 @@ void Connection::flush(double now) {
     }
     wire::ChannelPayload cp;
     cp.channel = ch;
-    cp.bytes = w.bytes();
-    p.channels.push_back(std::move(cp));
+    if (!flush_channel_pool_.empty()) {
+      cp.bytes = std::move(flush_channel_pool_.back());
+      flush_channel_pool_.pop_back();
+    }
+    cp.bytes.assign(flush_writer_.bytes().begin(), flush_writer_.bytes().end());
+    flush_packet_.channels.push_back(std::move(cp));
 
     if (!reliable) {
       // Selected unreliable messages ship once. Budget-deferred messages keep
       // their place rather than disappearing before they have been sent.
-      src.erase(src.begin(), src.begin() + static_cast<std::ptrdiff_t>(due.size()));
+      for (std::size_t i = 0; i < flush_due_.size(); ++i)
+        src.pop_front();
     }
   }
 
-  const bool has_payload = !p.channels.empty();
+  const bool has_payload = !flush_packet_.channels.empty();
   if (!has_payload && !ack_pending_ && last_send_ >= 0.0 && now >= last_send_ &&
       now - last_send_ < kIdleKeepaliveSeconds) {
     return;
@@ -131,18 +148,18 @@ void Connection::flush(double now) {
   // stay quiet until its own keep-alive, so only payload-bearing packets measure RTT.
   const std::uint16_t seq = ack_.next_sequence();
   ack_.on_packet_sent(seq, now, has_payload);
-  p.peerSeq = seq;
-  ack_.generate_ack(p.ackSeq, p.ackBits);
+  flush_packet_.peerSeq = seq;
+  ack_.generate_ack(flush_packet_.ackSeq, flush_packet_.ackBits);
   if (ack_.has_received()) {
-    p.flags |= wire::kFlagAckValid;
+    flush_packet_.flags |= wire::kFlagAckValid;
   }
-  if (mapping.empty()) {
+  if (flush_mapping_.empty()) {
     packet_msgs_.erase(seq);
   } else {
-    packet_msgs_[seq] = std::move(mapping);
+    packet_msgs_[seq] = flush_mapping_;
   }
 
-  const std::vector<std::uint8_t> datagram = wire::write_packet(p);
+  const std::vector<std::uint8_t> datagram = wire::write_packet(flush_packet_);
   link_->send(datagram.data(), datagram.size());
   last_send_ = now;
   ack_pending_ = false;
@@ -154,12 +171,30 @@ void Connection::resolve_acked_packet(std::uint16_t packet_seq) {
     return;
   for (const auto& [ch, msg_seq] : it->second) {
     ChannelOut& co = out(ch);
-    for (std::size_t i = 0; i < co.outstanding.size(); ++i) {
-      if (co.outstanding[i].seq == msg_seq) {
-        co.outstanding.erase(co.outstanding.begin() + static_cast<std::ptrdiff_t>(i));
-        break;
+    if (co.outstanding.empty())
+      continue;
+    if (core::seq_greater(co.outstanding.front().seq, msg_seq))
+      continue;
+    const std::size_t offset = static_cast<std::uint16_t>(msg_seq - co.outstanding.front().seq);
+    OutMsg* target = nullptr;
+    if (offset < co.outstanding.size() && co.outstanding[offset].seq == msg_seq) {
+      target = &co.outstanding[offset];
+    } else {
+      for (OutMsg& m : co.outstanding) {
+        if (m.seq == msg_seq) {
+          target = &m;
+          break;
+        }
       }
     }
+    if (target && !target->acked) {
+      target->acked = true;
+      if (co.outstanding_count > 0)
+        --co.outstanding_count;
+      std::vector<std::uint8_t>().swap(target->bytes);
+    }
+    while (!co.outstanding.empty() && co.outstanding.front().acked)
+      co.outstanding.pop_front();
   }
   packet_msgs_.erase(it);
 }
@@ -266,7 +301,7 @@ std::vector<DeliveredMessage> Connection::receive(double now) {
 std::size_t Connection::outstanding_reliable() const {
   std::size_t n = 0;
   for (const auto& [ch, co] : out_)
-    n += co.outstanding.size();
+    n += co.outstanding_count;
   return n;
 }
 

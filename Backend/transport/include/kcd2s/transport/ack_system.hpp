@@ -13,12 +13,45 @@
 #ifndef KCD2S_TRANSPORT_ACK_SYSTEM_HPP
 #define KCD2S_TRANSPORT_ACK_SYSTEM_HPP
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
-#include <vector>
 
 #include "kcd2s/transport/sequence_buffer.hpp"
 
 namespace kcd2s::transport {
+
+// Stack buffer of sequences newly acknowledged by a single AckSystem::on_ack_received() call:
+// ack_seq plus up to 32 sequences flagged in ack_bits.
+struct AckedSeqs {
+  static constexpr std::size_t kMaxCount = 33;
+
+  std::array<std::uint16_t, kMaxCount> seqs{};
+  std::size_t count = 0;
+
+  void push_back(std::uint16_t seq) {
+    seqs[count++] = seq;
+  }
+
+  std::size_t size() const {
+    return count;
+  }
+  bool empty() const {
+    return count == 0;
+  }
+  const std::uint16_t* data() const {
+    return seqs.data();
+  }
+  const std::uint16_t* begin() const {
+    return seqs.data();
+  }
+  const std::uint16_t* end() const {
+    return seqs.data() + count;
+  }
+  std::uint16_t operator[](std::size_t i) const {
+    return seqs[i];
+  }
+};
 
 class AckSystem {
  public:
@@ -35,8 +68,7 @@ class AckSystem {
 
   // Apply an ack received from the peer. Returns the sequences newly acked by this call (each
   // reported at most once across calls). Updates the smoothed RTT estimate from their send times.
-  std::vector<std::uint16_t> on_ack_received(std::uint16_t ack_seq, std::uint32_t ack_bits,
-                                             double time);
+  AckedSeqs on_ack_received(std::uint16_t ack_seq, std::uint32_t ack_bits, double time);
 
   double rtt_seconds() const {
     return rtt_;

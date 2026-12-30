@@ -23,10 +23,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <unordered_map>
 #include <vector>
 
+#include "kcd2s/core/bits.hpp"
 #include "kcd2s/transport/ack_system.hpp"
 #include "kcd2s/transport/datagram.hpp"
 #include "kcd2s/transport/sequence_buffer.hpp"
@@ -168,14 +170,16 @@ class Connection {
 
  private:
   struct OutMsg {
-    std::uint16_t seq;
+    std::uint16_t seq = 0;
     std::vector<std::uint8_t> bytes;
     double last_send = -1.0;  // seconds; <0 = never sent yet (send on the next flush)
+    bool acked = false;
   };
   struct ChannelOut {
     std::uint16_t next_seq = 0;
-    std::vector<OutMsg> pending;      // unreliable/sequenced: sent once then cleared
-    std::vector<OutMsg> outstanding;  // reliable: resent until acked
+    std::deque<OutMsg> pending;      // unreliable/sequenced: sent once then cleared
+    std::deque<OutMsg> outstanding;  // reliable: resent until acked (popped from front)
+    std::size_t outstanding_count = 0;
   };
   struct ChannelIn {
     // ReliableOrdered
@@ -221,6 +225,13 @@ class Connection {
   // Which reliable (channel, msgSeq) pairs rode in each sent packet, for ack resolution.
   std::unordered_map<std::uint16_t, std::vector<std::pair<std::uint8_t, std::uint16_t>>>
       packet_msgs_;
+
+  // Reusable scratch buffers for flush() to avoid per-tick allocations.
+  wire::Packet flush_packet_;
+  std::vector<std::vector<std::uint8_t>> flush_channel_pool_;
+  std::vector<std::pair<std::uint8_t, std::uint16_t>> flush_mapping_;
+  std::vector<OutMsg*> flush_due_;
+  core::BitWriter flush_writer_;
 
   // Retransmit tuning + instrumentation.
   double rtt_mult_ = 2.0;
