@@ -158,6 +158,7 @@ function bundledModules(t) {
     URL,
     // A dedicated worker started from a blob, as the runtime page starts it.
     location: { href: 'blob:https://kcds.invalid/worker' },
+    postMessage() {},
     importScripts() {
       throw new Error('The resource worker loads no scripts');
     },

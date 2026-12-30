@@ -57,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends unzip \
         "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VERSION}" \
     && echo "${WEBVIEW2_SHA512}  /tmp/webview2.nupkg" | sha512sum -c - \
     && unzip -q /tmp/webview2.nupkg -d /deps/webview2 \
+    && ln -s WebView2.h /deps/webview2/build/native/include/webview2.h \
     && rm /tmp/webview2.nupkg
 
 # The Microsoft GDK's Windows headers (XStore.h and the headers it includes) and its static

@@ -152,7 +152,7 @@ def generate(version=""):
     bootstrap = """
 'use strict';
 // Report liveness before loading the bundled SDK modules and WebAssembly runtime.
-self.postMessage({ op: 'heartbeat' });
+if (typeof self.postMessage === 'function') { self.postMessage({ op: 'heartbeat' }); }
 // The KCDS version of this build (Runtime.serverVersion and apiVersion in client scripts).
 const KCDS_BUILD_VERSION = STAMPED_VERSION_TEXT;
 const sources = SOURCES;
