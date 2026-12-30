@@ -2012,6 +2012,27 @@ test('a dimension change on patrol cancellation aborts the walk to the desk', as
   assert.deepEqual(events, ['interrupted']);
 });
 
+test('a scribe cannot reserve a seat in the old dimension from the end callback', async () => {
+  const { host, desk, scribe, write, events } = await scribingTable();
+  const bench = host.makeAPI().SmartObject.spawn({
+    blueprint: 'bench/bench_2places_low',
+    position: [2311, 2060, 110.7],
+    furniture: false,
+  });
+  write();
+  let accepted;
+  host.on('npcObjectUseEnded', (npc) => {
+    accepted = npc.useObject(bench);
+  });
+  scribe.setDimension(47);
+  assert.equal(accepted, false);
+  assert.equal(scribe.dimension, 47);
+  assert.equal(desk.free, true);
+  assert.equal(scribe.usingObject, null);
+  assert.deepEqual(events, ['started', 'interrupted']);
+  assert.equal(scribe.useObject(desk), true);
+});
+
 test('changing dimension or removing a scribe leaves no desk claim or quill behind', async () => {
   for (const action of ['dimension', 'remove', 'removeOnSpawn']) {
     const { host, desk, scribe, write, sent, events } = await scribingTable();
