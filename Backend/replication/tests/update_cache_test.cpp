@@ -556,3 +556,74 @@ KCD2S_TEST(update_cache, concurrent_readers_and_cache_pressure_preserve_exact_re
     KCD2S_CHECK(cache.retained_bytes() <= 4096);
   }
 }
+
+KCD2S_TEST(update_cache, large_schema_mask_roundtrips_above_128_fields) {
+  SchemaRegistry schema;
+  auto builder = schema.define("WideEntity");
+  for (int i = 0; i < 150; ++i) {
+    builder.field("f" + std::to_string(i), FieldKind::I64);
+  }
+  World world(schema);
+  world.set_tick(1);
+  const EntityId e = world.spawn(schema.get("WideEntity")->id);
+  for (const MaskForm form : {MaskForm::Bits, MaskForm::Compact}) {
+    ClientRepl client;
+    Mirror mirror(schema);
+    BuildOptions opts;
+    opts.mask_form = form;
+    KCD2S_CHECK(mirror.apply(build_snapshot(world, 1, {e}, client, nullptr, &opts), form));
+    client.ackedBaseline = 1;
+    world.set_tick(2);
+    world.write(e, 0, std::int64_t{11});
+    world.write(e, 63, std::int64_t{22});
+    world.write(e, 64, std::int64_t{33});
+    world.write(e, 127, std::int64_t{44});
+    world.write(e, 128, std::int64_t{55});
+    world.write(e, 149, std::int64_t{66});
+    UpdateCache cache;
+    cache.reset(world, {form});
+    opts.updates = &cache;
+    KCD2S_CHECK(same_build(world, {e}, client, opts));
+    KCD2S_CHECK(mirror.apply(build_snapshot(world, 2, {e}, client, nullptr, &opts), form));
+    const auto* ent = mirror.get(e);
+    KCD2S_CHECK(ent != nullptr);
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[0]), std::int64_t{11});
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[63]), std::int64_t{22});
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[64]), std::int64_t{33});
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[127]), std::int64_t{44});
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[128]), std::int64_t{55});
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[149]), std::int64_t{66});
+    KCD2S_CHECK_EQ(std::get<std::int64_t>(ent->fields[129]), std::int64_t{0});
+  }
+}
+
+KCD2S_TEST(update_cache, reset_reuses_unchanged_rows_and_rebuilds_changed_or_recycled_rows) {
+  auto schema = cache_schema();
+  World world(schema);
+  world.set_tick(1);
+  const auto ids = cache_crowd(world, 3);
+  UpdateCache cache;
+  cache.reset(world);
+  ClientRepl client;
+  client.inScope.insert(ids.begin(), ids.end());
+  client.ackedBaseline = 1;
+  BuildOptions opts;
+  opts.updates = &cache;
+  // Repeated reset with no mutations keeps exact parity.
+  world.set_tick(2);
+  cache.reset(world);
+  KCD2S_CHECK(same_build(world, ids, client, opts));
+  // Mutating one entity invalidates its intervals while leaving others intact.
+  world.write(ids[1], 2, 12.0f);
+  cache.reset(world);
+  KCD2S_CHECK(same_build(world, ids, client, opts));
+  // Despawning and spawning into the same row rebuilds intervals even before any write().
+  const auto recycled_row = world.row_index(ids[0]);
+  world.despawn(ids[0]);
+  const EntityId replacement = world.spawn(schema.get("CacheCharacter")->id);
+  KCD2S_CHECK_EQ(world.row_index(replacement), recycled_row);
+  client.inScope.erase(ids[0]);
+  client.inScope.insert(replacement);
+  cache.reset(world);
+  KCD2S_CHECK(same_build(world, {replacement, ids[1], ids[2]}, client, opts));
+}

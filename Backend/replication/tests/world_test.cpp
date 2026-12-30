@@ -4,6 +4,7 @@
 #include <string>
 #include <variant>
 
+#include "kcd2s/replication/field_codec.hpp"
 #include "kcd2s/replication/schema.hpp"
 #include "kcd2s/testkit.hpp"
 
@@ -360,4 +361,89 @@ KCD2S_TEST(world, reserved_ids_name_exactly_one_entity_and_are_never_reused) {
   KCD2S_CHECK_EQ(tight.reserve_ids(3), kcd2s::core::kInvalidEntity);
   KCD2S_CHECK_EQ(tight.reserve_ids(2), EntityId(kcd2s::core::kLastEntityId - 1));
   KCD2S_CHECK_EQ(tight.spawn(type), kcd2s::core::kInvalidEntity);
+}
+
+static bool reference_same_bits(const FieldDef& fd, const FieldValue& a, const FieldValue& b) {
+  kcd2s::core::BitWriter first;
+  kcd2s::core::BitWriter second;
+  encode_field(first, fd, a);
+  encode_field(second, fd, b);
+  return first.bit_count() == second.bit_count() && first.bytes() == second.bytes();
+}
+
+KCD2S_TEST(world, same_encoding_quantized_matches_wire_bits) {
+  SchemaRegistry reg;
+  reg.define("Quantized")
+      .field("f", FieldKind::F32, Priority::Med, Authority::Server, Quant{-10.0f, 10.0f, 10})
+      .field("v", FieldKind::Vec3, Priority::High, Authority::Owner, Quant{-64.0f, 64.0f, 12})
+      .field("q", FieldKind::Quat, Priority::High, Authority::Owner, Quant{0.0f, 0.0f, 9});
+  const TypeDef* td = reg.get("Quantized");
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  for (const float a : {0.0f, -0.0f, nan, inf, -inf, -20.0f, 20.0f, 0.001f, 0.5f}) {
+    for (const float b : {0.0f, -0.0f, nan, inf, -inf, -20.0f, 20.0f, 0.001f, 0.5f}) {
+      KCD2S_CHECK_EQ(same_encoding(td->fields[0], a, b), reference_same_bits(td->fields[0], a, b));
+    }
+  }
+  const Vec3 va{0.0f, -10.0f, 100.0f};
+  const Vec3 vb{-0.0f, -10.0001f, inf};
+  const Vec3 vc{0.0f, -10.0f, -100.0f};
+  KCD2S_CHECK_EQ(same_encoding(td->fields[1], va, vb), reference_same_bits(td->fields[1], va, vb));
+  KCD2S_CHECK_EQ(same_encoding(td->fields[1], va, vc), reference_same_bits(td->fields[1], va, vc));
+  const Quat qa{0.0f, 0.0f, 0.6f, 0.8f};
+  const Quat qb{0.0f, 0.0f, -0.6f, -0.8f};
+  const Quat qc{0.0f, 0.6f, 0.0f, 0.8f};
+  KCD2S_CHECK(same_encoding(td->fields[2], qa, qb));
+  KCD2S_CHECK_EQ(same_encoding(td->fields[2], qa, qb), reference_same_bits(td->fields[2], qa, qb));
+  KCD2S_CHECK_EQ(same_encoding(td->fields[2], qa, qc), reference_same_bits(td->fields[2], qa, qc));
+}
+
+KCD2S_TEST(world, dirty_tick_and_row_accessors_track_real_mutations) {
+  SchemaRegistry reg = delta_schema();
+  World w(reg);
+  const EntityId e = w.spawn(reg.get("Delta")->id);
+  const std::size_t row = w.row_index(e);
+  KCD2S_CHECK_EQ(w.row_entity(row), e);
+  KCD2S_CHECK_EQ(w.last_any_change(e), kcd2s::core::Tick{0});
+  KCD2S_CHECK_EQ(w.row_last_any_change(row), kcd2s::core::Tick{0});
+  const std::uint64_t seq0 = w.row_change_seq(row);
+  KCD2S_CHECK_EQ(seq0, std::uint64_t{0});
+
+  w.set_tick(10);
+  w.write(e, 1, 0.5f);
+  KCD2S_CHECK_EQ(w.last_any_change(e), kcd2s::core::Tick{10});
+  KCD2S_CHECK_EQ(w.row_last_any_change(row), kcd2s::core::Tick{10});
+  const std::uint64_t seq1 = w.row_change_seq(row);
+  KCD2S_CHECK(seq1 > seq0);
+
+  // Rewriting the exact same value leaves both last_any_change and change_seq unchanged.
+  w.set_tick(15);
+  w.write(e, 1, 0.5f);
+  KCD2S_CHECK_EQ(w.last_any_change(e), kcd2s::core::Tick{10});
+  KCD2S_CHECK_EQ(w.row_change_seq(row), seq1);
+
+  // Bumping stateEpoch updates both.
+  w.set_tick(20);
+  KCD2S_CHECK(w.bump_state_epoch(e));
+  KCD2S_CHECK_EQ(w.last_any_change(e), kcd2s::core::Tick{20});
+  KCD2S_CHECK_EQ(w.row_epoch_change_tick(row), kcd2s::core::Tick{20});
+  KCD2S_CHECK(w.row_change_seq(row) > seq1);
+  const auto field_ticks = w.row_field_change_ticks(row);
+  KCD2S_CHECK_EQ(field_ticks.size(), reg.get("Delta")->field_count());
+  KCD2S_CHECK_EQ(field_ticks[1], kcd2s::core::Tick{10});
+
+  // changed_since_into appends without clearing.
+  std::vector<FieldId> out{99};
+  w.changed_since_into(e, 5, out);
+  KCD2S_CHECK_EQ(out.size(), std::size_t{2});
+  KCD2S_CHECK_EQ(out[0], FieldId{99});
+  KCD2S_CHECK_EQ(out[1], FieldId{1});
+
+  // Despawning clears the row accessors.
+  w.despawn(e);
+  KCD2S_CHECK_EQ(w.row_entity(row), kcd2s::core::kInvalidEntity);
+  KCD2S_CHECK_EQ(w.row_last_any_change(row), kcd2s::core::Tick{0});
+  KCD2S_CHECK_EQ(w.row_change_seq(row), std::uint64_t{0});
+  KCD2S_CHECK(w.row_field_change_ticks(row).empty());
+  KCD2S_CHECK_EQ(w.row_entity(9999), kcd2s::core::kInvalidEntity);
 }

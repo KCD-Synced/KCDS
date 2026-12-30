@@ -11,6 +11,7 @@
 
 #include <unordered_set>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -151,6 +152,8 @@ class World {
   Tick field_change_tick(EntityId e, FieldId field) const;
   // Fields whose change tick is strictly newer than `baseline` (the delta set).
   std::vector<FieldId> changed_since(EntityId e, Tick baseline) const;
+  // Append fields whose change tick is strictly newer than `baseline` to `out` without clearing it.
+  void changed_since_into(EntityId e, Tick baseline, std::vector<FieldId>& out) const;
 
   // Advance the entity's forced-state epoch (wraps at 256) and stamp the current tick as its epoch
   // change tick. Every UPDATE carries the epoch, but an UPDATE is only sent for an entity with a
@@ -159,6 +162,9 @@ class World {
   bool bump_state_epoch(EntityId e);
   // Tick of the last bump_state_epoch() (0 if never bumped or the entity is dead).
   Tick epoch_change_tick(EntityId e) const;
+  // Tick of the last changed write or bump_state_epoch() on this entity (0 if never changed or
+  // dead).
+  Tick last_any_change(EntityId e) const;
 
   std::size_t entity_count() const {
     return live_count_;
@@ -171,6 +177,22 @@ class World {
   std::size_t row_count() const {
     return rows_.size();
   }
+  // Live entity id occupying storage `row`, or kInvalidEntity if the row is free or out of range.
+  EntityId row_entity(std::size_t row) const;
+  // Tick of the last changed field write or epoch bump on storage `row` (0 if free or out of
+  // range).
+  Tick row_last_any_change(std::size_t row) const;
+  // Tick of the last epoch bump on storage `row` (0 if free or out of range).
+  Tick row_epoch_change_tick(std::size_t row) const;
+  // Per-field change ticks of storage `row` (empty if free or out of range).
+  std::span<const Tick> row_field_change_ticks(std::size_t row) const;
+  // Monotonic mutation sequence of storage `row`, incremented on every changed field write or epoch
+  // bump (0 if free or never changed).
+  std::uint64_t row_change_seq(std::size_t row) const;
+  // Unique identifier for this World instance (distinguishes worlds even at reused addresses).
+  std::uint64_t world_id() const {
+    return id_;
+  }
   // All currently-live entity ids (unordered).
   std::vector<EntityId> live_entities() const;
 
@@ -182,10 +204,13 @@ class World {
   struct Row {
     EntitySlot slot;
     std::vector<FieldValue> values;
-    std::vector<Tick> change;  // fieldChangeTick, parallel to values
-    Tick epoch_change = 0;     // tick of the last stateEpoch bump
+    std::vector<Tick> change;      // fieldChangeTick, parallel to values
+    Tick epoch_change = 0;         // tick of the last stateEpoch bump
+    Tick last_any_change = 0;      // tick of the last changed write or epoch bump
+    std::uint64_t change_seq = 0;  // monotonic sequence across writes and epoch bumps
   };
 
+  static std::uint64_t next_world_id();
   // Fill a free slot with a new entity of a registered type under `id`.
   EntityId spawn_at(TypeId type, EntityId id);
   // Row of a live entity, or nullptr for an unknown, despawned or invalid id.
@@ -193,6 +218,8 @@ class World {
   const Row* live_row(EntityId e) const;
 
   const SchemaRegistry& schema_;
+  std::uint64_t id_ = next_world_id();
+  std::uint64_t change_seq_ = 0;
   Tick tick_ = 0;
   std::vector<Row> rows_;            // dense slot storage
   std::vector<std::uint32_t> free_;  // reusable slot indices
