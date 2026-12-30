@@ -382,7 +382,7 @@ jobs:
           path: virustotal
       - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "26"
       # Every download's provenance, before anything is published: a failed attestation publishes
       # nothing.
       - name: Attest the downloads
