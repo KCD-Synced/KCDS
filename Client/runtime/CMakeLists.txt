@@ -114,6 +114,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES markers/tests/objective_match_test.cpp)
   kcd2s_add_test(NAME runtime.key_places TARGET test_runtime_key_places
     SOURCES keybinds/tests/key_places_test.cpp)
+  kcd2s_add_test(NAME runtime.input_names TARGET test_runtime_input_names
+    SOURCES keybinds/tests/input_names_test.cpp)
+  kcd2s_add_test(NAME runtime.wheel_pulses TARGET test_runtime_wheel_pulses
+    SOURCES input/tests/wheel_pulses_test.cpp)
   kcd2s_add_test(NAME runtime.keybind_conflicts TARGET test_runtime_keybind_conflicts
     SOURCES keybinds/tests/conflict_group_test.cpp)
   kcd2s_add_test(NAME runtime.base64 TARGET test_runtime_base64
@@ -877,7 +881,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            display/display_install.cpp)
   # Key bindings and Controls of client resources (input); scripted game input for
   # live tests (KCDS_TEST_HOOKS only).
-  target_sources(kcd2s-game-client PRIVATE input/resource_input.cpp
+  target_sources(kcd2s-game-client PRIVATE input/resource_input.cpp input/pad_buttons.cpp
                                            input/cursor_style.cpp
                                            input/bow_input_probe.cpp
                                            input/scripted_input.cpp

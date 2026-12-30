@@ -1,11 +1,12 @@
 // Key bindings and Controls of client resources: the game side of
 // Client/resources/input.cjs.
 //
-//   runtime -> game:  { op: "keyTable", keys: [{ name, kind: "scan"|"vk"|"pad", code }] } once a
-//                     resource uses Key or Keybinds (pad: an XInput button bit, 0x10000 the left
-//                     trigger, 0x20000 the right); { op: "controls", disabled,
-//                     cursor } when the resources'
-//                     Controls holds change.
+//   runtime -> game:  { op: "keyTable", keys: [{ name, kind, code }] } once a resource uses Key or
+//                     Keybinds; kind "scan" (a set 1 scan code), "vk" (a virtual key), "pad" (an
+//                     XInput button bit, 0x10000 the left trigger, 0x20000 the right) or "wheel" (1
+//                     up, 2 down, a press for each notch);
+//                     { op: "controls", disabled, cursor } when the resources' Controls holds
+//                     change.
 //   game -> runtime:  { op: "keyEdges", edges: [[name, "down"|"up"]], down: [names] } while binds
 //                     may fire; { op: "keyLabels", labels } for the player's layout;
 //                     { op: "inputHost", captured, pointer } when typed input is taken.

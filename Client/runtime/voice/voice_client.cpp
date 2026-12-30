@@ -613,7 +613,9 @@ void update_keys() {
   const bool hooked_test = std::getenv("KCDS_TEST_VOICE_FILE") != nullptr;
   const bool in_front = game_in_front();
   const bool talk = hooked_test || (in_front && action_held(kTalkAction));
-  const bool tier_key = in_front && action_held(kTierAction);
+  // Not while the player types or a menu is open: the action may be on a letter or the wheel.
+  const bool tier_key = in_front && !kcds::game_client::ui_owns_input() &&
+                        !kcds::game_client::game_menu_open() && action_held(kTierAction);
   {
     std::lock_guard<std::mutex> lock(engine_mutex);
     if (engine) {

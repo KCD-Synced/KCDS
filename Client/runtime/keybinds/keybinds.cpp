@@ -1,5 +1,8 @@
 #include "keybinds.hpp"
 
+// Winsock before Windows.h (log.hpp).
+#include "../core/log.hpp"
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -10,6 +13,7 @@
 #include <vector>
 
 #include "../hud/game_texts.hpp"
+#include "bound_keys.hpp"
 #include "keybind_screen.hpp"
 #include "keybind_store.hpp"
 #include "kcd2s/integration/script_channel.hpp"
@@ -387,6 +391,7 @@ std::vector<std::string> keys_of(const std::string& name) {
 }
 
 void frame() {
+  sample_wheel();
   screen::capture_extra_keys();
   if (!screen::ready()) {
     std::lock_guard<std::mutex> lock(state_mutex);
@@ -443,6 +448,13 @@ void frame() {
     if (keyboard != choice.keyboard) {
       choice.keyboard = keyboard;
       changed = true;
+      std::string chosen;
+      for (const std::string& input : binding->second.current) {
+        chosen += (chosen.empty() ? "" : ", ") + input;
+      }
+      kcds::game_client::log("KEYBINDS %s is now on %s%s", wanted.action.name.c_str(),
+                             chosen.empty() ? "no key" : chosen.c_str(),
+                             keyboard ? "" : " (its default)");
     }
     if (!choice.keyboard && !choice.controller) {
       choices.erase(wanted.action.name);

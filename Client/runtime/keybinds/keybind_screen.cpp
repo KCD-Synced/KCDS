@@ -7,7 +7,9 @@
 
 #include <cstdio>
 
+#include "../input/pad_buttons.hpp"
 #include "conflict_group.hpp"
+#include "input_names.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -396,7 +398,7 @@ static void bind_captured(const std::string& name, const std::string& key, int s
   reinterpret_cast<SetInput>(natives.set_input)(keybinds_object, kKeyboard, &superaction, slot,
                                                 &input);
   if (log_line) {
-    log_line("KEYBINDS %s bound to %s (slot %d), a key the game's input does not read",
+    log_line("KEYBINDS %s bound to %s (slot %d), an input the game's capture does not take",
              name.c_str(), key.c_str(), slot);
   }
 }
@@ -420,17 +422,32 @@ void capture_extra_keys() {
     }
     down[i] = now;
   }
-  if (pressed < 0 || !keybinds_object || !natives.set_input || !natives.string_from_text) {
+  // The controller is read only while the screen waits; what is held then (the button that chose
+  // the action) is not a press.
+  static bool pad_watched = false;
+  static unsigned pad_down = 0;
+  if (!keybinds_object || !natives.set_input || !natives.string_from_text) {
     return;
   }
   const int controller = read<int>(keybinds_object, kCaptureController);
   const char* action = read<const char*>(keybinds_object, kCaptureAction);
   if (controller != kKeyboard || !action || !is_ours(action) || !game_in_front()) {
+    pad_watched = false;
+    return;
+  }
+  const unsigned pad = input::pad_buttons();
+  const unsigned pad_pressed = pad_watched ? pad & ~pad_down & ~input_named("xi_b").code : 0;
+  pad_watched = true;
+  pad_down = pad;
+  const char* button = pad_button_name(pad_pressed);
+  if (pressed < 0 && !button) {
     return;
   }
   const std::string name = action;
-  bind_captured(name, "f" + std::to_string(16 + pressed), read<int>(keybinds_object, kCaptureSlot));
+  const std::string key = pressed >= 0 ? "f" + std::to_string(16 + pressed) : button;
+  bind_captured(name, key, read<int>(keybinds_object, kCaptureSlot));
   write_int(keybinds_object, kCaptureController, kNotCapturing);
+  pad_watched = false;
 }
 
 void show(const std::vector<Group>& groups, const std::vector<Action>& actions) {

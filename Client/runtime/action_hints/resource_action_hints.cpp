@@ -829,8 +829,7 @@ void poll_player_map_keys(bool held, bool keys_open) {
       }
       bool down = false;
       for (const std::string& input : kcds::runtime::keybinds::screen::game_inputs(key)) {
-        const int virtual_key = kcds::runtime::keybinds::virtual_key_of(input);
-        down = down || (virtual_key != 0 && (GetAsyncKeyState(virtual_key) & 0x8000) != 0);
+        down = down || kcds::runtime::keybinds::input_down(input);
       }
       now[key] = down;
     }

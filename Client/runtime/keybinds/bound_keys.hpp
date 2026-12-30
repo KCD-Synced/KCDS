@@ -12,11 +12,16 @@ namespace kcds::runtime::keybinds {
 inline constexpr const char* kKcdsGroup = "kcds_main";
 inline constexpr const char* kKcdsGroupLabel = "KCDS";
 
-// The virtual key of an engine input name for the keyboard layout in use (a letter or digit by its
-// place on the keyboard), 0 for a name this does not know.
-int virtual_key_of(const std::string& name);
+// Engine thread, once at the start of every frame: the mouse wheel's notches become presses of
+// this frame.
+void sample_wheel();
+
+// Whether the input of an engine name (input_names.hpp) is held now: a keyboard key, a mouse
+// button, a controller button, or a notch of the mouse wheel in this frame. Engine thread.
+bool input_down(const std::string& name);
 
 // Whether any input bound to the action (the player's choice, else its default) is held now.
+// Engine thread.
 bool held(const std::string& action);
 
 }  // namespace kcds::runtime::keybinds

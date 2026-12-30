@@ -7,7 +7,6 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <xinput.h>
 
 #include <atomic>
 #include <cstring>
@@ -17,9 +16,12 @@
 #include <vector>
 
 #include "../chat/chat_overlay.hpp"
+#include "../keybinds/input_names.hpp"
 #include "cuffs.hpp"
 #include "frozen.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "pad_buttons.hpp"
+#include "wheel_pulses.hpp"
 
 namespace kcds::runtime::input {
 namespace {
@@ -46,21 +48,17 @@ std::atomic<bool> game_use_aimed{false};
 
 int wheel_rest = 0;
 
-enum class Kind { Virtual, Scan, Pad };
+enum class Kind { Virtual, Scan, Pad, Wheel };
 
 struct Key {
   std::string name;
-  Kind kind = Kind::Virtual;  // code: a virtual key, a set 1 scan code, or a controller button
+  Kind kind = Kind::Virtual;  // code: a virtual key, a set 1 scan code, a controller button, or a
+                              // way the wheel turns (keybinds::kWheelUp, kWheelDown)
   unsigned code = 0;
 };
 
-// Controller buttons: XINPUT_GAMEPAD_* bits, and the two triggers as buttons.
-constexpr unsigned kLeftTrigger = 0x10000;
-constexpr unsigned kRightTrigger = 0x20000;
+// Controller buttons: XINPUT_GAMEPAD_* bits, and the two triggers as buttons (pad_buttons.hpp).
 constexpr unsigned kPadCodes = 0x40000;
-constexpr BYTE kTriggerDown = XINPUT_GAMEPAD_TRIGGER_THRESHOLD;
-
-using GetPadState = DWORD(WINAPI*)(DWORD user, XINPUT_STATE* state);
 
 std::mutex table_mutex;
 std::vector<Key> keys;
@@ -79,6 +77,8 @@ std::set<std::string> previous_down;
 std::mutex down_mutex;
 std::set<std::string> down_now;
 bool gate_was_open = false;
+// The wheel as the keys of the table; an open ActionMenu takes it.
+WheelPulses wheel_keys;
 HKL labels_layout = nullptr;
 std::size_t labels_count = 0;
 bool reported_captured = false;
@@ -160,7 +160,10 @@ void read_table(const sdk::Value& message) {
     Key key;
     key.name = text_field(entry, "name");
     const std::string kind = text_field(entry, "kind");
-    key.kind = kind == "scan" ? Kind::Scan : kind == "pad" ? Kind::Pad : Kind::Virtual;
+    key.kind = kind == "scan"    ? Kind::Scan
+               : kind == "pad"   ? Kind::Pad
+               : kind == "wheel" ? Kind::Wheel
+                                 : Kind::Virtual;
     key.code = static_cast<unsigned>(number_field(entry, "code"));
     const unsigned limit = key.kind == Kind::Pad ? kPadCodes : 0x100;
     if (!key.name.empty() && key.code > 0 && key.code < limit) {
@@ -206,37 +209,6 @@ sdk::Value labels_for(const std::vector<Key>& table, HKL layout) {
     labels.emplace_back(key.name, sdk::Value(utf8(characters, count)));
   }
   return sdk::Value(std::move(labels));
-}
-
-// The buttons held on any connected controller (XInput, loaded when first asked), with the
-// triggers as kLeftTrigger and kRightTrigger.
-unsigned pad_buttons() {
-  static GetPadState get_state = [] {
-    HMODULE xinput = LoadLibraryW(L"xinput1_4.dll");
-    if (!xinput) {
-      xinput = LoadLibraryW(L"xinput9_1_0.dll");
-    }
-    return xinput ? reinterpret_cast<GetPadState>(GetProcAddress(xinput, "XInputGetState"))
-                  : nullptr;
-  }();
-  if (!get_state) {
-    return 0;
-  }
-  unsigned buttons = 0;
-  for (DWORD user = 0; user < XUSER_MAX_COUNT; ++user) {
-    XINPUT_STATE state{};
-    if (get_state(user, &state) != ERROR_SUCCESS) {
-      continue;
-    }
-    buttons |= state.Gamepad.wButtons;
-    if (state.Gamepad.bLeftTrigger > kTriggerDown) {
-      buttons |= kLeftTrigger;
-    }
-    if (state.Gamepad.bRightTrigger > kTriggerDown) {
-      buttons |= kRightTrigger;
-    }
-  }
-  return buttons;
 }
 
 }  // namespace
@@ -452,6 +424,7 @@ void pump(const void* session, const RuntimeSender& send, const Gate& gate) {
                            in_front ? "in front" : "not in front", static_cast<void*>(front),
                            front_process, GetCurrentProcessId());
   }
+  wheel_keys.step(kcd2s::native_chat::wheel_total(), open && !wheel_wanted.load());
   std::set<std::string> down;
   bool pad_read = false;
   unsigned pad = 0;
@@ -462,6 +435,10 @@ void pump(const void* session, const RuntimeSender& send, const Gate& gate) {
         pad_read = true;
       }
       if (pad & key.code) {
+        down.insert(key.name);
+      }
+    } else if (key.kind == Kind::Wheel) {
+      if (key.code == keybinds::kWheelUp ? wheel_keys.up() : wheel_keys.down()) {
         down.insert(key.name);
       }
     } else if (GetAsyncKeyState(static_cast<int>(virtual_key(key, layout))) & 0x8000) {
