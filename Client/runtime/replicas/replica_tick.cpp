@@ -95,10 +95,74 @@
 #include "deferred_moves.hpp"
 #include "replica_spawn.hpp"
 #include "replica_state.hpp"
+#include "replica_turn.hpp"
 
 namespace kcds::game_client {
 
 namespace integration = kcd2s::integration;
+
+// A C_Actor's entity, and how often a calm body takes its combat update.
+constexpr std::size_t kActorEntity = kcds::layouts::Actor::kEntity;
+constexpr unsigned kCombatUpdateEvery = 8;
+
+const Remote::CachedAnimationProps& parse_animation_props_cached(
+    Remote::CachedAnimationProps& cache, const std::string& raw) {
+  if (cache.valid && cache.raw == raw) {
+    return cache;
+  }
+  cache.raw = raw;
+  cache.speed.clear();
+  cache.pointing.clear();
+  cache.upper_body = false;
+  cache.talking.clear();
+  cache.face_fragment.clear();
+  cache.face_tags.clear();
+  cache.shipped.reset();
+  cache.props_field.clear();
+  cache.has_face = false;
+  cache.has_speed_mark = false;
+  cache.mark_speed = 1.0f;
+  cache.mark_layer = 0;
+  cache.mark_place = 0.0f;
+  cache.valid = true;
+  if (raw.empty()) {
+    return cache;
+  }
+  std::string field = raw;
+  std::string rest;
+  integration::split_speed_field(field, cache.speed, rest);
+  field = rest;
+  integration::split_pointing_field(field, cache.pointing, rest);
+  field = rest;
+  integration::split_upper_body_field(field, cache.upper_body, rest);
+  field = rest;
+  const bool talking_ok = integration::split_talking_field(field, cache.talking, rest);
+  if (talking_ok) {
+    field = rest;
+  }
+  const bool face_ok =
+      integration::split_face_field(field, cache.face_fragment, cache.face_tags, rest);
+  if (face_ok) {
+    field = rest;
+  }
+  cache.has_face = talking_ok && face_ok && !cache.face_fragment.empty();
+  if (!integration::split_animation_field(field, cache.shipped, cache.props_field)) {
+    cache.props_field = field;
+  }
+  if (!cache.speed.empty()) {
+    cache.has_speed_mark = integration::parse_speed_mark(cache.speed, cache.mark_speed,
+                                                         cache.mark_layer, cache.mark_place);
+  }
+  return cache;
+}
+
+bool actor_entity_visible(void* actor) {
+  if (!actor) {
+    return false;
+  }
+  void* body = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + kActorEntity);
+  return body && !kcds::runtime::props::entity::is_hidden(body);
+}
 
 // Whether the owner's body parts are a woman's (local.hpp BodyParts, its last name the gender).
 bool body_is_female(const RemoteState& state) {
@@ -172,7 +236,7 @@ void keep_npc_nameplates(const MirrorEntities& entities, void* entity_system) {
     const auto npc = native_npcs.find(id);
     void* body =
         npc == native_npcs.end() ? nullptr : get_entity(entity_system, npc->second.engine_id);
-    if (!body) {
+    if (!body || kcds::runtime::props::entity::is_hidden(body)) {
       continue;
     }
     kcds::runtime::nameplates::Seen seen;
@@ -213,7 +277,7 @@ void keep_brands(const MirrorEntities& entities, core::EntityId own, void* local
     void* actor = id == own                 ? local_actor
                   : remote == remotes.end() ? nullptr
                                             : remote->second.actor;
-    if (!actor) {
+    if (!actor_entity_visible(actor)) {
       continue;
     }
     const auto brand = std::get<std::int64_t>(latest.fields[local::Brand]);
@@ -247,7 +311,11 @@ void keep_physical_props(const MirrorEntities& entities, core::EntityId own, voi
                   : remote == remotes.end() ? nullptr
                                             : remote->second.actor;
     const auto& field = std::get<std::string>(latest.fields[local::PhysicalProp]);
-    if (field.empty() && !actor) {
+    if (actor) {
+      if (!actor_entity_visible(actor)) {
+        continue;
+      }
+    } else if (field.empty()) {
       continue;
     }
     kcds::runtime::physical_props::players::show(std::uint32_t(id), actor, field);
@@ -271,6 +339,9 @@ void keep_head_pieces(const MirrorEntities& entities, core::EntityId own, void* 
                   : remote == remotes.end() ? nullptr
                                             : remote->second.actor;
     const auto& field = std::get<std::string>(latest.fields[local::HeadPiece]);
+    if (actor && !actor_entity_visible(actor)) {
+      continue;
+    }
     kcds::runtime::appearance::head_pieces::show(std::uint32_t(id), actor, field, now);
     shown.push_back(std::uint32_t(id));
   }
@@ -295,7 +366,7 @@ void keep_hand_targets(const MirrorEntities& entities, core::EntityId own, void*
       body =
           remote == remotes.end() ? nullptr : get_entity(entity_system, remote->second.engine_id);
     }
-    if (!body) {
+    if (!body || kcds::runtime::props::entity::is_hidden(body)) {
       continue;
     }
     const auto& field = std::get<std::string>(latest.fields[local::HandTargets]);
@@ -357,7 +428,11 @@ void keep_pose_animations(const MirrorEntities& entities, core::EntityId own, vo
                   : remote == remotes.end() ? nullptr
                                             : remote->second.actor;
     const auto& field = std::get<std::string>(latest.fields[local::PoseAnimation]);
-    if (field.empty() && !actor) {
+    if (actor) {
+      if (!actor_entity_visible(actor)) {
+        continue;
+      }
+    } else if (field.empty()) {
       continue;
     }
     kcds::runtime::pose_animation::players::show(std::uint32_t(id), actor, field);
@@ -368,8 +443,24 @@ void keep_pose_animations(const MirrorEntities& entities, core::EntityId own, vo
 
 void keep_nameplates(const MirrorEntities& entities, core::EntityId own, void* local_entity,
                      void* entity_system) {
+  struct CachedNameplateFields {
+    std::uint64_t revision = 0;
+    bool valid = false;
+    float health = -1.0f;
+    bool speaking = false;
+  };
+  static std::unordered_map<core::EntityId, CachedNameplateFields> cache;
+  const auto player_type = core::type_id("NetworkPlayer");
+  for (auto it = cache.begin(); it != cache.end();) {
+    const auto found = entities.find(it->first);
+    if (found == entities.end() || found->second.type != player_type) {
+      it = cache.erase(it);
+    } else {
+      ++it;
+    }
+  }
   for (const auto& [id, latest] : entities) {
-    if (latest.type != core::type_id("NetworkPlayer") || latest.fields.size() <= local::Nameplate) {
+    if (latest.type != player_type || latest.fields.size() <= local::Nameplate) {
       continue;
     }
     kcds::runtime::nameplates::Seen seen;
@@ -380,38 +471,50 @@ void keep_nameplates(const MirrorEntities& entities, core::EntityId own, void* l
       body =
           remote == remotes.end() ? nullptr : get_entity(entity_system, remote->second.engine_id);
     }
-    if (!body) {
+    if (!body || kcds::runtime::props::entity::is_hidden(body)) {
       continue;
     }
     place_plate(body, seen);
     seen.nickname = std::get<std::string>(latest.fields[local::Nickname]);
     seen.field = std::get<std::string>(latest.fields[local::Nameplate]);
-    integration::PlayerVitals vitals;
-    integration::PlayerAbilities abilities;
-    if (integration::parse_vitals_field(std::get<std::string>(latest.fields[local::Vitals]),
-                                        vitals) &&
-        integration::parse_abilities_field(std::get<std::string>(latest.fields[local::Abilities]),
-                                           abilities) &&
-        abilities.maxima[0] > 0.0f) {
-      seen.health = std::clamp(vitals.values[0] / abilities.maxima[0] * 100.0f, 0.0f, 100.0f);
+    CachedNameplateFields& parsed = cache[id];
+    if (!parsed.valid || parsed.revision != latest.revision) {
+      parsed.revision = latest.revision;
+      parsed.health = -1.0f;
+      parsed.speaking = false;
+      integration::PlayerVitals vitals;
+      integration::PlayerAbilities abilities;
+      if (integration::parse_vitals_field(std::get<std::string>(latest.fields[local::Vitals]),
+                                          vitals) &&
+          integration::parse_abilities_field(std::get<std::string>(latest.fields[local::Abilities]),
+                                             abilities) &&
+          abilities.maxima[0] > 0.0f) {
+        parsed.health = std::clamp(vitals.values[0] / abilities.maxima[0] * 100.0f, 0.0f, 100.0f);
+      }
+      // The owner's talking style, after the speed and upper-body marks of its
+      // animation field: the plate's speaking icon.
+      if (latest.fields.size() > local::AnimationProps) {
+        const std::string& anim_props = std::get<std::string>(latest.fields[local::AnimationProps]);
+        if (!anim_props.empty()) {
+          std::string mark;
+          std::string field;
+          integration::split_speed_field(anim_props, mark, field);
+          std::string after_pointing;
+          integration::split_pointing_field(field, mark, after_pointing);
+          field = after_pointing;
+          bool upper_body = false;
+          std::string talking;
+          integration::split_upper_body_field(field, upper_body, talking);
+          std::string style;
+          std::string rest;
+          parsed.speaking =
+              integration::split_talking_field(talking, style, rest) && !style.empty();
+        }
+      }
+      parsed.valid = true;
     }
-    // The owner's talking style, after the speed and upper-body marks of its
-    // animation field: the plate's speaking icon.
-    if (latest.fields.size() > local::AnimationProps) {
-      std::string mark;
-      std::string field;
-      integration::split_speed_field(std::get<std::string>(latest.fields[local::AnimationProps]),
-                                     mark, field);
-      std::string after_pointing;
-      integration::split_pointing_field(field, mark, after_pointing);
-      field = after_pointing;
-      bool upper_body = false;
-      std::string talking;
-      integration::split_upper_body_field(field, upper_body, talking);
-      std::string style;
-      std::string rest;
-      seen.speaking = integration::split_talking_field(talking, style, rest) && !style.empty();
-    }
+    seen.health = parsed.health;
+    seen.speaking = parsed.speaking;
     kcds::runtime::nameplates::keep(id, seen);
   }
 }
@@ -564,10 +667,6 @@ void retire_remote_players(const Frame& frame) {
   }
 }
 
-// A C_Actor's entity, and how often a calm body takes its combat update.
-constexpr std::size_t kActorEntity = kcds::layouts::Actor::kEntity;
-constexpr unsigned kCombatUpdateEvery = 8;
-
 void tick_replicas(const Frame& frame, bool& finished) {
   const std::uint64_t pass = replica_passes.fetch_add(1) + 1;
   tick_remote_distance_lod(frame);
@@ -706,7 +805,22 @@ void tick_replicas(const Frame& frame, bool& finished) {
     if (it->second.actor && replica_light_frame(id, it->second, latest, body_at)) {
       note_crowd_trace_path(id, 'l', rp.x, rp.y, rp.z);
       if (void* light_entity = get_entity(entity_system, it->second.engine_id)) {
-        set_transform(light_entity, rp, replica_heading(id, rq), 0);
+        const float* current =
+            slot<const float*(__fastcall*)(void*)>(light_entity, 32)(light_entity);
+        core::Quat current_heading;
+        const bool has_heading = current && heading_of(current, current_heading);
+        const core::Quat& heading = replica_heading(id, rq);
+        const auto decision = kcds::runtime::replicas::decide_replica_turn(
+            has_heading,
+            {current_heading.x, current_heading.y, current_heading.z, current_heading.w},
+            {heading.x, heading.y, heading.z, heading.w}, 0, false);
+        if (decision.defer_move) {
+          defer_replica_move(it->second.engine_id, rp, heading);
+        }
+        set_transform(light_entity, rp,
+                      {decision.immediate_heading.x, decision.immediate_heading.y,
+                       decision.immediate_heading.z, decision.immediate_heading.w},
+                      0);
       }
       // The turn of the last full update was that frame's: the game's own requests between full
       // updates took it again from the replica's inputs (its combat update every few frames), so
@@ -852,12 +966,11 @@ void tick_replicas(const Frame& frame, bool& finished) {
     // The owner's script expression (Player.setExpression) plays on the replica's own face
     // through its action controller (keep_replica_face below): the face layer is left to it, as
     // owned it refused the expression's clips and cleared them as unexpected.
-    std::string owner_face;
-    std::string owner_face_tags;
-    const bool owner_expression = latest.fields.size() > local::AnimationProps &&
-                                  kcd2s::integration::face_of_animation_field(
-                                      std::get<std::string>(latest.fields[local::AnimationProps]),
-                                      owner_face, owner_face_tags);
+    const bool owner_expression =
+        latest.fields.size() > local::AnimationProps &&
+        parse_animation_props_cached(it->second.animation_props_cache,
+                                     std::get<std::string>(latest.fields[local::AnimationProps]))
+            .has_face;
     bool overlay_owned = false;
     if (native_overlay_body || owner_expression) {
       release_remote_human_overlay(it->second);
@@ -1091,35 +1204,23 @@ void tick_replicas(const Frame& frame, bool& finished) {
         note_crowd_trace_path(id, 'f', rp.x, rp.y, rp.z);
         core::Quat current_heading;
         const core::Quat& heading = replica_heading(id, rq);
-        if (!reason && current && heading_of(current, current_heading)) {
-          // While the body gets up from lying the animated character does apply the request's
-          // turn, on top of the heading set here: the replica stood at twice the turn one frame
-          // and at its old heading the next, so its getting up started from a body turned the
-          // wrong way and swung its legs into the air (live trace). The entity's heading
-          // alone turns it then.
-          // The same at a smithing station: the smith's body turned there and back by up to 37
-          // degrees every frame while it walked between the forge and the anvil (live trace).
-          if (!replica_getting_up(id) && !kcds::runtime::crafting::smithing::smiths(id)) {
-            replica_turn = turn_between(current_heading, heading);
-          }
-          // The animated character never applied that turn to a replica (live probe: the request
-          // held the right turn every frame, the body kept its heading), so the entity takes its
-          // owner's heading as well, before the next update places what it carries.
-          defer_replica_move(it->second.engine_id, rp, heading);
-          // The game's own update moves the body too (its periodic full character update, up to
-          // a few centimetres a frame in a crowd). Left there until the deferred move, it was
-          // drawn off its place for a frame on every full update: a calm body shook. It goes back
-          // to its place now, with the heading it has; the turn still comes with the move above.
-          set_transform(entity, rp, current_heading, 0);
-        } else {
-          set_transform(entity, rp, heading, reason);
-          // A seated rider again just before the game's next update: the game's periodic full
-          // character update moved them off the seat, and they were drawn beside it every eighth
-          // frame or so, shaking while the cart drove.
-          if (on_seat) {
-            defer_replica_move(it->second.engine_id, rp, heading, reason);
-          }
+        const bool has_heading = !reason && current && heading_of(current, current_heading);
+        const auto decision = kcds::runtime::replicas::decide_replica_turn(
+            has_heading,
+            {current_heading.x, current_heading.y, current_heading.z, current_heading.w},
+            {heading.x, heading.y, heading.z, heading.w}, reason, on_seat);
+        // The entity transform owns yaw: deferring the target heading to the next pre-update
+        // step turns the body and its attachments together while movement requests keep identity
+        // rotation, avoiding double-turn overshoot and matching light-frame timing.
+        replica_turn = {decision.movement_turn.x, decision.movement_turn.y,
+                        decision.movement_turn.z, decision.movement_turn.w};
+        if (decision.defer_move) {
+          defer_replica_move(it->second.engine_id, rp, heading, reason);
         }
+        set_transform(entity, rp,
+                      {decision.immediate_heading.x, decision.immediate_heading.y,
+                       decision.immediate_heading.z, decision.immediate_heading.w},
+                      reason);
       } else if (ragdoll_physics && !laid_by_game && e.fields.size() > local::RagdollPose &&
                  valid_ragdoll_pose(std::get<std::string>(e.fields[local::RagdollPose]))) {
         // Its owner's ragdoll pose: the parts are relative to the entity, so the entity takes its
@@ -1294,47 +1395,23 @@ void tick_replicas(const Frame& frame, bool& finished) {
         // an id of each client's own, so the replica plays it by name from here; its start goes
         // past the replica's synced clip layer as the owner's own animations do.
         // The owner's talking style leads the field; its face clip loops by name too.
-        std::optional<kcd2s::integration::ShippedClip> shipped;
-        std::string props_field;
-        std::string talking;
-        std::string field = std::get<std::string>(e.fields[local::AnimationProps]);
-        std::string rest;
-        std::string speed;
-        kcd2s::integration::split_speed_field(field, speed, rest);
-        field = rest;
-        std::string pointing;
-        kcd2s::integration::split_pointing_field(field, pointing, rest);
-        field = rest;
-        kcds::runtime::animation::pointing::keep_replica(entity, pointing);
-        bool upper_body = false;
-        kcd2s::integration::split_upper_body_field(field, upper_body, rest);
-        field = rest;
-        if (kcd2s::integration::split_talking_field(field, talking, rest)) {
-          field = rest;
-        }
-        // The owner's expression (Player.setExpression) after the talking word: the same fragment
-        // and tags on the replica's face; none hands it back to the game.
-        std::string face_fragment;
-        std::string face_tags;
-        if (kcd2s::integration::split_face_field(field, face_fragment, face_tags, rest)) {
-          field = rest;
-        }
-        if (!kcd2s::integration::split_animation_field(field, shipped, props_field)) {
-          props_field = field;
-        }
-        kcds::runtime::animation_props::keep(id, entity, props_field);
+        const auto& parsed =
+            parse_animation_props_cached(it->second.animation_props_cache,
+                                         std::get<std::string>(e.fields[local::AnimationProps]));
+        kcds::runtime::animation::pointing::keep_replica(entity, parsed.pointing);
+        kcds::runtime::animation_props::keep(id, entity, parsed.props_field);
         const bool previous_replay = replaying_animation;
         replaying_animation = true;
-        kcds::runtime::player_animation::keep_replica_clip(id, entity, shipped);
+        kcds::runtime::player_animation::keep_replica_clip(id, entity, parsed.shipped);
         // A player talking on voice chat moves their mouth on every screen that hears them, as
         // a script's Player.setSpeaking does; the script's own style wins.
-        if (talking.empty() && kcds::runtime::voice::is_talking(id)) {
-          talking = "neutral";
-        }
-        kcds::runtime::player_animation::keep_replica_talking(id, entity, talking);
+        const std::string voice_talking =
+            parsed.talking.empty() && kcds::runtime::voice::is_talking(id) ? std::string("neutral")
+                                                                           : parsed.talking;
+        kcds::runtime::player_animation::keep_replica_talking(id, entity, voice_talking);
         kcds::runtime::player_animation::keep_replica_face(
-            id, kcds::runtime::body_state::action_controller(it->second.actor), face_fragment,
-            face_tags);
+            id, kcds::runtime::body_state::action_controller(it->second.actor),
+            parsed.face_fragment, parsed.face_tags);
         replaying_animation = previous_replay;
         // The owner's script clip layer plays the cuffed pose: it moves only the upper body, the
         // legs walk (animation/upper_body.hpp).
@@ -1346,23 +1423,19 @@ void tick_replicas(const Frame& frame, bool& finished) {
         const bool layer_clip = layers && (*layers)[kClipLayer].clip >= 0;
         const bool cuffed_pose = layer_clip && kcds::runtime::player_animation::is_cuff_pose_clip(
                                                    entity, (*layers)[kClipLayer].clip);
-        if (layer_clip && (upper_body || cuffed_pose)) {
+        if (layer_clip && (parsed.upper_body || cuffed_pose)) {
           kcds::runtime::animation::upper_body::keep_legs(entity, kClipLayer);
         }
         // Any other clip there moves the whole body, its legs too: the game's feet lock is off
         // meanwhile (animation/feet_lock.hpp).
         kcds::runtime::animation::feet_lock::hold_replica(
-            id, layer_clip && !upper_body && !cuffed_pose);
+            id, layer_clip && !parsed.upper_body && !cuffed_pose);
         // The owner's request at a speed of its own or from a start time.
-        float mark_speed = 1.0f;
-        unsigned mark_layer = 0;
-        float mark_place = 0.0f;
         int owner_clip = -1;
-        if (layers &&
-            kcd2s::integration::parse_speed_mark(speed, mark_speed, mark_layer, mark_place)) {
-          owner_clip = (*layers)[mark_layer].clip;
+        if (layers && parsed.has_speed_mark) {
+          owner_clip = (*layers)[parsed.mark_layer].clip;
         }
-        kcds::runtime::player_animation::keep_replica_speed(id, entity, speed, owner_clip);
+        kcds::runtime::player_animation::keep_replica_speed(id, entity, parsed.speed, owner_clip);
       }
       if (e.fields.size() > local::StationAction) {
         engine_stage = "remote station action";
@@ -1482,7 +1555,9 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
       if (e.fields.size() > local::LookDirection && !ragdolled) {
         engine_stage = "remote view rotation";
-        apply_remote_view(it->second.actor, std::get<core::Vec3>(e.fields[local::LookDirection]));
+        const core::Quat& view_heading = replica_heading(id, rq);
+        apply_remote_view(it->second.actor, std::get<core::Vec3>(e.fields[local::LookDirection]),
+                          guard_alignment ? nullptr : &view_heading);
       }
       it->second.light_motion = false;
       if (std::get<bool>(e.fields[local::MotionValid])) {
@@ -1724,22 +1799,24 @@ void tick_replicas(const Frame& frame, bool& finished) {
     }
   }
   tick_native_riders(entities, own, local_actor, actor_system, now);
-  engine_stage = "nameplates";
-  keep_nameplates(entities, own, local_entity, entity_system);
-  engine_stage = "brands";
-  keep_brands(entities, own, local_combat_actor.load());
-  engine_stage = "physical props";
-  keep_physical_props(entities, own, local_combat_actor.load());
-  engine_stage = "head pieces";
-  keep_head_pieces(entities, own, local_combat_actor.load());
-  engine_stage = "hand targets";
-  keep_hand_targets(entities, own, local_entity, entity_system);
-  engine_stage = "lead ropes";
-  keep_lead_ropes(entities);
-  engine_stage = "pose animations";
-  keep_pose_animations(entities, own, local_combat_actor.load());
-  engine_stage = "npc nameplates";
-  keep_npc_nameplates(entities, entity_system);
+  if (multiplayer_world_ready.load() && loading_down_since_request.load()) {
+    engine_stage = "nameplates";
+    keep_nameplates(entities, own, local_entity, entity_system);
+    engine_stage = "brands";
+    keep_brands(entities, own, local_combat_actor.load());
+    engine_stage = "physical props";
+    keep_physical_props(entities, own, local_combat_actor.load());
+    engine_stage = "head pieces";
+    keep_head_pieces(entities, own, local_combat_actor.load());
+    engine_stage = "hand targets";
+    keep_hand_targets(entities, own, local_entity, entity_system);
+    engine_stage = "lead ropes";
+    keep_lead_ropes(entities);
+    engine_stage = "pose animations";
+    keep_pose_animations(entities, own, local_combat_actor.load());
+    engine_stage = "npc nameplates";
+    keep_npc_nameplates(entities, entity_system);
+  }
   finished = true;
 }
 
