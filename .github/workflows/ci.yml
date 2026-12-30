@@ -34,7 +34,7 @@ jobs:
       # C# resources: the .NET WebAssembly host the C# tests run on.
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 9.0.318
       - run: python3 Dev/tools/build_csharp_host.py
       # The parity check: the C# SDK is the one the SDK's API gives.
       - run: node Dev/tools/web/extract_sdk_api.cjs . "$RUNNER_TEMP/api.json"

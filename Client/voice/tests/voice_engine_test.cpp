@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <map>
 #include <vector>
 
@@ -352,6 +353,31 @@ KCD2S_TEST(voice_effects, a_helmet_takes_highs_and_under_water_takes_more) {
   const auto drowned = filtered(water);
   KCD2S_CHECK(highs_of(muffled) < highs_of(open));
   KCD2S_CHECK(highs_of(drowned) < highs_of(muffled));
+}
+
+extern "C" {
+SpeexEchoState_* speex_echo_state_init_mc(int frame_size, int filter_length, int nb_mic,
+                                          int nb_speakers);
+void speex_echo_state_destroy(SpeexEchoState_* st);
+}
+
+KCD2S_TEST(voice_echo, invalid_and_overflowing_init_sizes_are_rejected) {
+  constexpr int kMaxInt = std::numeric_limits<int>::max();
+  SpeexEchoState_* valid = speex_echo_state_init_mc(480, 9600, 1, 1);
+  KCD2S_CHECK(valid != nullptr);
+  if (valid) {
+    speex_echo_state_destroy(valid);
+  }
+  KCD2S_CHECK(speex_echo_state_init_mc(0, 9600, 1, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(-16, 9600, 1, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(480, 0, 1, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(480, -480, 1, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(480, 9600, 0, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(480, 9600, 1, 0) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(kMaxInt / 2 + 1, 480, 1, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(480, kMaxInt, 1, 1) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(480, 9600, 4096, 4096) == nullptr);
+  KCD2S_CHECK(speex_echo_state_init_mc(65536, 65536 * 64, 1024, 1024) == nullptr);
 }
 
 KCD2S_TEST(voice_echo, what_the_speakers_play_is_taken_out_of_the_microphone) {
