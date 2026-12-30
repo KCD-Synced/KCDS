@@ -1561,9 +1561,24 @@ class Server {
   MeleeReachMode melee_reach_mode_ = MeleeReachMode::Observe;
   std::uint64_t melee_refusals_ = 0;
   // Per snapshot tick (distance rates): each character's latest change that may not wait, and per
-  // type the fields that are not motion.
+  // character type the fields that are not motion.
+  struct GridRowState {
+    EntityId entity = core::kInvalidEntity;
+    std::uint64_t change_seq = 0;
+    replication::Vec3 position{};
+  };
+  struct UrgentRowState {
+    EntityId entity = core::kInvalidEntity;
+    std::uint64_t change_seq = 0;
+    core::TypeId type = 0;
+    bool is_character = false;
+  };
+  const std::vector<core::FieldId>& not_motion_fields(core::TypeId type);
   replication::EntityMap<core::Tick> urgent_tick_;
-  std::unordered_map<core::TypeId, std::vector<core::FieldId>> not_motion_;
+  std::array<std::vector<core::FieldId>, 3> not_motion_cache_;
+  std::array<bool, 3> not_motion_ready_{};
+  std::vector<GridRowState> grid_rows_;
+  std::vector<UrgentRowState> urgent_rows_;
   // A player's animation state as note_urgent_changes last read it: the change it read, its
   // layers' clip sequences and when a layer last started a new clip. Its playing time goes on
   // every tick; only a new clip may not wait.
@@ -1573,7 +1588,7 @@ class Server {
     core::Tick started = 0;
   };
   std::unordered_map<EntityId, AnimationStarts> animation_starts_;
-  core::Tick animation_started_tick(EntityId e);
+  core::Tick animation_started_tick(EntityId e, core::Tick changed);
   SnapshotBudget budget_;
   SnapshotBudgetCounters budget_counters_;
   bool snapshot_profiling_ = false;
