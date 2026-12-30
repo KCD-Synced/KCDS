@@ -24,8 +24,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/llvm-${LLVM}/bin:${PATH}"
 # The MSVC CRT and Windows SDK (the license is the user's to accept: xwin --accept-license).
-RUN curl -fsSL "https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VERSION}/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
-       | tar -xz -C /usr/local/bin --strip-components=1 "xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl/xwin" \
+ARG XWIN_SHA256=d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88
+RUN curl -fsSL -o /tmp/xwin.tar.gz \
+        "https://github.com/Jake-Shadle/xwin/releases/download/${XWIN_VERSION}/xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+    && echo "${XWIN_SHA256}  /tmp/xwin.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/xwin.tar.gz -C /usr/local/bin --strip-components=1 "xwin-${XWIN_VERSION}-x86_64-unknown-linux-musl/xwin" \
+    && rm /tmp/xwin.tar.gz \
     && xwin --accept-license --arch x86_64 --manifest-version "${XWIN_MANIFEST}" \
        --sdk-version "${XWIN_SDK}" splat --output /xwin \
     && rm -rf .xwin-cache
@@ -38,8 +42,22 @@ RUN ln -s clang /usr/lib/llvm-${LLVM}/bin/clang-cl \
 # The pinned third-party sources the client build takes from outside the repository: MinHook
 # (KCD2S_MINHOOK_DIR) and the WebView2 SDK (KCDS_WEBVIEW2_ROOT).
 ARG MINHOOK_COMMIT=9fbd087432700d73fc571118d6a9697a36443d88
+ARG MINHOOK_SHA256=fee2fef14721ac7792537e711b38dbe6ca5b25651853b3219dbbac5225e9b4f0
 ARG WEBVIEW2_VERSION=1.0.2365.46
-RUN apt-get update && apt-get install -y --no-install-recommends unzip     && rm -rf /var/lib/apt/lists/*     && mkdir -p /deps/minhook /deps/webview2     && curl -fsSL "https://github.com/TsudaKageyu/minhook/archive/${MINHOOK_COMMIT}.tar.gz"        | tar -xz -C /deps/minhook --strip-components=1     && curl -fsSL -o /tmp/webview2.nupkg        "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VERSION}"     && unzip -q /tmp/webview2.nupkg -d /deps/webview2     && rm /tmp/webview2.nupkg
+ARG WEBVIEW2_SHA512=25382e0ee872d9eda6fc9f94d2d68b5b2a2ab429a4b9766bf06161973b1528ee39052a828a5a238b275e2150d00567d70f703e886c2bc5bfccaa10017e1432bb
+RUN apt-get update && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /deps/minhook /deps/webview2 \
+    && curl -fsSL -o /tmp/minhook.tar.gz \
+        "https://github.com/TsudaKageyu/minhook/archive/${MINHOOK_COMMIT}.tar.gz" \
+    && echo "${MINHOOK_SHA256}  /tmp/minhook.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/minhook.tar.gz -C /deps/minhook --strip-components=1 \
+    && rm /tmp/minhook.tar.gz \
+    && curl -fsSL -o /tmp/webview2.nupkg \
+        "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${WEBVIEW2_VERSION}" \
+    && echo "${WEBVIEW2_SHA512}  /tmp/webview2.nupkg" | sha512sum -c - \
+    && unzip -q /tmp/webview2.nupkg -d /deps/webview2 \
+    && rm /tmp/webview2.nupkg
 
 # The Microsoft GDK's Windows headers (XStore.h and the headers it includes) and its static
 # xgameruntime.lib for the Microsoft Store licence proof (KCDS_GDK_INCLUDE_DIR,
@@ -59,9 +77,21 @@ RUN curl -fsSL -o /tmp/gdk.nupkg \
 # The launcher's Ed25519 release verification (EVP_DigestVerify with EVP_PKEY_ED25519) links a
 # static libcrypto with the MSVC ABI: LibreSSL builds with clang-cl through CMake (OpenSSL's own
 # Windows build needs nmake). Built from the pinned release tarball, never kept in the repository.
-ARG LIBRESSL_VERSION=4.1.0
+ARG LIBRESSL_VERSION=4.2.3
+ARG LIBRESSL_SHA256=4063e659bc79573146d0faab01ad28762f5141acdc39df29247fc255aadf187c
 COPY Dev/cmake/clang-cl-xwin.cmake /opt/kcds/clang-cl-xwin.cmake
-RUN curl -fsSL "https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/libressl-${LIBRESSL_VERSION}.tar.gz"        | tar -xz -C /tmp     && cmake -S /tmp/libressl-${LIBRESSL_VERSION} -B /tmp/libressl-build -G Ninja        -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=/opt/kcds/clang-cl-xwin.cmake        -DBUILD_SHARED_LIBS=OFF -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF        -DCMAKE_INSTALL_PREFIX=/deps/libressl     && cmake --build /tmp/libressl-build --target install     && cp /tmp/libressl-${LIBRESSL_VERSION}/COPYING /deps/libressl/COPYING     && rm -rf /tmp/libressl-${LIBRESSL_VERSION} /tmp/libressl-build
+RUN curl -fsSL -o /tmp/libressl.tar.gz \
+        "https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/libressl-${LIBRESSL_VERSION}.tar.gz" \
+    && echo "${LIBRESSL_SHA256}  /tmp/libressl.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/libressl.tar.gz -C /tmp \
+    && rm /tmp/libressl.tar.gz \
+    && cmake -S /tmp/libressl-${LIBRESSL_VERSION} -B /tmp/libressl-build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=/opt/kcds/clang-cl-xwin.cmake \
+        -DBUILD_SHARED_LIBS=OFF -DLIBRESSL_APPS=OFF -DLIBRESSL_TESTS=OFF \
+        -DCMAKE_INSTALL_PREFIX=/deps/libressl \
+    && cmake --build /tmp/libressl-build --target install \
+    && cp /tmp/libressl-${LIBRESSL_VERSION}/COPYING /deps/libressl/COPYING \
+    && rm -rf /tmp/libressl-${LIBRESSL_VERSION} /tmp/libressl-build
 
 # The .NET SDK builds the runtime C# client resources run on (the kcds-csharp-host
 # target): .NET compiled to WebAssembly, the same on any build host. The official tarball of the
