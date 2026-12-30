@@ -25,9 +25,9 @@ std::atomic<ULONGLONG> ask_again[XUSER_MAX_COUNT];
 
 unsigned pad_buttons() {
   static const GetPadState get_state = [] {
-    HMODULE xinput = LoadLibraryW(L"xinput1_4.dll");
+    HMODULE xinput = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!xinput) {
-      xinput = LoadLibraryW(L"xinput9_1_0.dll");
+      xinput = LoadLibraryExW(L"xinput9_1_0.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
     return xinput ? reinterpret_cast<GetPadState>(GetProcAddress(xinput, "XInputGetState"))
                   : nullptr;

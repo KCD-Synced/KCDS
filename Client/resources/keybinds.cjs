@@ -60,12 +60,34 @@ function toEngine(name) {
   return name.slice(0, at) + (TO_ENGINE[key] ?? key);
 }
 
-// The KCDS key name of an engine input, or null for one KCDS does not poll (mouse6, ...).
+const MODIFIERS = new Set(['ctrl', 'alt', 'shift']);
+
+// The KCDS key name of an engine input, or null for one KCDS does not poll (mouse6, ...) or a
+// malformed modifier combination.
 function fromEngine(input) {
-  const at = input.lastIndexOf('+') + 1;
-  const key = input.slice(at);
+  if (typeof input !== 'string' || input.length === 0) {
+    return null;
+  }
+  const parts = input.split('+');
+  const key = parts.pop();
   const name = FROM_ENGINE[key] ?? key;
-  return KIND.has(name) ? input.slice(0, at) + name : null;
+  if (!KIND.has(name)) {
+    return null;
+  }
+  if (parts.length === 0) {
+    return name;
+  }
+  if (KIND.get(name) === 'pad') {
+    return null;
+  }
+  const seen = new Set();
+  for (const prefix of parts) {
+    if (!MODIFIERS.has(prefix) || seen.has(prefix)) {
+      return null;
+    }
+    seen.add(prefix);
+  }
+  return `${parts.join('+')}+${name}`;
 }
 
 function checkId(id, what) {

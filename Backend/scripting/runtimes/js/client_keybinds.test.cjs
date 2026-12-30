@@ -297,4 +297,15 @@ test('engine input names map to KCDS key names and back', () => {
   assert.equal(fromEngine('np_add'), 'numpadadd');
   assert.equal(fromEngine('np_enter'), 'enter');
   assert.equal(fromEngine('mouse6'), null);
+  for (const bad of [
+    'foo+pgdn',
+    'lctrl+home',
+    'ctrl+xi_a',
+    '+++',
+    'ctrl+ctrl+home',
+    '+home',
+    'ctrl+',
+  ]) {
+    assert.equal(fromEngine(bad), null, `expected ${bad} to be rejected`);
+  }
 });

@@ -60,6 +60,16 @@ int main() {
   hold({"lalt", "f6"});
   expect(presses.pressed("alt+f6"), "pressed again with it");
 
+  // Malformed, unknown, duplicate, left/right-prefixed and controller combinations never press.
+  const std::vector<std::string> bad_bound = {"foo+pgdn", "lctrl+home", "ctrl+xi_a", "+++",
+                                              "ctrl+ctrl+home"};
+  ChordPresses bad_presses;
+  keys = {"lctrl", "pgdn", "home", "xi_a"};
+  bad_presses.step(bad_bound, down);
+  for (const std::string& input : bad_bound) {
+    expect(!bad_presses.pressed(input), ("rejected " + input).c_str());
+  }
+
   if (failures == 0) {
     std::printf("ok\n");
   }

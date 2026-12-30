@@ -7,6 +7,7 @@
 
 #include <cstdio>
 
+#include "../core/engine_stop.hpp"
 #include "../input/pad_buttons.hpp"
 #include "bound_keys.hpp"
 #include "chords.hpp"
@@ -293,17 +294,26 @@ void apply_text(const std::string& text) {
 }
 
 std::int64_t __fastcall hooked_parse(void* keybinds, void** tree) {
+  if (kcds::game_client::engine_stop::adapter_stopped()) {
+    return original_parse(keybinds, tree);
+  }
   keybinds_object = keybinds;
   return original_parse(keybinds, tree);
 }
 
 std::int64_t __fastcall hooked_apply(void* keybinds, void** tree) {
+  if (kcds::game_client::engine_stop::adapter_stopped()) {
+    return original_apply(keybinds, tree);
+  }
   keybinds_object = keybinds;
   return original_apply(keybinds, tree);
 }
 
 // The game's profile save: KCDS actions read as unchanged, so none of them is written.
 std::int64_t __fastcall hooked_save(void* serializer, void* profile) {
+  if (kcds::game_client::engine_stop::adapter_stopped()) {
+    return original_save(serializer, profile);
+  }
   keybinds_object = static_cast<std::uint8_t*>(serializer) - 8;
   struct Kept {
     std::uint8_t* at;
@@ -338,8 +348,14 @@ bool waits_for_ours(const void* keybinds) {
 
 // The game's capture takes the first key that goes down. For a KCDS action a modifier waits for
 // the key it is held for, and that key is taken with the modifiers held ("ctrl+home"). The game
-// keeps the text as it is and shows it so.
+// keeps the text as it is and shows it so. Copy the full engine event so the callee never reads
+// past the partial struct above.
 bool __fastcall hooked_on_input(void* keybinds, const InputEvent* event) {
+  if (kcds::game_client::engine_stop::adapter_stopped() || !keybinds || !event) {
+    return original_on_input(keybinds, event);
+  }
+  constexpr std::size_t kEventBytes = 64;
+  static_assert(sizeof(InputEvent) <= kEventBytes);
   if (!waits_for_ours(keybinds)) {
     waiting_modifier.clear();
     return original_on_input(keybinds, event);
@@ -353,9 +369,11 @@ bool __fastcall hooked_on_input(void* keybinds, const InputEvent* event) {
       waiting_modifier = name;
     } else if (event->state == kReleased && waiting_modifier == name) {
       waiting_modifier.clear();
-      InputEvent alone = *event;
-      alone.state = kPressed;
-      return original_on_input(keybinds, &alone);
+      alignas(8) std::uint8_t copy[kEventBytes] = {};
+      std::memcpy(copy, event, kEventBytes);
+      const int pressed = kPressed;
+      std::memcpy(copy + offsetof(InputEvent, state), &pressed, sizeof(pressed));
+      return original_on_input(keybinds, reinterpret_cast<const InputEvent*>(copy));
     }
     return false;
   }
@@ -363,10 +381,15 @@ bool __fastcall hooked_on_input(void* keybinds, const InputEvent* event) {
     return original_on_input(keybinds, event);
   }
   waiting_modifier.clear();
+  if (name == "escape") {
+    return original_on_input(keybinds, event);
+  }
   const std::string combination = held_modifiers(input_down) + name;
-  InputEvent combined = *event;
-  combined.name = combination.c_str();
-  return original_on_input(keybinds, &combined);
+  alignas(8) std::uint8_t copy[kEventBytes] = {};
+  std::memcpy(copy, event, kEventBytes);
+  const char* combined_name = combination.c_str();
+  std::memcpy(copy + offsetof(InputEvent, name), &combined_name, sizeof(combined_name));
+  return original_on_input(keybinds, reinterpret_cast<const InputEvent*>(copy));
 }
 
 bool hook(void* target, void* detour, void** original) {

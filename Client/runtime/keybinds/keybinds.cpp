@@ -73,10 +73,22 @@ bool plain(const std::string& text, bool may_be_empty, bool may_combine = false)
   if (text.size() > kMaxName) {
     return false;
   }
+  if (may_combine && (text.front() == '+' || text.back() == '+')) {
+    return false;
+  }
+  bool previous_plus = false;
   for (char c : text) {
+    if (may_combine && c == '+') {
+      if (previous_plus) {
+        return false;
+      }
+      previous_plus = true;
+      continue;
+    }
+    previous_plus = false;
     const bool letter = c >= 'a' && c <= 'z';
     const bool digit = c >= '0' && c <= '9';
-    if (!letter && !digit && c != '_' && !(may_combine && c == '+')) {
+    if (!letter && !digit && c != '_') {
       return false;
     }
   }

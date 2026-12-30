@@ -8,9 +8,13 @@
 // first presses nothing.
 #pragma once
 
+#include <cstddef>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
+
+#include "input_names.hpp"
 
 namespace kcds::runtime::keybinds {
 
@@ -62,6 +66,9 @@ class ChordPresses {
     std::map<std::string, std::string> now;
     for (const std::string& input : bound) {
       const std::string key = key_of(input);
+      if (input.find('+') != std::string::npos && input_named(key).kind == InputKind::Pad) {
+        continue;
+      }
       const auto before = pressed_.find(key);
       if (before != pressed_.end()) {
         if (now.count(key) == 0 && down(key)) {
@@ -87,14 +94,48 @@ class ChordPresses {
   }
 
  private:
+  static bool has_token(const std::string& text, const std::string& token) {
+    std::size_t start = 0;
+    while (start < text.size()) {
+      const std::size_t plus = text.find('+', start);
+      const std::size_t end = plus == std::string::npos ? text.size() : plus;
+      if (text.compare(start, end - start, token) == 0) {
+        return true;
+      }
+      if (plus == std::string::npos) {
+        break;
+      }
+      start = plus + 1;
+    }
+    return false;
+  }
+
   static bool modifiers_held(const std::string& input, const std::string& held) {
-    for (const Modifier& modifier : kModifiers) {
-      const std::string part = std::string(modifier.name) + "+";
-      if (input.find(part) != std::string::npos && held.find(part) == std::string::npos) {
+    std::size_t start = 0;
+    std::size_t seen = 0;
+    while (true) {
+      const std::size_t plus = input.find('+', start);
+      if (plus == std::string::npos) {
+        return start < input.size();
+      }
+      const std::string token = input.substr(start, plus - start);
+      bool known = false;
+      for (std::size_t i = 0; i < std::size(kModifiers); ++i) {
+        if (token == kModifiers[i].name) {
+          const std::size_t bit = std::size_t{1} << i;
+          if ((seen & bit) != 0) {
+            return false;
+          }
+          seen |= bit;
+          known = true;
+          break;
+        }
+      }
+      if (!known || !has_token(held, token)) {
         return false;
       }
+      start = plus + 1;
     }
-    return true;
   }
 
   // Each key held now, and the bound input that took its press.
