@@ -51,6 +51,10 @@ struct Remote {
   std::uint32_t light_motion_type = 0;
   core::Vec3 light_motion_velocity{};
   bool light_motion_strafe = false;
+  // The heading deferred on the previous frame (applied before the game update), used to detect
+  // and restore standing-body yaw reversions without jumping ahead of attachments.
+  bool has_deferred_heading = false;
+  core::Quat deferred_heading{};
   unsigned rested_frames = 0;
   void* autonomy_context{};
   void* skeleton{};

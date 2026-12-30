@@ -799,6 +799,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
     }
     if (rests) {
+      it->second.has_deferred_heading = false;
       note_crowd_trace_path(id, 'r', rp.x, rp.y, rp.z);
       continue;
     }
@@ -813,14 +814,25 @@ void tick_replicas(const Frame& frame, bool& finished) {
         const auto decision = kcds::runtime::replicas::decide_replica_turn(
             has_heading,
             {current_heading.x, current_heading.y, current_heading.z, current_heading.w},
-            {heading.x, heading.y, heading.z, heading.w}, 0, false);
+            it->second.has_deferred_heading,
+            {it->second.deferred_heading.x, it->second.deferred_heading.y,
+             it->second.deferred_heading.z, it->second.deferred_heading.w},
+            {heading.x, heading.y, heading.z, heading.w}, 0, false, kScriptSetWorldPosReason);
         if (decision.defer_move) {
-          defer_replica_move(it->second.engine_id, rp, heading);
+          defer_replica_move(it->second.engine_id, rp, heading, decision.defer_reason);
         }
         set_transform(light_entity, rp,
                       {decision.immediate_heading.x, decision.immediate_heading.y,
                        decision.immediate_heading.z, decision.immediate_heading.w},
-                      0);
+                      decision.immediate_reason);
+        it->second.has_deferred_heading = decision.track_deferred_heading;
+        if (decision.track_deferred_heading) {
+          it->second.deferred_heading = {
+              decision.next_deferred_heading.x, decision.next_deferred_heading.y,
+              decision.next_deferred_heading.z, decision.next_deferred_heading.w};
+        }
+      } else {
+        it->second.has_deferred_heading = false;
       }
       // The turn of the last full update was that frame's: the game's own requests between full
       // updates took it again from the replica's inputs (its combat update every few frames), so
@@ -844,6 +856,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
       continue;
     }
     if (!get_entity(entity_system, it->second.engine_id)) {
+      it->second.has_deferred_heading = false;
       {
         std::lock_guard<std::mutex> lock(replica_autonomy_mutex);
         replica_autonomy_owners.erase(it->second.autonomy_context);
@@ -924,6 +937,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
         wake_active || wake_completed || wake_remote.wake_presentation_held;
     wake_remote.wake_presentation_held = wake_active;
     if (consume_wake_clips) {
+      wake_remote.has_deferred_heading = false;
       // Identity refresh precedes this fence. Also consume the completion edge if native
       // callbacks finished GetUp before this frame, so its old owner clip cannot replay.
       const auto clips =
@@ -978,6 +992,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
       overlay_owned = keep_remote_human_overlay(id, it->second, latest);
     }
     if (transition || native_human_mounted(it->second.actor)) {
+      it->second.has_deferred_heading = false;
       const auto& clips = decoded_animation(id, std::get<std::string>(e.fields[local::Animations]));
       auto skeleton = it->second.skeleton;
       if (clips)
@@ -1070,6 +1085,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
     // Down but not carried, it lies with its owner's animation.
     if (kcds::runtime::knockout::replica_down(id) &&
         kcds::runtime::carry::body_held(id, it->second.engine_id, local_actor)) {
+      it->second.has_deferred_heading = false;
       {
         // Its layers go back to the game, so the carry's own pick-up and carried clips play on
         // the body (the replication kept refusing them: the body lay through the pick-up and then
@@ -1196,10 +1212,6 @@ void tick_replicas(const Frame& frame, bool& finished) {
         if (on_seat && current) {
           reason = kScriptSetWorldPosReason;
         }
-        // The turn is the animated character's own (its movement request, as for any NPC): it
-        // turns the body and places what the replica holds and carries with it. A rotation set on
-        // the entity from outside turned the body only, and the bow, the sword in hand and the
-        // holsters kept the old heading until the next base clip (live probe).
         // Dev trace for crowd tests (replicas/held_items.hpp): the nearest body's target and place.
         note_crowd_trace_path(id, 'f', rp.x, rp.y, rp.z);
         core::Quat current_heading;
@@ -1208,21 +1220,33 @@ void tick_replicas(const Frame& frame, bool& finished) {
         const auto decision = kcds::runtime::replicas::decide_replica_turn(
             has_heading,
             {current_heading.x, current_heading.y, current_heading.z, current_heading.w},
-            {heading.x, heading.y, heading.z, heading.w}, reason, on_seat);
-        // The entity transform owns yaw: deferring the target heading to the next pre-update
-        // step turns the body and its attachments together while movement requests keep identity
-        // rotation, avoiding double-turn overshoot and matching light-frame timing.
+            it->second.has_deferred_heading,
+            {it->second.deferred_heading.x, it->second.deferred_heading.y,
+             it->second.deferred_heading.z, it->second.deferred_heading.w},
+            {heading.x, heading.y, heading.z, heading.w}, reason, on_seat,
+            kScriptSetWorldPosReason);
+        // The entity transform owns yaw: deferring target heading to the next pre-update step
+        // turns the body and its attachments together while movement requests keep identity
+        // rotation, avoiding double-turn overshoot and matching light-frame timing. Yaw changes
+        // escalate to the script SetWorldPos reason so standing replicas apply the turn cleanly.
         replica_turn = {decision.movement_turn.x, decision.movement_turn.y,
                         decision.movement_turn.z, decision.movement_turn.w};
         if (decision.defer_move) {
-          defer_replica_move(it->second.engine_id, rp, heading, reason);
+          defer_replica_move(it->second.engine_id, rp, heading, decision.defer_reason);
         }
         set_transform(entity, rp,
                       {decision.immediate_heading.x, decision.immediate_heading.y,
                        decision.immediate_heading.z, decision.immediate_heading.w},
-                      reason);
+                      decision.immediate_reason);
+        it->second.has_deferred_heading = decision.track_deferred_heading;
+        if (decision.track_deferred_heading) {
+          it->second.deferred_heading = {
+              decision.next_deferred_heading.x, decision.next_deferred_heading.y,
+              decision.next_deferred_heading.z, decision.next_deferred_heading.w};
+        }
       } else if (ragdoll_physics && !laid_by_game && e.fields.size() > local::RagdollPose &&
                  valid_ragdoll_pose(std::get<std::string>(e.fields[local::RagdollPose]))) {
+        it->second.has_deferred_heading = false;
         // Its owner's ragdoll pose: the parts are relative to the entity, so the entity takes its
         // owner's position and rotation too. Until the replica's own physics is a ragdoll (the
         // profile takes effect some frames later) it stays where it is: the owner's position
@@ -1250,6 +1274,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
           applied.updates = 0;
         }
       } else if (ragdoll_physics && !laid_by_game) {
+        it->second.has_deferred_heading = false;
         // The owner's position follows its own ragdoll (live probe every 30 ms), so the replica's
         // ragdoll is kept on it: after a fast hit the rider's horse had thrown the replica 3.5 m
         // away from where its owner lay, and it got up there with a jump. Its orientation
@@ -1264,6 +1289,8 @@ void tick_replicas(const Frame& frame, bool& finished) {
             set_transform(entity, rp, rotation(current), 0);
           }
         }
+      } else {
+        it->second.has_deferred_heading = false;
       }
       static std::unordered_map<core::EntityId, bool> last_alignment;
       if (last_alignment[id] != guard_alignment) {
