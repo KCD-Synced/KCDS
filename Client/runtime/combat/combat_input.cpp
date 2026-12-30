@@ -242,22 +242,31 @@ char __fastcall hooked_combat_eligibility(void* self, void* source, void* target
   }
   // The network id of a remote player's body, for Player.setLockable.
   core::EntityId remote_id = 0;
+  bool remote_player = false;
+  std::optional<kcds::runtime::npcs::health::Body> npc_body;
   {
     std::lock_guard<std::mutex> lock(combat_identity_mutex);
     const auto remote = remote_combat_souls.find(target);
-    const bool remote_player = remote != remote_combat_souls.end();
+    remote_player = remote != remote_combat_souls.end();
     if (remote_player) {
       remote_id = remote->second;
     }
-    // A server NPC is no enemy of the game's until it fights (a replica runs no AI at all): the
-    // player locks on to any body of one on the same terms as on another player's replica, so
-    // a neutral NPC is a target as soon as the player asks.
-    std::optional<kcds::runtime::npcs::health::Body> npc_body;
-    if (!remote_player) {
-      npc_body = kcds::runtime::npcs::health::body_of_soul(target);
-    }
-    if (!remote_player && !npc_body)
-      return native;
+  }
+  // A server NPC is no enemy of the game's until it fights (a replica runs no AI at all): the
+  // player locks on to any body of one on the same terms as on another player's replica, so
+  // a neutral NPC is a target as soon as the player asks.
+  if (!remote_player) {
+    npc_body = kcds::runtime::npcs::health::body_of_soul(target);
+  }
+  if (!remote_player && !npc_body) {
+    return native;
+  }
+  // An actively fighting, living, targetable, attackable server NPC replica is passively
+  // combat-eligible (matching native bandit hostility) without waiting for a manual edge.
+  if (npc_body && kcds::runtime::npcs::health::npc_eligible_for_passive_combat(
+                      *npc_body, kcds::runtime::npcs::health::targetable(npc_body->npc),
+                      kcds::runtime::npcs::health::attackable(npc_body->npc))) {
+    return 1;
   }
   // Only an original combat input or an already selected native target may
   // extend enemy eligibility. Never set global hostility/LockOnAllTargets.
@@ -279,10 +288,16 @@ char __fastcall hooked_combat_eligibility(void* self, void* source, void* target
   bool previously_requested = false;
   auto controller = movement ? *reinterpret_cast<std::uint8_t**>(movement + 1104) : nullptr;
   if (controller && controller[192]) {
-    std::lock_guard<std::mutex> lock(combat_identity_mutex);
-    auto it = remote_combat_souls.find(target);
-    previously_requested =
-        it != remote_combat_souls.end() && it->second == local_requested_target.load();
+    if (remote_player) {
+      std::lock_guard<std::mutex> lock(combat_identity_mutex);
+      auto it = remote_combat_souls.find(target);
+      previously_requested =
+          it != remote_combat_souls.end() && it->second == local_requested_target.load();
+    } else if (npc_body) {
+      previously_requested = npc_body->npc == local_requested_npc_target.load() &&
+                             kcds::runtime::npcs::health::npc_can_retain_lock(
+                                 *npc_body, kcds::runtime::npcs::health::targetable(npc_body->npc));
+    }
   }
   // A hit may temporarily clear the native selected pointer. A still-active
   // user hard-lock keeps this same neutral player eligible through that transition.

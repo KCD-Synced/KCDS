@@ -224,10 +224,14 @@ bool start(std::uint32_t npc_id, void* npc_entity, void* npc_soul, std::uint32_t
 void stop(std::uint32_t npc_id, std::uint32_t target_id);
 
 // The game's brain fights whom its enemy check (C_RPGCombat slot 24, hooked in game_client.cpp)
-// calls an enemy. An attacking NPC's soul and its target's soul are enemies of each other from
-// mark() until unmark(); any thread may ask enemies().
+// calls an enemy. An attacking NPC's soul and each of its target souls are enemies of each other
+// from mark() until unmark(), unmark_pair(), unmark_target(), or clear_marks(); any thread may ask
+// enemies().
 void mark(void* npc_soul, void* target_soul);
 void unmark(void* npc_soul);
+void unmark_pair(void* npc_soul, void* target_soul);
+void unmark_target(void* target_soul);
+void clear_marks();
 bool enemies(const void* source, const void* target);
 
 }  // namespace kcds::runtime::npcs::attack

@@ -1,4 +1,5 @@
 #include "npc_attack.hpp"
+#include "npc_enemy_pairs.hpp"
 
 #include "../core/game_layouts.hpp"
 #include "../knockout/knockout.hpp"
@@ -36,9 +37,9 @@ using SetAttentionTarget = void(__fastcall*)(void* ai, std::uint32_t target);
 
 Natives natives;
 bool installed = false;
-// Attacking NPC soul -> the soul it attacks.
+// Attacking NPC soul -> the set of target souls it fights.
 std::mutex pairs_mutex;
-std::unordered_map<const void*, const void*> pairs;
+EnemyPairs pairs;
 
 // A server NPC's agent -> the WUID of the entity the server lets it fight (0 for none).
 std::mutex permits_mutex;
@@ -674,25 +675,32 @@ bool wuid_known(std::uint64_t wuid) {
 
 void mark(void* npc_soul, void* target_soul) {
   std::lock_guard<std::mutex> lock(pairs_mutex);
-  pairs[npc_soul] = target_soul;
+  pairs.mark(npc_soul, target_soul);
 }
 
 void unmark(void* npc_soul) {
   std::lock_guard<std::mutex> lock(pairs_mutex);
-  pairs.erase(npc_soul);
+  pairs.unmark(npc_soul);
+}
+
+void unmark_pair(void* npc_soul, void* target_soul) {
+  std::lock_guard<std::mutex> lock(pairs_mutex);
+  pairs.unmark_pair(npc_soul, target_soul);
+}
+
+void unmark_target(void* target_soul) {
+  std::lock_guard<std::mutex> lock(pairs_mutex);
+  pairs.unmark_target(target_soul);
+}
+
+void clear_marks() {
+  std::lock_guard<std::mutex> lock(pairs_mutex);
+  pairs.clear();
 }
 
 bool enemies(const void* source, const void* target) {
-  if (!source || !target) {
-    return false;
-  }
   std::lock_guard<std::mutex> lock(pairs_mutex);
-  for (const auto& [npc, attacked] : pairs) {
-    if ((npc == source && attacked == target) || (npc == target && attacked == source)) {
-      return true;
-    }
-  }
-  return false;
+  return pairs.enemies(source, target);
 }
 
 void stop(std::uint32_t npc_id, std::uint32_t target_id) {

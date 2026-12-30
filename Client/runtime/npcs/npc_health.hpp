@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "kcd2s/integration/npc.hpp"
@@ -42,7 +43,41 @@ struct Body {
   std::uint32_t npc = 0;
   // This client simulates the NPC (its body runs the soul's brain).
   bool simulated = false;
+  // Whether this NPC is actively fighting (order intent is attack or replica state reports it).
+  bool fighting = false;
+  // Whether this NPC is alive.
+  bool alive = true;
 };
+
+// Returns true when an encoded NPC intent string ("<seq>|<kind>|...") represents an attack order.
+inline bool is_attack_intent(std::string_view intent) {
+  const std::size_t first = intent.find('|');
+  if (first == std::string_view::npos) {
+    return false;
+  }
+  const std::size_t second = intent.find('|', first + 1);
+  const std::string_view kind = second == std::string_view::npos
+                                    ? intent.substr(first + 1)
+                                    : intent.substr(first + 1, second - first - 1);
+  return kind == "attack";
+}
+
+// Whether an NPC replica is passively combat-eligible without a manual attack/block input edge:
+// only living, targetable, attackable server NPC replicas that are actively fighting qualify.
+inline bool npc_eligible_for_passive_combat(const Body& body, bool is_targetable,
+                                            bool is_attackable) {
+  return !body.simulated && body.alive && body.fighting && is_targetable && is_attackable;
+}
+
+// Whether an existing hard-lock on an NPC body may be retained across hit/stagger clears.
+inline bool npc_can_retain_lock(const Body& body, bool is_targetable) {
+  return body.alive && is_targetable;
+}
+
+void set_fighting(std::uint32_t npc, bool is_fighting);
+bool is_fighting(std::uint32_t npc);
+void set_alive(std::uint32_t npc, bool is_alive);
+bool is_alive(std::uint32_t npc);
 
 void track(std::uint32_t engine_id, void* soul, const Body& body);
 void forget(std::uint32_t npc);

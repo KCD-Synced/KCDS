@@ -68,8 +68,18 @@ namespace paths = kcds::runtime::world::navmesh_paths;
 
 std::unordered_map<core::EntityId, NativeNpc> native_npcs;
 std::unordered_map<core::EntityId, double> npc_retry_at;
+struct CombatActorRetryState {
+  bool succeeded = false;
+  unsigned attempts = 0;
+  double next_retry_at = 0.0;
+};
+
+constexpr unsigned kMaxCombatActorAttempts = 8;
+constexpr double kCombatActorBaseRetrySeconds = 0.5;
+constexpr double kCombatActorMaxRetrySeconds = 8.0;
+
 std::unordered_map<core::EntityId, kcds::runtime::npcs::UiRestoreState> npc_ui_restores;
-std::unordered_set<core::EntityId> npc_combat_actor_attempted;
+std::unordered_map<core::EntityId, CombatActorRetryState> npc_combat_actor_states;
 
 // What each NPC says (Npc.say, the `speech` field), kept apart from its body so a new body of the
 // same NPC goes on with it.
@@ -593,6 +603,12 @@ void reset_restored_body_animation(core::EntityId id, NativeNpc& npc, bool reset
   std::memset(npc.animation_sequences, 0, sizeof(npc.animation_sequences));
   npc.face.clear();
   npc.sitting_held = false;
+  if (reset_all) {
+    npc.intent.clear();
+    npc.brain_checked = false;
+    npc.weapon_drawn = false;
+    npc_combat_actor_states.erase(id);
+  }
 }
 
 // The body's skeleton, read anew: dressing the body (an outfit applied) or showing it after a
@@ -641,12 +657,10 @@ kcds::runtime::npcs::BodyVisibilityAction sync_body_visibility(core::EntityId id
   npc.hidden_since = restore.hidden_since;
   if (action.unhide && entity) {
     slot<void(__fastcall*)(void*, bool)>(entity, kHideSlot)(entity, false);
-    if (is_entity_hidden(entity)) {
-      restore.was_hidden = true;
-      restore.reapply_at = -1.0;
-      action.body_hidden = true;
-      action.restored_visible = false;
-    } else {
+    const bool succeeded = !is_entity_hidden(entity);
+    kcds::runtime::npcs::note_unhide_result(restore, action, now, succeeded);
+    npc.hidden_since = restore.hidden_since;
+    if (succeeded) {
       log("NPC body npc=%u shown again: the game had left it hidden", unsigned(id));
     }
   }
@@ -656,7 +670,10 @@ kcds::runtime::npcs::BodyVisibilityAction sync_body_visibility(core::EntityId id
 void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
   paths::cancel_route(id);
   npc_ui_restores.erase(id);
-  npc_combat_actor_attempted.erase(id);
+  npc_combat_actor_states.erase(id);
+  if (local_requested_npc_target.load() == id) {
+    local_requested_npc_target.store(0);
+  }
   // The items its hands showed go with it (issue 016).
   kcds::runtime::animation_props::forget(id);
   void* entity = entity_system ? get_entity(entity_system, npc.engine_id) : nullptr;
@@ -668,6 +685,9 @@ void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
     animation_stop_fences.erase(npc.skeleton);
   }
   kcds::runtime::npcs::health::forget(id);
+  if (npc.soul) {
+    kcds::runtime::npcs::attack::unmark(npc.soul);
+  }
   npc.hud_name.clear();
   if (entity) {
     // The resource's fragment ends while the body is still there to take the stop.
@@ -694,7 +714,6 @@ void remove_npc_body(void* entity_system, core::EntityId id, NativeNpc& npc) {
     // attacking NPC crashed its target's game).
     if (npc.attacked_engine) {
       kcds::runtime::npcs::attack::end_fight(kcds::runtime::npcs::walk::agent_of(entity));
-      kcds::runtime::npcs::attack::unmark(npc.soul);
       npc.attacked_engine = 0;
     }
     kcds::runtime::npcs::attack::forget_agent(kcds::runtime::npcs::walk::agent_of(entity));
@@ -737,7 +756,9 @@ void clear_native_npcs(void* entity_system) {
   kcds::runtime::npcs::health::clear();
   npc_retry_at.clear();
   npc_ui_restores.clear();
-  npc_combat_actor_attempted.clear();
+  npc_combat_actor_states.clear();
+  local_requested_npc_target.store(0);
+  kcds::runtime::npcs::attack::clear_marks();
   bodies_going.clear();
   bodies_removed.clear();
   for (auto& [id, speech] : npc_speeches) {
@@ -1992,30 +2013,34 @@ bool __fastcall hooked_soul_fights(void* soul) {
 // A replica of an NPC gets a combat actor, as a player's replica always has one: the game's
 // lock-on takes only a body with one, so another player can lock on to an NPC whose
 // fight runs on a third client.
-void give_npc_combat_actor(core::EntityId id, void* actor) {
+bool give_npc_combat_actor(core::EntityId id, void* actor) {
   if (!actor || !create_combat_actor || !release_combat_actor || !register_combat_actor) {
-    return;
+    return false;
   }
   auto* combat_slot = reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + kActorCombat);
   void* module = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(get_services()) + 248);
-  if (!kcds::runtime::npcs::health::targetable(id) || *combat_slot || !module) {
-    return;
+  if (!kcds::runtime::npcs::health::targetable(id) || !module) {
+    return false;
+  }
+  if (*combat_slot) {
+    return true;
   }
   void* combat = create_combat_actor(module, actor);
   *combat_slot = combat;
   if (!combat) {
-    return;
+    return false;
   }
   if (!slot<bool(__fastcall*)(void*)>(combat, kCombatUsable)(combat)) {
     release_combat_actor(module, combat_slot);
     *combat_slot = nullptr;
     log("NPC combat actor npc=%u not usable", id);
-    return;
+    return false;
   }
   slot<void(__fastcall*)(void*)>(combat, kCombatStart)(combat);
   slot<void(__fastcall*)(void*)>(combat, kCombatReady)(combat);
   register_combat_actor(static_cast<std::uint8_t*>(actor) + kActorCombatList, combat);
   log("NPC combat actor npc=%u given to the replica", id);
+  return *combat_slot != nullptr;
 }
 
 // Makes the body of an NPC in the class this client's part asks for.
@@ -2054,8 +2079,9 @@ bool make_npc_body(void* actor_system, core::EntityId id, const core::Vec3& p, c
   tracked.simulated = authority;
   kcds::runtime::npcs::health::track(npc.engine_id, npc.soul, tracked);
   // A replica without AI (a person's) gets its combat actor here; an animal's has its own AI.
-  if (!authority && std::strcmp(entity_class, kNpcReplicaClass) == 0) {
-    give_npc_combat_actor(id, npc.actor);
+  if (!authority && std::strcmp(entity_class, kNpcReplicaClass) == 0 &&
+      give_npc_combat_actor(id, npc.actor)) {
+    npc_combat_actor_states[id].succeeded = true;
   }
   log("NPC body network=%u engine=0x%x class=%s soul=%s actor=%p skeleton=%p", id, npc.engine_id,
       entity_class, soul.c_str(), npc.actor, npc.skeleton);
@@ -2177,8 +2203,8 @@ bool bind_level_body(void* entity_system, void* actor_system, core::EntityId id,
   if (void* agent = kcds::runtime::npcs::walk::agent_of(entity)) {
     npc.level_lod = *(static_cast<std::uint8_t*>(agent) + 1800);
   }
-  if (!authority) {
-    give_npc_combat_actor(id, npc.actor);
+  if (!authority && give_npc_combat_actor(id, npc.actor)) {
+    npc_combat_actor_states[id].succeeded = true;
   }
   log("NPC level body network=%u engine=0x%x actor=%p skeleton=%p lod=%u local=%u", id, engine_id,
       npc.actor, npc.skeleton, unsigned(npc.level_lod), unsigned(authority));
@@ -3074,7 +3100,8 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
         kcds::runtime::npcs::walk::stop(level_entity);
       }
       it->second.replica_brain_off = false;
-      npc_combat_actor_attempted.erase(id);
+      npc_combat_actor_states.erase(id);
+      it->second.state_cache.clear();
       refresh_skeleton(id, it->second, level_entity);
       reset_restored_body_animation(id, it->second, true);
       kcds::runtime::npcs::health::Body tracked;
@@ -3205,8 +3232,11 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       log("NPC carcass closed npc=%u %u", id, unsigned(carcass_closed));
     }
     if (!alive) {
+      kcds::runtime::npcs::health::set_alive(id, false);
+      kcds::runtime::npcs::health::set_fighting(id, false);
       if (!npc.killed) {
         paths::cancel_route(id);
+        kcds::runtime::npcs::attack::unmark(npc.soul);
       }
       // A body made after the death (a late joiner, a new simulator) wears what the NPC wore.
       const auto& outfit = std::get<std::string>(e.fields[integration::NpcOutfit]);
@@ -3224,6 +3254,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       check_dead_body_pose(id, npc, entity, visibility.body_hidden, now);
       continue;
     }
+    kcds::runtime::npcs::health::set_alive(id, true);
     kcds::runtime::npcs::health::show_health(npc.soul, health);
     // Npc.interactable, on every client: the game's Talk, Chat and Reply prompts leave its body.
     const bool interactable = e.fields.size() <= integration::NpcInteractable ||
@@ -3319,7 +3350,10 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       }
       // The resource's order, when it changed (also the one it had when this body took over).
       const auto& intent = std::get<std::string>(e.fields[integration::NpcIntent]);
-      if (intent != npc.intent && entity && alive && now >= npc.order_retry_at) {
+      if (intent != npc.intent &&
+          kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
+                                                       npc.skeleton != nullptr, world_covered) &&
+          alive && now >= npc.order_retry_at) {
         paths::cancel_route(id);
         npc.order_retry_at = 0.0;
         apply_npc_intent(id, npc, entity, intent);
@@ -3382,7 +3416,9 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
               npc.engine_id, npc.real_movement_restored);
         }
       }
-      if (entity && alive && thinks && !npc.brain_checked) {
+      if (kcds::runtime::npcs::can_drive_npc_animation(entity != nullptr, visibility.body_hidden,
+                                                       npc.skeleton != nullptr, world_covered) &&
+          alive && thinks && !npc.brain_checked) {
         // A body spawned at runtime may be left unactivated by the NPC manager, so its brain
         // never runs (no fights, no ambient behaviour): activated here once.
         npc.brain_checked = true;
@@ -3418,6 +3454,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       ++send_probe.simulated;
       refresh_skeleton(id, npc, entity);
       if (!entity || visibility.body_hidden || is_entity_hidden(entity) || !npc.skeleton) {
+        kcds::runtime::npcs::health::set_fighting(id, npc.order.kind == "attack");
         ++send_probe.without_body;
         continue;
       }
@@ -3429,6 +3466,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       const core::Quat facing = rotation(tm);
       const auto combat_mode = kcds::runtime::npcs::observe_combat_mode(npc.actor, npc_combat_mode);
       const bool fighting = kcds::runtime::npcs::combat_needs_fast_sync(combat_mode);
+      kcds::runtime::npcs::health::set_fighting(id, fighting || npc.order.kind == "attack");
       if (measure_combat) {
         combat_counts.add(combat_mode);
       }
@@ -3580,12 +3618,29 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
           npc.replica_brain_off = true;
           kcds::runtime::npcs::attack::deactivate_brain(agent);
         }
-        if (!npc_combat_actor_attempted.count(id) &&
+        if (npc.actor && kcds::runtime::npcs::health::targetable(id) &&
             kcds::runtime::npcs::can_update_replica_transform(entity != nullptr,
                                                               visibility.body_hidden, world_covered,
                                                               npc.skeleton != nullptr)) {
-          npc_combat_actor_attempted.insert(id);
-          give_npc_combat_actor(id, npc.actor);
+          auto* combat_slot =
+              reinterpret_cast<void**>(static_cast<std::uint8_t*>(npc.actor) + kActorCombat);
+          auto& retry = npc_combat_actor_states[id];
+          if (*combat_slot != nullptr) {
+            retry.succeeded = true;
+          } else if (retry.attempts < kMaxCombatActorAttempts && now >= retry.next_retry_at) {
+            retry.succeeded = false;
+            if (give_npc_combat_actor(id, npc.actor)) {
+              retry.succeeded = true;
+              retry.attempts = 0;
+              retry.next_retry_at = 0.0;
+            } else {
+              ++retry.attempts;
+              const double delay = std::min(
+                  kCombatActorBaseRetrySeconds * double(1u << std::min(retry.attempts - 1, 4u)),
+                  kCombatActorMaxRetrySeconds);
+              retry.next_retry_at = now + delay;
+            }
+          }
         }
       }
     }
@@ -3599,11 +3654,15 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       refresh_skeleton(id, npc, entity);
     }
     const auto& raw = std::get<std::string>(e.fields[integration::NpcNativeState]);
-    integration::NpcState state;
     const bool state_valid =
-        !raw.empty() &&
-        integration::decode_npc_state(std::vector<std::uint8_t>(raw.begin(), raw.end()), state) &&
-        state.epoch == epoch && state.source == simulator && state.revision == requested_revision;
+        npc.state_cache.update(e.revision, requested_revision, epoch, simulator, raw);
+    const integration::NpcState& state = npc.state_cache.state;
+    const bool intent_attack = e.fields.size() > integration::NpcIntent &&
+                               kcds::runtime::npcs::health::is_attack_intent(
+                                   std::get<std::string>(e.fields[integration::NpcIntent]));
+    kcds::runtime::npcs::health::set_fighting(
+        id,
+        (state_valid && (state.motion_flags & integration::kBodyFighting) != 0) || intent_attack);
     engine_stage = "NPC replica transform";
     if (!kcds::runtime::npcs::can_update_replica_transform(
             entity != nullptr, visibility.body_hidden, world_covered, npc.skeleton != nullptr)) {
@@ -3698,7 +3757,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     if (!npc.skeleton || is_entity_hidden(entity)) {
       continue;
     }
-    auto clips = local::decode_animation(state.animations);
+    const auto& clips = npc.state_cache.animations;
     RemoteInputs remote;
     remote.animated = npc.animated;
     remote.valid = state.motion_valid;
@@ -3709,7 +3768,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
     remote.motion.jumping = (state.motion_flags & 2) != 0;
     remote.mask = state.mask;
     std::memcpy(remote.params, state.params.data(), sizeof(remote.params));
-    remote.animations = *clips;
+    remote.animations = clips;
     {
       std::lock_guard<std::shared_mutex> lock(motion_mutex);
       remote_inputs.assign(npc.skeleton, remote);
@@ -3722,7 +3781,7 @@ void tick_native_npcs(const Entities& entities, void* actor_system, void* entity
       }
     }
     for (unsigned layer = 0; layer < 16; ++layer) {
-      const auto& clip = (*clips)[layer];
+      const auto& clip = clips[layer];
       auto& applied = npc.animation_sequences[layer];
       if (!clip.sequence || clip.sequence <= applied) {
         continue;

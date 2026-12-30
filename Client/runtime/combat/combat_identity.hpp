@@ -20,9 +20,10 @@ namespace kcds::game_client {
 // The native combat eligibility of two souls (hooked: the original).
 using CombatEligibility = char(__fastcall*)(void*, void*, void*);
 extern CombatEligibility original_combat_eligibility;
-// The target the local player last asked to lock on, and the replays' scopes and records of
-// attack inputs (engine thread).
+// The target the local player last asked to lock on (remote player and NPC), and the replays'
+// scopes and records of attack inputs (engine thread).
 extern std::atomic<kcd2s::core::EntityId> local_requested_target;
+extern std::atomic<kcd2s::core::EntityId> local_requested_npc_target;
 extern thread_local unsigned manual_combat_scope;
 extern thread_local bool replaying_refused_press;
 extern thread_local bool local_attack_made;
