@@ -2,6 +2,7 @@
 #include "client_internal.hpp"
 
 #include "frame.hpp"
+#include "level_check_turns.hpp"
 
 #include <chrono>
 #include <mutex>
@@ -220,6 +221,7 @@ void frame() {
   install_pending_human_overlay();
   invalidate_human_overlays_after_pak_change();
   engine_stage = "frame start";
+  kcds::runtime::level_checks::turns().begin_frame();
   tick_swing_hold();
   tick_defence_catch_ups();
   tick_pending_perfect_blocks();

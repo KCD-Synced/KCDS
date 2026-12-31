@@ -4,10 +4,12 @@
 #include "cookpot_tick.hpp"
 
 #include <cstdio>
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "../core/level_check_turns.hpp"
 #include "../core/log.hpp"
 #include "../level/level_edits.hpp"
 #include "../prefabs/game_prefabs.hpp"
@@ -44,39 +46,100 @@ std::map<std::uint64_t, messages::PotLook> unseen_looks;
 constexpr std::size_t kMaxUnseenLooks = 4096;
 std::uint64_t prefab_builds_seen = 0;
 
-void tell_held_fires() {
+// The fireplaces found, by their level key: their entity ids. Finding them walks every entity of
+// the level (about 10 ms in a town), so each is looked for once and then taken by its id.
+std::map<std::uint64_t, std::uint32_t> fireplace_ids;
+// One not in this world is looked for again when a prefab was built since, and this often.
+ULONGLONG fireplaces_looked_at = 0;
+std::uint64_t fireplace_builds_seen = 0;
+constexpr ULONGLONG kFireplaceLookMs = 10000;
+// The fireplaces still to be told in this round, a few a frame: each takes up to three messages.
+std::deque<std::uint64_t> to_tell;
+constexpr std::size_t kFireplacesToldPerFrame = 8;
+
+void remember_fireplaces(const std::map<std::uint64_t, void*>& found) {
+  for (const auto& [key, entity] : found) {
+    fireplace_ids[key] = kcds::runtime::props::entity::id_of(entity);
+  }
+}
+
+// The fireplace's entity, or null while it is not known. An id may have gone to another entity
+// since, so the entity must still have the fireplace's key.
+void* known_fireplace(std::uint64_t key) {
+  const auto known = fireplace_ids.find(key);
+  if (known == fireplace_ids.end()) {
+    return nullptr;
+  }
+  void* entity = kcds::runtime::props::entity::by_id(known->second);
+  if (kcds::runtime::level::entity_guid(entity) == key) {
+    return entity;
+  }
+  fireplace_ids.erase(known);
+  return nullptr;
+}
+
+// Looks for the fireplaces of the round that are not known, all in one walk.
+void look_for_fireplaces() {
+  std::vector<std::uint64_t> missing;
+  for (const std::uint64_t key : to_tell) {
+    if (!known_fireplace(key)) {
+      missing.push_back(key);
+    }
+  }
+  const ULONGLONG now = GetTickCount64();
+  const std::uint64_t builds = kcds::runtime::prefabs::builds();
+  const bool due = fireplaces_looked_at == 0 || builds != fireplace_builds_seen ||
+                   now - fireplaces_looked_at >= kFireplaceLookMs;
+  if (missing.empty() || !due) {
+    return;
+  }
+  fireplaces_looked_at = now;
+  fireplace_builds_seen = builds;
+  remember_fireplaces(kcds::runtime::level::entities_by_guid(missing));
+}
+
+void tell_fireplace(std::uint64_t key) {
   namespace kettle = kcds::runtime::cookpot::kettle;
-  std::vector<std::uint64_t> keys;
-  for (const auto& [key, lit] : held_fires) {
-    keys.push_back(key);
+  void* fireplace = known_fireplace(key);
+  if (!fireplace) {
+    return;
   }
-  for (const auto& [key, phase] : pot_phases) {
-    if (held_fires.count(key) == 0) {
-      keys.push_back(key);
-    }
-  }
-  const auto fireplaces = kcds::runtime::level::entities_by_guid(keys);
-  // The kettles first: told full, the behaviour notes the cooking time; an empty pot under a fire
+  const auto held = held_fires.find(key);
+  // The kettle first: told full, the behaviour notes the cooking time; an empty pot under a fire
   // the server holds lit is told full and then empty, so its wake-up does not put the fire out.
-  for (const auto& [key, phase] : pot_phases) {
-    const auto fireplace = fireplaces.find(key);
-    if (fireplace == fireplaces.end()) {
-      continue;
-    }
-    const auto held = held_fires.find(key);
+  if (const auto pot = pot_phases.find(key); pot != pot_phases.end()) {
     const bool held_lit = held != held_fires.end() && held->second;
-    if (held_lit && std::string(kettle::state_of_phase(phase)) != "full") {
-      kettle::tell_cooked(fireplace->second);
+    if (held_lit && std::string(kettle::state_of_phase(pot->second)) != "full") {
+      kettle::tell_cooked(fireplace);
     }
-    kettle::tell(fireplace->second, phase);
+    kettle::tell(fireplace, pot->second);
   }
-  for (const auto& [key, lit] : held_fires) {
-    const auto fireplace = fireplaces.find(key);
-    if (fireplace != fireplaces.end()) {
-      kettle::tell_fire(fireplace->second, lit);
+  if (held != held_fires.end()) {
+    kettle::tell_fire(fireplace, held->second);
+  }
+}
+
+// Every kHeldFireRetellMs a round of all held fires and pots begins, told over the next frames.
+void tell_held_fires() {
+  namespace level_checks = kcds::runtime::level_checks;
+  const bool due = to_tell.empty() && !(held_fires.empty() && pot_phases.empty()) &&
+                   GetTickCount64() - fires_told_at >= kHeldFireRetellMs;
+  if (due && level_checks::turns().take(level_checks::Check::Fireplaces)) {
+    fires_told_at = GetTickCount64();
+    for (const auto& [key, phase] : pot_phases) {
+      to_tell.push_back(key);
     }
+    for (const auto& [key, lit] : held_fires) {
+      if (pot_phases.count(key) == 0) {
+        to_tell.push_back(key);
+      }
+    }
+    look_for_fireplaces();
   }
-  fires_told_at = GetTickCount64();
+  for (std::size_t told = 0; told < kFireplacesToldPerFrame && !to_tell.empty(); ++told) {
+    tell_fireplace(to_tell.front());
+    to_tell.pop_front();
+  }
 }
 
 // A level EntityGuid (16 hex digits as the level files write it) as the entity system keys it.
@@ -103,6 +166,7 @@ void show_looks(const messages::PotLooks& looks) {
   }
   const auto found = kcds::runtime::level::entities_by_guid(keys);
   const auto fireplaces = kcds::runtime::level::entities_by_guid(fireplace_keys);
+  remember_fireplaces(fireplaces);
   unsigned shown = 0;
   unsigned told = 0;
   for (std::size_t i = 0; i < looks.looks.size(); ++i) {
@@ -166,6 +230,9 @@ void tick_cookpot_looks() {
     held_fires.clear();
     pot_phases.clear();
     unseen_looks.clear();
+    fireplace_ids.clear();
+    fireplaces_looked_at = 0;
+    to_tell.clear();
   }
   shown_online = online;
   for (const messages::PotLooks& batch : looks) {
@@ -180,8 +247,7 @@ void tick_cookpot_looks() {
     show_looks(again);
   }
   prefab_builds_seen = builds;
-  if (online && (!held_fires.empty() || !pot_phases.empty()) &&
-      GetTickCount64() - fires_told_at >= kHeldFireRetellMs) {
+  if (online) {
     tell_held_fires();
   }
 }

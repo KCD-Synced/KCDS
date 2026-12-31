@@ -158,6 +158,9 @@ bool brush_unseen(void* node);
 // system: guid -> CEntity.
 std::map<std::uint64_t, void*> entities_by_guid(const std::vector<std::uint64_t>& guids);
 
+// A level entity's EntityGuid as entities_by_guid takes it; 0 for one this session spawned.
+std::uint64_t entity_guid(void* entity);
+
 // Hides a level entity or shows it again (CEntity::Hide).
 void hide_entity(void* entity, bool hidden);
 

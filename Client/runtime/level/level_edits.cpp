@@ -18,6 +18,7 @@
 
 #include "MinHook.h"
 #include "../branding/loading_tail.hpp"
+#include "../core/level_check_turns.hpp"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
 #include "../terrain/merged_grass.hpp"
@@ -1951,7 +1952,8 @@ void frame(const std::vector<LevelEditChange>& changes) {
         double(kNearViewMetres), never_tried);
   }
   // Applied brush edits look for their copies again, as many as kRecheckBudgetMs of the frame
-  // takes.
+  // takes, in a frame no other look through the level has taken.
+  bool may_search = false;
   const auto rechecks_started = std::chrono::steady_clock::now();
   for (auto& [id, applied] : edits) {
     const double rechecking = std::chrono::duration<double, std::milli>(
@@ -1969,6 +1971,10 @@ void frame(const std::vector<LevelEditChange>& changes) {
       applied.next_check = now + kRecheckMilliseconds;
       continue;
     }
+    if (!may_search && !level_checks::turns().take(level_checks::Check::LevelEdits)) {
+      break;
+    }
+    may_search = true;
     recheck(applied);
     if (applied.resent) {
       // Its copies found again: the edit sent again goes on them (none left: it looks for its
@@ -2205,6 +2211,10 @@ std::map<std::uint64_t, void*> entities_by_guid(const std::vector<std::uint64_t>
   }
   slot_of<Call>(iterator, kRelease)(iterator);
   return found;
+}
+
+std::uint64_t entity_guid(void* entity) {
+  return entity ? slot_of<EntityKey>(entity, kEntityKey)(entity) : 0;
 }
 
 void hide_entity(void* entity, bool hidden) {

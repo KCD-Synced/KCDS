@@ -62,6 +62,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/distance_lod_policy_test.cpp)
   kcd2s_add_test(NAME runtime.lod_budget_queue TARGET test_runtime_lod_budget_queue
     SOURCES replicas/lod_budget_queue_test.cpp)
+  kcd2s_add_test(NAME runtime.level_check_turns TARGET test_runtime_level_check_turns
+    SOURCES core/tests/level_check_turns_test.cpp)
   kcd2s_add_test(NAME runtime.movement_listeners TARGET test_runtime_movement_listeners
     SOURCES npcs/movement_listeners_test.cpp)
   kcd2s_add_test(NAME runtime.transform_subscriptions TARGET test_runtime_transform_subscriptions

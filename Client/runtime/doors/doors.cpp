@@ -11,7 +11,9 @@
 #include <utility>
 #include <vector>
 
+#include "../core/level_check_turns.hpp"
 #include "../input/resource_input.hpp"
+#include "../prefabs/game_prefabs.hpp"
 #include "../props/prop_entity.hpp"
 #include "../world/navmesh_holes.hpp"
 
@@ -30,18 +32,8 @@ constexpr char kDoorClass[] = "AnimDoor";
 // RTTI name of the door component, to be sure a lock is one before its vtable is hooked.
 constexpr char kDoorComponentName[] = ".?AVC_AnimDoor@entitymodule@wh@@";
 
-// IEntitySystem: the class registry (+ 88, FindClass + 24) and the entity iterator (slot 22: AddRef
-// slot 1, Release slot 2, Next slot 4, MoveFirst slot 6); each entity's class is its slot 3 and its
-// key (a 64-bit GUID) its slot 2.
-constexpr std::size_t kClassRegistry = 88;
-constexpr std::size_t kFindClass = 24;
-constexpr std::size_t kIteratorSlot = 22;
-constexpr std::size_t kAddRef = 1;
-constexpr std::size_t kRelease = 2;
-constexpr std::size_t kNext = 4;
-constexpr std::size_t kMoveFirst = 6;
+// CEntity: its key (a 64-bit GUID), slot 2.
 constexpr std::size_t kEntityKey = 2;
-constexpr std::size_t kEntityClass = 3;
 // CEntity: its id.
 constexpr std::size_t kEntityId = 12;
 // CEntity: the script proxy (GetProxy slot 74, type 2) and the proxy's script table (slot 18).
@@ -68,6 +60,10 @@ constexpr std::size_t kLockIdOffset = 0x28;
 constexpr std::size_t kLockContextSize = 128;
 
 constexpr ULONGLONG kScanMilliseconds = 500;
+// Finding the level's doors walks every entity of the level (about 10 ms in a town), so the reads
+// take the doors found by their ids and look again only this often, or when a prefab was built or
+// a script hung a door.
+constexpr ULONGLONG kDoorsLookAgainMs = 5000;
 // The doors within this far (metres) of the player are reported.
 constexpr float kReportRadius = 100.0f;
 // A door the player used, or is asked about, lies within this far (metres).
@@ -82,8 +78,6 @@ constexpr float kNearestReach = 6.0f;
 constexpr ULONGLONG kApplySettle = 2000;
 
 using Get = void*(__fastcall*)(void*);
-using Call = void(__fastcall*)(void*);
-using FindClass = void*(__fastcall*)(void*, const char*);
 using EntityKey = std::uint64_t(__fastcall*)(void*);
 using GetProxy = void*(__fastcall*)(void*, int);
 using SetValueAny = void(__fastcall*)(void* table, const char* key, const void* value, bool chain);
@@ -99,6 +93,11 @@ Logger log_line = nullptr;
 bool installed = false;
 
 float local_position[3] = {};
+
+// The doors of the level as last looked for: their entity ids.
+std::vector<std::uint32_t> door_ids;
+ULONGLONG doors_looked_at = 0;
+std::uint64_t door_builds_seen = 0;
 
 struct Door {
   void* entity = nullptr;
@@ -398,31 +397,29 @@ bool read_door(void* entity, Door& door) {
   return true;
 }
 
-// The doors within `radius` metres of the player: the entities of class AnimDoor, as the game's
-// System.GetEntitiesByClass binding walks them.
-std::vector<Door> doors_near(float radius) {
+// Finds the level's doors: the entities of class AnimDoor, as the game's System.GetEntitiesByClass
+// binding walks them.
+void look_for_doors() {
+  door_ids.clear();
+  props::entity::each_of_class(
+      kDoorClass, [](void* entity) { door_ids.push_back(props::entity::id_of(entity)); });
+  doors_looked_at = GetTickCount64();
+  door_builds_seen = prefabs::builds();
+}
+
+// The found doors within `radius` metres of the player that still stand.
+std::vector<Door> known_doors_near(float radius) {
   std::vector<Door> found;
-  void* system = natives.entity_system ? natives.entity_system() : nullptr;
-  if (!system) {
-    return found;
-  }
-  void* registry = read<Get>(*static_cast<void**>(system), kClassRegistry)(system);
-  void* door_class =
-      registry ? read<FindClass>(*static_cast<void**>(registry), kFindClass)(registry, kDoorClass)
-               : nullptr;
-  void* iterator = door_class ? slot_of<Get>(system, kIteratorSlot)(system) : nullptr;
-  if (!iterator) {
-    return found;
-  }
-  slot_of<Call>(iterator, kAddRef)(iterator);
-  slot_of<Call>(iterator, kMoveFirst)(iterator);
-  while (void* entity = slot_of<Get>(iterator, kNext)(iterator)) {
-    if (slot_of<Get>(entity, kEntityClass)(entity) != door_class) {
+  for (const std::uint32_t id : door_ids) {
+    void* entity = props::entity::by_id(id);
+    if (!entity) {
       continue;
     }
     float position[3] = {};
     props::entity::world_position(entity, position);
-    if (distance_squared(position, local_position) > radius * radius) {
+    // An id may have gone to another entity since.
+    if (distance_squared(position, local_position) > radius * radius ||
+        !props::entity::is_of_class(entity, kDoorClass)) {
       continue;
     }
     Door door;
@@ -430,8 +427,12 @@ std::vector<Door> doors_near(float radius) {
       found.push_back(std::move(door));
     }
   }
-  slot_of<Call>(iterator, kRelease)(iterator);
   return found;
+}
+
+std::vector<Door> doors_near(float radius) {
+  look_for_doors();
+  return known_doors_near(radius);
 }
 
 }  // namespace
@@ -446,7 +447,7 @@ bool door_ahead(const float eye[3], const float forward[3]) {
   if (flat < 0.1f) {
     return false;
   }
-  for (const Door& door : doors_near(kReach + 2.0f)) {
+  for (const Door& door : known_doors_near(kReach + 2.0f)) {
     const float dx = door.entry.position[0] - eye[0];
     const float dy = door.entry.position[1] - eye[1];
     const float dz = door.entry.position[2] - eye[2];
@@ -735,7 +736,11 @@ bool note_open_change(const Door& door, const DoorState& before) {
 }
 
 void scan_doors() {
-  std::vector<Door> doors = doors_near(kReportRadius);
+  if (doors_looked_at == 0 || prefabs::builds() != door_builds_seen ||
+      GetTickCount64() - doors_looked_at >= kDoorsLookAgainMs) {
+    look_for_doors();
+  }
+  std::vector<Door> doors = known_doors_near(kReportRadius);
   std::vector<DoorEntry> changed;
   const ULONGLONG tick = GetTickCount64();
   for (const Door& door : doors) {
@@ -852,6 +857,7 @@ void hang(const DoorSpawn& door) {
                                                  properties, door.guid);
   if (entity) {
     hung[door.guid] = name;
+    doors_looked_at = 0;
   }
   if (log_line) {
     log_line("DOORS hung door %s %s: %s", kcd2s::integration::door_guid_text(door.guid).c_str(),
@@ -910,7 +916,8 @@ void frame(void* local_entity, const std::vector<DoorState>& sets,
     answer_nearest(request);
   }
   const ULONGLONG now = GetTickCount64();
-  if (now - last_scan >= kScanMilliseconds) {
+  if (now - last_scan >= kScanMilliseconds &&
+      level_checks::turns().take(level_checks::Check::Doors)) {
     last_scan = now;
     scan_doors();
   }
@@ -969,6 +976,8 @@ void reset() {
   applying.clear();
   // The world's blocks go with it (navmesh_holes::reset).
   doorways_closed.clear();
+  door_ids.clear();
+  doors_looked_at = 0;
   last_scan = 0;
 }
 

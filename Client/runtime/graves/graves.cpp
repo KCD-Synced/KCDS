@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 
+#include "../core/level_check_turns.hpp"
 #include "../props/prop_entity.hpp"
 
 namespace kcds::runtime::graves {
@@ -82,7 +83,7 @@ std::vector<Grave> frame(double now, const std::vector<Grave>& sets) {
     to_open.erase(key);
   }
   std::vector<Grave> out;
-  if (now < next_read) {
+  if (now < next_read || !level_checks::turns().take(level_checks::Check::Graves)) {
     return out;
   }
   next_read = now + kReadInterval;

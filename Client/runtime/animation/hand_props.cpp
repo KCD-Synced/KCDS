@@ -8,6 +8,7 @@
 
 #include <windows.h>
 
+#include "../core/level_check_turns.hpp"
 #include "../props/pose_math.hpp"
 #include "../props/prop_entity.hpp"
 #include "MinHook.h"
@@ -271,7 +272,7 @@ void watch_loose_tools(void* body) {
     }
   }
   const ULONGLONG now = GetTickCount64();
-  if (now < next_tool_search) {
+  if (now < next_tool_search || !level_checks::turns().take(level_checks::Check::HandTools)) {
     return;
   }
   next_tool_search = now + kToolSearchMs;

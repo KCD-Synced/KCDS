@@ -11,6 +11,7 @@
 
 #include "MinHook.h"
 
+#include "../core/level_check_turns.hpp"
 #include "../ground/ground_items.hpp"
 #include "../inventory/stock_projection.hpp"
 #include "../level/level_edits.hpp"
@@ -781,7 +782,8 @@ void sync(const std::vector<Seen>& seen) {
   }
   std::map<std::uint64_t, void*> level_chests;
   const ULONGLONG now = GetTickCount64();
-  const bool look = !waiting.empty() && now - chests_looked_at >= kChestLookMs;
+  const bool look = !waiting.empty() && now - chests_looked_at >= kChestLookMs &&
+                    level_checks::turns().take(level_checks::Check::Chests);
   if (look) {
     chests_looked_at = now;
     level_chests = kcds::runtime::level::entities_by_guid(waiting);
