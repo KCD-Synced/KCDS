@@ -18,6 +18,7 @@
 #include "../appearance/grime.hpp"
 #include "../appearance/outfit.hpp"
 #include "../appearance/visibility.hpp"
+#include "../appearance/worn_bags.hpp"
 #include "../branding/watermark.hpp"
 #include "../camera/free_look.hpp"
 #include "../camera/third_person.hpp"
@@ -266,6 +267,7 @@ void reset_world_replicas(void* entity_system) {
     // These keep each replica's actor until they forget it, as a single replica's removal does:
     // after a leave and a rejoin the outfit's preset guard read a destroyed actor.
     kcds::runtime::appearance::outfit::forget(id);
+    kcds::runtime::appearance::worn_bags::forget(id);
     kcds::runtime::appearance::grime::forget(id);
     kcds::runtime::appearance::components::forget(id);
     kcds::runtime::appearance::visibility::forget(id);

@@ -74,7 +74,8 @@ enum PlayerField : core::FieldId {
   HandTargets,
   ModelCuts,
   ModelCutSteps,
-  ModelShapes
+  ModelShapes,
+  WornBags
 };
 enum class Locomotion : std::int64_t { Idle, Walk, Run, Sprint, Jump, Fall };
 // The motion fields on the wire: positions on a 1/256 m grid within 16 km of the origin (23 bits
@@ -255,7 +256,10 @@ inline replication::SchemaRegistry player_schema() {
       .field("modelCutSteps", FieldKind::Str, Priority::Low, Authority::Server)
       // How the models on the player's body are reshaped (Player.setModelShape;
       // kcd2s/integration/model_shapes.hpp), "" for none.
-      .field("modelShapes", FieldKind::Str, Priority::Low, Authority::Server);
+      .field("modelShapes", FieldKind::Str, Priority::Low, Authority::Server)
+      // Which of the pouch and the bag modelled on its clothes the owner's game shows
+      // (Client/runtime/appearance/worn_bags.hpp), so its replica shows the same; 0 until reported.
+      .field("wornBags", FieldKind::I64, Priority::Low, Authority::Owner);
   s.define("NetworkHorse")
       .field("position", FieldKind::Vec3, Priority::High, Authority::Server, position_quant())
       .field("rotation", FieldKind::Quat, Priority::High, Authority::Server, rotation_quant())
@@ -465,6 +469,7 @@ inline core::EntityId spawn_player(replication::World& w,
   w.write(e, ModelCuts, std::string{});
   w.write(e, ModelCutSteps, std::string{});
   w.write(e, ModelShapes, std::string{});
+  w.write(e, WornBags, std::int64_t{0});
   w.write(e, LookTarget, core::Vec3{});
   w.write(e, LookEnabled, false);
   w.write(e, LookValid, false);

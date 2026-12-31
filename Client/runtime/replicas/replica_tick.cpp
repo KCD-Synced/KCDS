@@ -36,6 +36,7 @@
 #include "../appearance/head_pieces.hpp"
 #include "../appearance/outfit.hpp"
 #include "../appearance/visibility.hpp"
+#include "../appearance/worn_bags.hpp"
 #include "../buffs/replica_buffs.hpp"
 #include "../carts/placed_carts.hpp"
 #include "../carry/body_carry.hpp"
@@ -656,6 +657,7 @@ void retire_remote_players(const Frame& frame) {
     kcds::runtime::player_animation::forget_replica_speed(it->first);
     kcds::runtime::animation::feet_lock::forget_replica(it->first);
     kcds::runtime::appearance::outfit::forget(it->first);
+    kcds::runtime::appearance::worn_bags::forget(it->first);
     kcds::runtime::appearance::grime::forget(it->first);
     kcds::runtime::knockout::forget_replica(it->first);
     kcds::runtime::appearance::components::forget(it->first);
@@ -1135,6 +1137,12 @@ void tick_replicas(const Frame& frame, bool& finished) {
             id, it->second.actor, rider_entity,
             std::get<std::string>(latest.fields[local::Outfit]));
       }
+      if (rider_entity && latest.fields.size() > local::WornBags) {
+        engine_stage = "remote mounted worn bags";
+        kcds::runtime::appearance::worn_bags::apply(
+            id, it->second.actor, kcds::runtime::props::entity::character(rider_entity),
+            std::get<std::int64_t>(latest.fields[local::WornBags]));
+      }
       if (e.fields.size() > local::Grime) {
         engine_stage = "remote mounted grime";
         kcds::runtime::appearance::grime::apply(id, it->second.actor,
@@ -1565,6 +1573,12 @@ void tick_replicas(const Frame& frame, bool& finished) {
         engine_stage = "remote outfit";
         kcds::runtime::appearance::outfit::apply(
             id, it->second.actor, entity, std::get<std::string>(latest.fields[local::Outfit]));
+      }
+      if (latest.fields.size() > local::WornBags) {
+        engine_stage = "remote worn bags";
+        kcds::runtime::appearance::worn_bags::apply(
+            id, it->second.actor, kcds::runtime::props::entity::character(entity),
+            std::get<std::int64_t>(latest.fields[local::WornBags]));
       }
       if (e.fields.size() > local::Grime) {
         engine_stage = "remote grime";

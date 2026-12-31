@@ -13,6 +13,7 @@
 #include "first_person_head.hpp"
 #include "grime.hpp"
 #include "outfit.hpp"
+#include "worn_bags.hpp"
 #include "worn_only.hpp"
 #include "../inventory/quickslots.hpp"
 #include "player_skeleton.hpp"
@@ -74,6 +75,18 @@ void install_appearance_guards(const kcds::runtime::book::Natives& natives) {
                      "48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 "
                      "20 41 56 48 83 EC 20 48 8B F1 BB 01 00 00 00"));
   log("APPEARANCE preset guard %s", preset_guard ? "installed" : "unavailable");
+  // The pouch and the bag modelled on a replica's clothes, shown as its owner's.
+  const bool worn_bags = kcds::runtime::appearance::worn_bags::install(
+      reinterpret_cast<kcds::runtime::appearance::worn_bags::SetGroup>(
+          resolve_unique("ClothingPouchGroup",
+                         "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 40 44 8B 05 ?? ?? ?? ?? 48 8B "
+                         "F9 65 48 8B 04 25 58 00 00 00 40 8A F2")),
+      reinterpret_cast<kcds::runtime::appearance::worn_bags::SetGroup>(
+          resolve_unique("ClothingBagGroup",
+                         "48 89 5C 24 08 57 48 83 EC 40 44 8B 05 ?? ?? ?? ?? 48 8B D9 65 48 8B 04 "
+                         "25 58 00 00 00 40 8A FA")),
+      log);
+  log("APPEARANCE worn bags %s", worn_bags ? "installed" : "unavailable");
   const bool unisex = kcds::runtime::appearance::unisex_clothing::install(
       resolve_unique(
           "ClothingWearCheck",

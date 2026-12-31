@@ -141,6 +141,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES appearance/tests/animation_events_test.cpp appearance/animation_events.cpp)
   kcd2s_add_test(NAME runtime.first_person_group TARGET test_runtime_first_person_group
     SOURCES appearance/tests/first_person_group_test.cpp)
+  kcd2s_add_test(NAME runtime.worn_bags TARGET test_runtime_worn_bags
+    SOURCES appearance/tests/worn_bags_test.cpp appearance/worn_bags.cpp)
   kcd2s_add_test(NAME runtime.character_stats TARGET test_runtime_character_stats
     SOURCES hud/character_stats/tests/stat_rows_test.cpp)
   kcd2s_add_test(NAME runtime.hud_parts_shown TARGET test_runtime_hud_parts_shown
@@ -985,7 +987,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/first_person_head.cpp
                                            appearance/grime.cpp appearance/outfit.cpp
                                            appearance/unisex_clothing.cpp
-                                           appearance/visibility.cpp appearance/worn_only.cpp
+                                           appearance/visibility.cpp appearance/worn_bags.cpp
+                                           appearance/worn_only.cpp
                                            appearance/skin_binding.cpp
                                            appearance/skin_binding_install.cpp
                                            appearance/skin_buffers.cpp
