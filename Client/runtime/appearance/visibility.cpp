@@ -40,6 +40,7 @@ struct Body {
 
 Body local_body;
 std::unordered_map<std::uint32_t, Body> replicas;
+std::unordered_map<std::uint32_t, Body> arriving;
 
 template <class T>
 T read(const void* object, std::size_t offset) {
@@ -147,11 +148,11 @@ bool attachment_hidden(void* attachment) {
   return slot<IsHidden>(attachment, kIsAttachmentHidden)(attachment) != 0;
 }
 
-// The local body is hidden by its attachments and the entities attached to it, never by its own
-// entity: an invisible entity's character is not animated, so the player's movement, which
-// comes from its animation, stopped while it was hidden. Kept every frame, so what is put on or
-// attached later is hidden too.
-void keep_local_drawn(Body& body, void* entity, bool visible) {
+// Hides a body by its attachments and the entities attached to it, never by its own entity: an
+// invisible entity's character is not animated, so the local player's movement, which comes from
+// its animation, stopped while it was hidden. Kept every frame, so what is put on or attached
+// later is hidden too.
+void keep_animated(Body& body, void* entity, bool visible) {
   if (body.entity != entity) {
     body = Body{};
     body.entity = entity;
@@ -187,7 +188,19 @@ void keep_local_drawn(Body& body, void* entity, bool visible) {
 }  // namespace
 
 void keep_local(void* entity, bool visible) {
-  keep_local_drawn(local_body, entity, visible);
+  keep_animated(local_body, entity, visible);
+}
+
+void keep_arriving(std::uint32_t player, void* entity, bool drawn) {
+  if (!drawn) {
+    keep_animated(arriving[player], entity, false);
+    return;
+  }
+  const auto found = arriving.find(player);
+  if (found != arriving.end()) {
+    keep_animated(found->second, entity, true);
+    arriving.erase(found);
+  }
 }
 
 void keep_replica(std::uint32_t player, void* entity, bool visible) {
@@ -196,6 +209,7 @@ void keep_replica(std::uint32_t player, void* entity, bool visible) {
 
 void forget(std::uint32_t player) {
   replicas.erase(player);
+  arriving.erase(player);
 }
 
 }  // namespace kcds::runtime::appearance::visibility

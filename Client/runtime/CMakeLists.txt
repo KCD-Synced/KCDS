@@ -68,6 +68,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/transform_subscriptions_test.cpp)
   kcd2s_add_test(NAME runtime.replica_drift TARGET test_runtime_replica_drift
     SOURCES replicas/replica_drift_test.cpp)
+  kcd2s_add_test(NAME runtime.arrival TARGET test_runtime_arrival
+    SOURCES replicas/arrival_test.cpp)
   kcd2s_add_test(NAME runtime.replica_turn TARGET test_runtime_replica_turn
     SOURCES replicas/replica_turn_test.cpp)
   kcd2s_add_test(NAME runtime.ladder_hold TARGET test_runtime_ladder_hold

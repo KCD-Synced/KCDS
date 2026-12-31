@@ -24,6 +24,17 @@ constexpr std::size_t kClearBinding = 30;
 constexpr std::uint32_t kBindFlags = 2048;
 // ICharacterManager LoadModelSKIN(out skin, path, flags).
 constexpr std::size_t kLoadSkin = 6;
+// The manager's character (its + 112) with its flags, of which these have the game bind skins
+// another way; ICharacterInstance GetIDefaultSkeleton and IDefaultSkeleton's number.
+constexpr std::size_t kManagerCharacter = 112;
+constexpr std::size_t kCharacterFlags = 0xA84;
+constexpr std::uint32_t kOtherBinding = 0x8000 | 0x10000;
+constexpr std::size_t kDefaultSkeleton = 11;
+constexpr std::size_t kSkeletonNumber = 21;
+// IAttachment's state, and the skin interface's test of the joints' table.
+constexpr std::size_t kAttachmentState = 36;
+constexpr std::uint8_t kLeaving = 6;
+constexpr std::size_t kTableReady = 17;
 // A CSKINAttachment: 64 bytes, its attachment's skin interface at + 8; the material drawn for a
 // level of detail and the replacement setter.
 constexpr std::size_t kSkinObjectBytes = 64;
@@ -89,6 +100,33 @@ void* bound_object(void* attachment) {
 bool skin_object(void* object) {
   return object && natives.skin_object_table &&
          *static_cast<void**>(object) == natives.skin_object_table;
+}
+
+bool drawable(void* manager, void* attachment) {
+  if (!manager || !attachment) {
+    return false;
+  }
+  using Get = void*(__fastcall*)(void* object);
+  auto* character =
+      *reinterpret_cast<std::uint8_t**>(static_cast<std::uint8_t*>(manager) + kManagerCharacter);
+  void* skins = slot_of<Get>(attachment, kSkinInterface)(attachment);
+  if (!character || !skins ||
+      (*reinterpret_cast<std::uint32_t*>(character + kCharacterFlags) & kOtherBinding) != 0) {
+    return false;
+  }
+  void* skeleton = slot_of<Get>(character, kDefaultSkeleton)(character);
+  if (!skeleton) {
+    return false;
+  }
+  using GetNumber = std::uint32_t(__fastcall*)(void* skeleton);
+  using TableReady = bool(__fastcall*)(void* skins, const std::uint32_t* skeleton);
+  const std::uint32_t number = slot_of<GetNumber>(skeleton, kSkeletonNumber)(skeleton);
+  return slot_of<TableReady>(skins, kTableReady)(skins, &number);
+}
+
+bool leaving(void* attachment) {
+  using GetState = std::uint8_t(__fastcall*)(void* attachment);
+  return slot_of<GetState>(attachment, kAttachmentState)(attachment) >= kLeaving;
 }
 
 void* load_skin(const std::string& path) {

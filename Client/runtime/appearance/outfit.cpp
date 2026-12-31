@@ -710,6 +710,11 @@ void apply(std::uint32_t player, void* actor, void* entity, const std::string& o
   }
 }
 
+bool dressed(std::uint32_t player, void* actor) {
+  const auto found = replicas.find(player);
+  return found != replicas.end() && found->second.actor == actor && found->second.dressed;
+}
+
 std::vector<void*> worn(void* actor) {
   void* soul = soul_of(actor);
   return soul ? worn_items(soul) : std::vector<void*>{};

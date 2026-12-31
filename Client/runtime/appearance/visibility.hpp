@@ -34,6 +34,11 @@ void keep_local(void* entity, bool visible);
 // Keeps the replica of player drawn or not.
 void keep_replica(std::uint32_t player, void* entity, bool visible);
 
+// Keeps the replica of player hidden while its look is not complete (replicas/arrival.hpp), the way
+// the local body is hidden: the game goes on animating it and preparing its skins. Drawn, it is
+// what keep_replica makes of it.
+void keep_arriving(std::uint32_t player, void* entity, bool drawn);
+
 // The replica of player is gone.
 void forget(std::uint32_t player);
 

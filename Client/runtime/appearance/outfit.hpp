@@ -82,6 +82,9 @@ std::string capture(void* actor);
 // leaves the replica as it is.
 void apply(std::uint32_t player, void* actor, void* entity, const std::string& outfit);
 
+// Whether the replica of player, this actor, was dressed in the outfit last given to apply().
+bool dressed(std::uint32_t player, void* actor);
+
 // The items an actor wears and its equipped weapons (C_Item*), in the game's order; empty when
 // it has no soul.
 std::vector<void*> worn(void* actor);

@@ -17,6 +17,7 @@
 #include "../buffs/replica_buffs.hpp"
 #include "../knockout/replica_ragdoll_gate.hpp"
 #include "../knockout/replica_wake.hpp"
+#include "arrival.hpp"
 #include "distance_lod_policy.hpp"
 
 namespace kcds::game_client {
@@ -36,6 +37,8 @@ struct Remote {
   // Made as the game's PlayerFemale (the female skeleton and animation database) for an owner
   // whose body is a woman's; a change of gender makes the body anew.
   bool female = false;
+  // Hidden until its owner's look is on it.
+  kcds::runtime::replicas::Arrival arrival;
   // A settled idle body rests between full updates (replicas/distance_lod.cpp, replica_can_rest).
   std::uint64_t rest_revision = 0;
   bool rest_idle = false;

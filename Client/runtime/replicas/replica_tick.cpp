@@ -31,6 +31,7 @@
 #include "../appearance/grime.hpp"
 #include "../appearance/head_pieces.hpp"
 #include "../appearance/outfit.hpp"
+#include "../appearance/skin_binding.hpp"
 #include "../appearance/visibility.hpp"
 #include "../buffs/replica_buffs.hpp"
 #include "../carts/placed_carts.hpp"
@@ -322,6 +323,65 @@ void keep_physical_props(const MirrorEntities& entities, core::EntityId own, voi
     shown.push_back(std::uint32_t(id));
   }
   kcds::runtime::physical_props::players::keep_only(shown);
+}
+
+// What the skins of a replica's body are now (arrival.hpp).
+kcds::runtime::replicas::ArrivingSkins arriving_skins(core::EntityId id, void* actor,
+                                                      void* entity) {
+  namespace binding = kcds::runtime::appearance::skin_binding;
+  // A character carries far fewer attachments than this.
+  constexpr std::uint32_t kMaxAttachments = 512;
+  kcds::runtime::replicas::ArrivingSkins skins;
+  skins.dressed = kcds::runtime::appearance::outfit::dressed(std::uint32_t(id), actor);
+  void* manager = binding::attachment_manager(entity);
+  if (!manager) {
+    return skins;
+  }
+  const auto add = [&skins](void* pointer) {
+    skins.signature =
+        (skins.signature ^ reinterpret_cast<std::uintptr_t>(pointer)) * 1099511628211u;
+  };
+  unsigned count = 0;
+  bool all_ready = true;
+  for (std::uint32_t index = 0; index < kMaxAttachments; ++index) {
+    void* attachment = binding::attachment_at(manager, index);
+    if (!attachment) {
+      break;
+    }
+    void* object = binding::bound_object(attachment);
+    if (!binding::skin_object(object)) {
+      continue;
+    }
+    ++count;
+    add(attachment);
+    add(object);
+    all_ready =
+        all_ready && !binding::leaving(attachment) && binding::drawable(manager, attachment);
+  }
+  skins.ready = count != 0 && all_ready;
+  return skins;
+}
+
+// Every body made for a player who came near is hidden until it looks as its owner does. Every
+// frame, also those in which the replica rests.
+void keep_arriving_bodies(void* entity_system) {
+  for (auto& [id, remote] : remotes) {
+    if (remote.arrival.shown() || remote.retirement_pending) {
+      continue;
+    }
+    void* entity = get_entity(entity_system, remote.engine_id);
+    if (!entity) {
+      continue;
+    }
+    const bool drawn =
+        remote.arrival.update(arriving_skins(id, remote.actor, entity), GetTickCount64());
+    kcds::runtime::appearance::visibility::keep_arriving(std::uint32_t(id), entity, drawn);
+    if (drawn) {
+      log("APPEARANCE replica player=%u drawn after %llu ms%s", unsigned(id),
+          static_cast<unsigned long long>(remote.arrival.waited_ms()),
+          remote.arrival.gave_up() ? ", its look not complete" : "");
+    }
+  }
 }
 
 // What the players wear on their heads (Player.crown, Player.hairCrown): on the local body and on
@@ -1844,6 +1904,8 @@ void tick_replicas(const Frame& frame, bool& finished) {
     engine_stage = "npc nameplates";
     keep_npc_nameplates(entities, entity_system);
   }
+  engine_stage = "arriving bodies";
+  keep_arriving_bodies(entity_system);
   finished = true;
 }
 

@@ -50,6 +50,15 @@ void* bound_object(void* attachment);
 // material.
 bool skin_object(void* object);
 
+// Whether what the game draws the attachment's skin with is made: a table from the skin's joints to
+// the body's, which another thread and the renderer make over some frames (the skin interface's
+// slot 17 with the skeleton's number, IDefaultSkeleton slot 21). Until then nothing is drawn.
+bool drawable(void* manager, void* attachment);
+
+// Whether the game is taking what the attachment holds off, for clothes that are put on in its
+// place; it is drawn until those can be.
+bool leaving(void* attachment);
+
 // The game's skin at `path` (loaded once by the character manager, which keeps it), or null.
 void* load_skin(const std::string& path);
 
