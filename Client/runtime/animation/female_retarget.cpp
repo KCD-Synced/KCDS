@@ -651,10 +651,26 @@ Logger log = nullptr;
 std::mutex retargets_mutex;
 std::unordered_map<const void*, std::shared_ptr<const Retarget>> retargets;
 
+// Whether it was learned from this skeleton: a change of clothes makes a new one, which can lie
+// where one with other joints was.
+bool learned_from(const Retarget& retarget, void* skeleton) {
+  const int count = joint_count(skeleton);
+  if (int(retarget.parents.size()) != count) {
+    return false;
+  }
+  const auto joints = read<const char*>(skeleton, kSkeletonJoints);
+  for (int joint = 0; joint < count; ++joint) {
+    if (read<std::uint16_t>(joints, joint * kJointSize + kJointParent) != retarget.parents[joint]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 std::shared_ptr<const Retarget> retarget_of(void* skeleton) {
   std::lock_guard<std::mutex> lock(retargets_mutex);
   const auto found = retargets.find(skeleton);
-  if (found != retargets.end()) {
+  if (found != retargets.end() && (!found->second || learned_from(*found->second, skeleton))) {
     return found->second;
   }
   std::shared_ptr<const MaleBind> male;
@@ -700,7 +716,7 @@ class RetargetModifier {
     using Getter = void*(__fastcall*)(void* object);
     void* skeleton = slot<Getter>(character, kDefaultSkeletonSlot)(character);
     const auto retarget = skeleton ? retarget_of(skeleton) : nullptr;
-    if (!retarget || int(retarget->parents.size()) != joint_count(skeleton)) {
+    if (!retarget) {
       return false;
     }
     QuatT* relative = relative_joints(pose);
