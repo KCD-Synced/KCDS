@@ -8,6 +8,7 @@
 #include "../native_ui/native_ui.hpp"
 #include "../seats/seat_reservations.hpp"
 #include "player_animation.hpp"
+#include "bone_lengths.hpp"
 #include "female_retarget.hpp"
 #include "no_gravity.hpp"
 #include "hand_targets.hpp"
@@ -97,6 +98,8 @@ void install_player_animation() {
       log);
   // A player woman on the male clips: a modifier the animation pass pushes.
   kcds::runtime::animation::female_retarget::install(log);
+  // Bones made longer (Player.setModelShape), before what reaches for a place in the world.
+  kcds::runtime::animation::bone_lengths::install();
   // Pointing: its key in the KCDS group of the game's key bindings (V by default, by its place on
   // the keyboard), while the game has the keyboard. B stays the game's own weapon draw; a player
   // who wants another key picks it in the settings, which show a clash with the game's.

@@ -98,6 +98,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES session/tests/resources_wait_test.cpp)
   kcd2s_add_test(NAME runtime.arm_ik TARGET test_runtime_arm_ik
     SOURCES animation/tests/arm_ik_test.cpp)
+  kcd2s_add_test(NAME runtime.bone_stretch TARGET test_runtime_bone_stretch
+    SOURCES animation/tests/bone_stretch_test.cpp)
   kcd2s_add_test(NAME runtime.hand_ik TARGET test_runtime_hand_ik
     SOURCES animation/tests/hand_ik_test.cpp)
   kcd2s_add_test(NAME runtime.replica_hands TARGET test_runtime_replica_hands
@@ -1015,6 +1017,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            animation/feet_lock.cpp
                                            animation/no_gravity.cpp
                                            animation/pointing.cpp
+                                           animation/bone_lengths.cpp
                                            animation/hand_targets.cpp
                                            animation/skeleton_info.cpp
                                            animation/female_retarget.cpp
