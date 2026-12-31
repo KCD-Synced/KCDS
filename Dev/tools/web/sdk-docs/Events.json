@@ -2305,6 +2305,20 @@
       "exampleLua": "kcds.core.Events.on(\"groundItemResting\", function(stack)\n  print(tostring(stack.name or stack.id) .. \" lies at \" .. string.format(\"%.2f\", stack.position.z))\nend)",
       "exampleCs": "Events.On(\"groundItemResting\", (GroundItem stack) =>\n{\n    var name = string.IsNullOrEmpty(stack.Name) ? stack.Id.ToString() : stack.Name;\n    Log.Info($\"{name} lies at {stack.Position.Z:F2}\");\n});"
     },
+    "modelPieceFallen": {
+      "summary": "A piece that Player.cutModel cut off a player's clothes lies on the ground, or is in a hand or gone as Player.setModelPiece says. It fires when the piece has come to rest on the ground, once it is in the hand that holds it, and for one that is taken away before either; so a piece that is held and then dropped fires twice, as `state` says. It does not fire when the cut was mended or the piece went away before, for a piece that never comes to rest, as one that falls out of the world, nor for a cut with `duration: 0`, one that cuts nothing off, or one the player's game does at once because too many shapes show on them already. The piece itself is only drawn by the games that saw it fall and goes after its `stays`; a script that wants it to stay for everyone lays a ground item there. The player's own game reports it, so nothing comes from one that leaves before or for a piece carried more than 100 m away from its wearer, and a changed game can report another size, up to 20 m2, or any place within those 100 m: let your script decide what the cloth is worth.",
+      "args": [
+        ["player", "The player whose clothes were cut."],
+        [
+          "piece",
+          "`{ cut, model, state, position, area }`: the cut's id, the model it was cut from, 'lies', 'held' or 'gone', where that is and its cloth in square metres."
+        ]
+      ],
+      "since": "1.4.1",
+      "example": "// Turn each piece that lies on the ground into something to pick up, more of it for a bigger one.\nkcds.core.Events.on('modelPieceFallen', (player, piece) => {\n  if (piece.state !== 'lies') {\n    return;\n  }\n  player.setModelPiece(piece.cut, null);\n  const amount = piece.area > 0.25 ? 2 : 1;\n  kcds.world.GroundItem.spawn('bandage', piece.position, {}, amount);\n});",
+      "exampleLua": "kcds.core.Events.on(\"modelPieceFallen\", function(player, piece)\n  print(player.nickname .. \" lost \" .. string.format(\"%.2f\", piece.area) .. \" m2 of cloth\")\nend)",
+      "exampleCs": "Events.On(\"modelPieceFallen\", (Player player, JsValue piece) =>\n{\n    Console.WriteLine($\"{player.Nickname} lost a piece of cloth\");\n});"
+    },
     "groundItemDestroy": {
       "summary": "A ground item is being removed.",
       "args": [["stack", "The GroundItem."]],

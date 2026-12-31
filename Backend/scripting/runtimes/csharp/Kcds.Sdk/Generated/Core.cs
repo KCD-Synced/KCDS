@@ -1297,6 +1297,22 @@ public static class EventNames
     public const string MarkerRemove = "markerRemove";
 
     /// <summary>
+    /// A piece that Player.cutModel cut off a player's clothes lies on the ground, or is in a hand or
+    /// gone as Player.setModelPiece says. It fires when the piece has come to rest on the ground, once
+    /// it is in the hand that holds it, and for one that is taken away before either; so a piece that
+    /// is held and then dropped fires twice, as `state` says. It does not fire when the cut was mended
+    /// or the piece went away before, for a piece that never comes to rest, as one that falls out of
+    /// the world, nor for a cut with `duration: 0`, one that cuts nothing off, or one the player's game
+    /// does at once because too many shapes show on them already. The piece itself is only drawn by the
+    /// games that saw it fall and goes after its `stays`; a script that wants it to stay for everyone
+    /// lays a ground item there. The player's own game reports it, so nothing comes from one that
+    /// leaves before or for a piece carried more than 100 m away from its wearer, and a changed game
+    /// can report another size, up to 20 m2, or any place within those 100 m: let your script decide
+    /// what the cloth is worth. Arguments: (player, piece). (Server only.)
+    /// </summary>
+    public const string ModelPieceFallen = "modelPieceFallen";
+
+    /// <summary>
     /// KCDS silenced one of the local character's remarks, which the game voices as Henry whoever
     /// plays. Hud.setInnerVoice(true) lets them speak. The line is chosen from the remark's pool, as
     /// the game would. Arguments: (text, textKey). (Client only.)

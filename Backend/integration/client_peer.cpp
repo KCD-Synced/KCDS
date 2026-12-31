@@ -817,7 +817,7 @@ bool ClientPeer::send_script(const sdk::Value& value) {
   const auto op = script_operation(value);
   if (op != "catalogRequest" && op != "catalogChunk" && op != "fileRequest" && op != "event" &&
       op != "resourcesReady" && op != "entityAck" && op != "entityTransform" &&
-      op != "groundItemRest")
+      op != "groundItemRest" && op != "modelPieceLand")
     return false;
   return queue_script(conn_, world_config_->revision, script_sequence_, value);
 }

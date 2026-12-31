@@ -17,6 +17,8 @@
 #include "kcd2s/integration/item_types.hpp"
 #include "kcd2s/integration/physical_prop.hpp"
 #include "kcd2s/integration/hand_targets.hpp"
+#include "kcd2s/integration/model_shapes.hpp"
+#include "kcd2s/integration/model_cuts.hpp"
 #include "kcd2s/integration/head_pieces.hpp"
 #include "kcd2s/integration/lead_rope.hpp"
 #include "kcd2s/integration/pose_animation.hpp"
@@ -4683,6 +4685,29 @@ class Host {
           integration::HeadPiece parsed;
           if (server_.world().slot(player) && integration::parse_head_piece_field(piece, parsed)) {
             server_.world().write(player, HeadPiece, std::move(piece));
+          }
+          continue;
+        }
+        if (op == "playerModelCuts") {
+          // Player.cutModel: { id, field, steps } as model_cuts.hpp keeps them.
+          const auto player = core::EntityId(number(e, "id"));
+          std::string field = text(e, "field");
+          std::string steps = text(e, "steps");
+          std::vector<integration::ModelCut> parsed;
+          if (server_.world().slot(player) && integration::parse_model_cuts(field, steps, parsed)) {
+            server_.world().write(player, ModelCuts, std::move(field));
+            server_.world().write(player, ModelCutSteps, std::move(steps));
+          }
+          continue;
+        }
+        if (op == "playerModelShapes") {
+          // Player.setModelShape: { id, field } as model_shapes.hpp keeps it.
+          const auto player = core::EntityId(number(e, "id"));
+          std::string field = text(e, "field");
+          integration::ModelShapes parsed;
+          if (server_.world().slot(player) &&
+              integration::parse_model_shapes_field(field, parsed)) {
+            server_.world().write(player, ModelShapes, std::move(field));
           }
           continue;
         }

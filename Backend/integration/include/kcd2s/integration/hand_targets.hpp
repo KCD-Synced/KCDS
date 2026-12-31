@@ -4,13 +4,15 @@
 //
 // The field: "" for none, else one entry per held hand, ';' between them, each
 //   <hand>|<joint>|<x>,<y>,<z>|<rotation>|<pole>|<weight>|<blend>|<fp position>|<fp rotation>
-// <hand> 'r' or 'l'; <joint> the joint the position is measured from ("" for the body's origin,
-// its feet); positions in millimetres on the body's axes (x right, y forward, z up); rotations as
-// four integers x,y,z,w in ten-thousandths (the hand's turn on the body's axes, "" to keep the
-// turn the animation gives it); <pole> where the elbow points, in millimetres ("" for the
-// animation's own bend); <weight> in hundredths (0 to 100); <blend> in milliseconds (0 to 10000);
-// <fp ...> the position and rotation used instead in the owner's own first-person view ("" for
-// none).
+// <hand> 'r' or 'l', then 'h' when the hand itself goes there instead of the point held items
+// attach at; <joint> the joint the position is measured from ("" for the body's origin, its feet),
+// or '@<player>,<cut>' for the place where the blades of that player's cut are (Player.cutModel),
+// with everything then measured on the axes there: x along the line, y to its left, z out of the
+// cloth; positions in millimetres on the body's axes (x right, y forward, z up); rotations as four
+// integers x,y,z,w in ten-thousandths (the hand's turn on the body's axes, "" to keep the turn the
+// animation gives it); <pole> where the elbow points, in millimetres ("" for the animation's own
+// bend); <weight> in hundredths (0 to 100); <blend> in milliseconds (0 to 10000); <fp ...> the
+// position and rotation used instead in the owner's own first-person view ("" for none).
 #pragma once
 
 #include <array>
@@ -22,6 +24,8 @@
 #include <string_view>
 #include <vector>
 
+#include "kcd2s/integration/field_text.hpp"
+
 namespace kcd2s::integration {
 
 inline constexpr std::size_t kMaxHandTargetsField = 512;
@@ -30,9 +34,21 @@ inline constexpr std::size_t kMaxHandJointName = 48;
 inline constexpr float kMaxHandReach = 3.0f;
 inline constexpr std::uint32_t kMaxHandBlendMs = 10000;
 
+// A cut in the clothes of a player (Player.cutModel), whose blades a hand follows.
+struct FollowedCut {
+  std::uint32_t player = 0;
+  std::uint32_t cut = 0;
+
+  friend bool operator==(const FollowedCut&, const FollowedCut&) = default;
+};
+
 struct HandTarget {
   bool right = true;
+  // The hand itself, the root of its middle finger, instead of the point held items attach at.
+  bool bare = false;
   std::string joint;
+  // Instead of the joint.
+  std::optional<FollowedCut> followed;
   std::array<float, 3> position{};
   std::optional<std::array<float, 4>> rotation;
   std::optional<std::array<float, 3>> pole;
@@ -54,21 +70,9 @@ inline bool hand_number(std::string_view text, std::int64_t& value) {
   return result.ec == std::errc() && result.ptr == text.data() + text.size();
 }
 
-inline std::vector<std::string_view> hand_split(std::string_view text, char separator) {
-  std::vector<std::string_view> parts;
-  std::size_t start = 0;
-  for (std::size_t at = 0; at <= text.size(); ++at) {
-    if (at == text.size() || text[at] == separator) {
-      parts.push_back(text.substr(start, at - start));
-      start = at + 1;
-    }
-  }
-  return parts;
-}
-
 template <std::size_t N>
 bool hand_numbers(std::string_view text, double scale, std::array<float, N>& out) {
-  const auto parts = hand_split(text, ',');
+  const auto parts = field_text::split(text, ',');
   if (parts.size() != N) {
     return false;
   }
@@ -123,6 +127,20 @@ inline bool hand_joint_name(std::string_view name) {
   return true;
 }
 
+// '@<player>,<cut>'.
+inline bool hand_followed_cut(std::string_view text, FollowedCut& followed) {
+  const auto parts = field_text::split(text.substr(1), ',');
+  std::int64_t player = 0;
+  std::int64_t cut = 0;
+  const auto id = [](std::int64_t number) { return number > 0 && number <= 0xFFFFFFFF; };
+  if (parts.size() != 2 || !hand_number(parts[0], player) || !hand_number(parts[1], cut) ||
+      !id(player) || !id(cut)) {
+    return false;
+  }
+  followed = {std::uint32_t(player), std::uint32_t(cut)};
+  return true;
+}
+
 }  // namespace detail
 
 inline std::string hand_targets_field(const std::vector<HandTarget>& hands) {
@@ -132,8 +150,13 @@ inline std::string hand_targets_field(const std::vector<HandTarget>& hands) {
       field += ';';
     }
     field += hand.right ? 'r' : 'l';
+    if (hand.bare) {
+      field += 'h';
+    }
     field += '|';
-    field += hand.joint;
+    field += hand.followed ? '@' + std::to_string(hand.followed->player) + ',' +
+                                 std::to_string(hand.followed->cut)
+                           : hand.joint;
     field += '|';
     detail::hand_append(field, hand.position, 1000.0);
     field += '|';
@@ -171,22 +194,30 @@ inline bool parse_hand_targets_field(const std::string& field, std::vector<HandT
     return false;
   }
   std::vector<HandTarget> parsed;
-  for (const std::string_view entry : detail::hand_split(field, ';')) {
-    const auto parts = detail::hand_split(entry, '|');
-    if (parts.size() != 9 || (parts[0] != "r" && parts[0] != "l")) {
+  for (const std::string_view entry : field_text::split(field, ';')) {
+    const auto parts = field_text::split(entry, '|');
+    const bool bare = parts[0].ends_with('h');
+    const auto side = parts[0].substr(0, parts[0].size() - (bare ? 1 : 0));
+    if (parts.size() != 9 || (side != "r" && side != "l")) {
       return false;
     }
     HandTarget hand;
-    hand.right = parts[0] == "r";
+    hand.right = side == "r";
+    hand.bare = bare;
     for (const HandTarget& other : parsed) {
       if (other.right == hand.right) {
         return false;
       }
     }
-    if (!detail::hand_joint_name(parts[1])) {
+    if (parts[1].starts_with('@')) {
+      if (!detail::hand_followed_cut(parts[1], hand.followed.emplace())) {
+        return false;
+      }
+    } else if (detail::hand_joint_name(parts[1])) {
+      hand.joint = std::string(parts[1]);
+    } else {
       return false;
     }
-    hand.joint = std::string(parts[1]);
     if (!detail::hand_numbers(parts[2], 1000.0, hand.position) ||
         !detail::hand_point(hand.position)) {
       return false;

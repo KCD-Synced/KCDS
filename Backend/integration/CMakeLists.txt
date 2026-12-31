@@ -244,6 +244,8 @@ if(KCD2S_BUILD_TESTS)
                  SOURCES tests/lead_rope_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME integration.head_pieces TARGET test_integration_head_pieces
                  SOURCES tests/head_pieces_test.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME integration.model_cuts TARGET test_integration_model_cuts
+                 SOURCES tests/model_cuts_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME integration.model_shapes TARGET test_integration_model_shapes
                  SOURCES tests/model_shapes_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME integration.hand_targets TARGET test_integration_hand_targets

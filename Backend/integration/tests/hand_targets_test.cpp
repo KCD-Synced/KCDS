@@ -49,6 +49,10 @@ KCD2S_TEST(hand_targets, malformed_fields_are_refused) {
       "r|Right;Arm|0,0,0|||100|0||",            // a joint name with a separator
       "r||0,0,0|||100|0||;r||0,0,0|||100|0||",  // the right hand twice
       "r||0,0,0|||100|0|1,1,|",                 // a first-person position cut short
+      "r|@7|0,0,0|||100|0||",                   // a player without a cut
+      "r|@0,1|0,0,0|||100|0||",                 // no player
+      "r|@7,-1|0,0,0|||100|0||",                // no cut
+      "h||0,0,0|||100|0||",                     // a bare hand of no side
   };
   for (const char* field : bad) {
     KCD2S_CHECK(!integration::parse_hand_targets_field(field, parsed));
@@ -57,4 +61,16 @@ KCD2S_TEST(hand_targets, malformed_fields_are_refused) {
   // A rotation off unit length is made one.
   KCD2S_CHECK(integration::parse_hand_targets_field("l||0,0,0|0,0,0,9000||100|0||", parsed));
   KCD2S_CHECK(parsed.size() == 1 && std::abs((*parsed[0].rotation)[3] - 1.0f) < 1e-6f);
+}
+
+KCD2S_TEST(hand_targets, a_hand_follows_a_cut) {
+  integration::HandTarget hand;
+  hand.followed = {7, 12};
+  hand.bare = true;
+  hand.position = {-0.05f, -0.02f, 0.03f};
+  const std::string field = integration::hand_targets_field({hand});
+  KCD2S_CHECK(field == "rh|@7,12|-50,-20,30|||100|0||");
+  std::vector<integration::HandTarget> parsed;
+  KCD2S_CHECK(integration::parse_hand_targets_field(field, parsed));
+  KCD2S_CHECK(parsed.size() == 1 && parsed[0] == hand);
 }

@@ -146,6 +146,8 @@ const { WorldTraces } = require('./world/traces.cjs');
 const { grimeFrom, cleanOrder, soilOrder } = require('./appearance/grime.cjs');
 const { COVER_ITEM, needsCover } = require('./appearance/legs_cover.cjs');
 const headPieces = require('./appearance/head_pieces.cjs');
+const modelCuts = require('./appearance/model_cuts.cjs');
+const modelShapes = require('./appearance/model_shapes.cjs');
 const handTargets = require('./animation/hand_targets.cjs');
 const { CombatMarker } = require('./hud/combat_marker.cjs');
 const { Watermark } = require('./hud/watermark.cjs');
@@ -938,6 +940,16 @@ class ResourceHost {
     this.playerBrands = new WeakMap();
     // Player.crown and Player.hairCrown (appearance/head_pieces.cjs).
     this.headPieces = new WeakMap();
+    // Player.setCutLimits: how many cuts a player may have, of how many points.
+    this.cutLimits = modelCuts.LIMITS;
+    // Player.cutModel (appearance/model_cuts.cjs): { last id, cuts } of each player.
+    this.modelCuts = new WeakMap();
+    // The cuts of each player whose piece fell already, by id.
+    this.fallenPieces = new WeakMap();
+    // Player.setShapeLimits: how much longer or shorter shapes may make a bone.
+    this.shapeLimits = modelShapes.LIMITS;
+    // Player.setModelShape (appearance/model_shapes.cjs): the layers of each player.
+    this.modelShapes = new WeakMap();
     // Player.setHandTarget: { right, left } by player (animation/hand_targets.cjs).
     this.handTargets = new WeakMap();
     // Player.setPhysicalProp: the prop each player holds.
@@ -1204,6 +1216,22 @@ class ResourceHost {
       constructor(id) {
         if (!host.players.has(id)) throw new Error('Unknown player');
         return host.players.get(id);
+      }
+      // How many cuts Player.cutModel gives a player, on the whole server; null for the usual ones.
+      static setCutLimits(limits) {
+        host.cutLimits = modelCuts.limitsOf(limits);
+        return { ...host.cutLimits };
+      }
+      // How far Player.setModelShape goes, on the whole server; null for the usual limits. Shapes
+      // set before take the new ones at once.
+      static setShapeLimits(limits) {
+        host.shapeLimits = modelShapes.limitsOf(limits);
+        for (const player of host.players.values()) {
+          if (host.modelShapes.get(player)?.size > 0) {
+            host.sendModelShapes(player);
+          }
+        }
+        return { ...host.shapeLimits };
       }
       static all() {
         return [...host.players.values()];
@@ -1730,6 +1758,71 @@ class ResourceHost {
         host.requireLivePlayerCall(this);
         host.setHeadPiece(this, { hairCrown: headPieces.hairCrownOf(value) });
       }
+      // The cuts in this player's clothes, each as cutModel takes it and with its id: kept with
+      // `duration: 0` a script can give them back later as they were.
+      get modelCuts() {
+        return modelCuts.given(host.modelCuts.get(this)?.cuts ?? []);
+      }
+      // Cuts a worn piece of clothing along a line, as scissors do: everyone near sees it open over
+      // `duration` seconds and a piece cut out of it fall. With `upTo` the blades wait there.
+      // Returns the cut's id.
+      cutModel(options) {
+        host.requireLivePlayerCall(this);
+        const cut = modelCuts.cutOf(options, host.cutLimits);
+        const before = host.modelCuts.get(this) ?? { last: 0, cuts: [] };
+        const id = before.last + 1;
+        host.setModelCuts(this, id, modelCuts.withCut(before.cuts, id, cut, host.cutLimits));
+        return id;
+      }
+      // Leads a cut whose blades wait on: { points?, closed?, upTo?, duration? }.
+      continueCut(id, options = {}) {
+        host.requireLivePlayerCall(this);
+        const before = host.modelCuts.get(this) ?? { last: 0, cuts: [] };
+        const cuts = modelCuts.withCutLedOn(before.cuts, id, options, host.cutLimits);
+        host.setModelCuts(this, before.last, cuts);
+      }
+      // What becomes of the piece a cut takes off, before or after it does: { holder?, hand? }
+      // hangs it from a player's hand, without a holder it falls, and null takes it away.
+      setModelPiece(id, options) {
+        host.requireLivePlayerCall(this);
+        const holder = options?.holder ?? null;
+        if (holder !== null && !(holder instanceof host.api.Player)) {
+          throw new TypeError('Player.setModelPiece: holder is a Player');
+        }
+        if (holder !== null) {
+          host.requireLivePlayerCall(holder);
+        }
+        const before = host.modelCuts.get(this) ?? { last: 0, cuts: [] };
+        const cuts = modelCuts.withPiece(before.cuts, id, options);
+        host.setModelCuts(this, before.last, cuts);
+        // Only a piece that falls or is taken anew is told of again, not one that is taken away.
+        const anew = modelCuts.fieldOf(before.cuts) !== modelCuts.fieldOf(cuts);
+        if (anew && options !== null && options !== undefined) {
+          host.fallenPieces.get(this)?.delete(id);
+        }
+      }
+      // The clothes whole again, or only the piece with the given model.
+      mendModels(model = undefined) {
+        host.requireLivePlayerCall(this);
+        if (model !== undefined && typeof model !== 'string') {
+          throw new TypeError('Player.mendModels: model is the file name of a worn .skin');
+        }
+        const before = host.modelCuts.get(this) ?? { last: 0, cuts: [] };
+        const left = before.cuts.filter(
+          (cut) => model !== undefined && cut.model !== model.toLowerCase(),
+        );
+        if (left.length < before.cuts.length) {
+          host.setModelCuts(this, before.last, left);
+        }
+      }
+      // Reshapes the models on the body, over `duration` seconds, by the parts of a streamed file;
+      // null takes the layer away.
+      setModelShape(layer, options) {
+        host.requireLivePlayerCall(this);
+        const layers = modelShapes.withLayer(host.modelShapes.get(this) ?? [], layer, options);
+        host.modelShapes.set(this, layers);
+        host.sendModelShapes(this);
+      }
       // The rope or whip in the player's hand (Asset/Animation Studio):
       // { kind, segments, length, hand, grip: { pitch, twist }, physics: { gravity, damping,
       // mass, air, bend, stiffness, collide, shape, curl, sway } } or null. Every client shows it on this player, a
@@ -1804,10 +1897,10 @@ class ResourceHost {
         host.bridge.send({ op: 'playerPoseAnimation', id: this.id, animation: field });
       }
       // Holds a hand ('right' or 'left') at a point on the body's axes (x right, y forward, z up,
-      // from the feet, or from a joint with relativeTo), solved every frame on every game on top
-      // of what the body plays; null lets it go. Options: { position, relativeTo?, rotation?,
-      // pole?, weight?, blend?, firstPerson?: { position?, rotation? } }. Throws for anything
-      // else.
+      // from the feet, from a joint with relativeTo, or on the axes of a cut's blades with
+      // relativeTo: { player, cut }), solved every frame on every game on top of what the body
+      // plays; null lets it go. Options: { position, relativeTo?, rotation?, pole?, weight?,
+      // blend?, firstPerson?: { position?, rotation? } }. Throws for anything else.
       setHandTarget(hand, options) {
         host.requireLivePlayerCall(this);
         const targets = { ...(host.handTargets.get(this) ?? { right: null, left: null }) };
@@ -4301,6 +4394,56 @@ class ResourceHost {
     }
   }
 
+  // Player.cutModel, continueCut, setModelPiece and mendModels: `last` is the newest id given,
+  // never used again.
+  setModelCuts(player, last, cuts) {
+    this.modelCuts.set(player, { last, cuts });
+    this.bridge.send({
+      op: 'playerModelCuts',
+      id: player.id,
+      field: modelCuts.fieldOf(cuts),
+      steps: modelCuts.stepsOf(cuts),
+    });
+  }
+
+  // Player.setModelShape and setShapeLimits: a player's layers with the limits they show in.
+  sendModelShapes(player) {
+    this.bridge.send({
+      op: 'playerModelShapes',
+      id: player.id,
+      field: modelShapes.fieldOf(this.modelShapes.get(player), this.shapeLimits),
+    });
+  }
+
+  // A player's own game says where the piece of one of their cuts lies or hangs: once until
+  // setModelPiece says something else of it, near them, and only for a cut they were seen making.
+  // The scripts decide what comes of it.
+  modelPieceLanded(player, report) {
+    const cuts = this.modelCuts.get(player)?.cuts ?? [];
+    const piece = modelCuts.pieceOf(cuts, report, player?.position);
+    const told = this.fallenPieces.get(player) ?? new Set();
+    if (!piece || told.has(piece.cut)) {
+      return;
+    }
+    const known = [...told].filter((id) => cuts.some((cut) => cut.id === id));
+    this.fallenPieces.set(player, new Set([...known, piece.cut]));
+    this.emit('modelPieceFallen', player, piece);
+  }
+
+  // The pieces a player who leaves held fall.
+  letGoOfPieces(holder) {
+    for (const player of this.players.values()) {
+      const before = this.modelCuts.get(player);
+      const cuts = before && modelCuts.letGo(before.cuts, holder.id);
+      if (cuts) {
+        this.setModelCuts(player, before.last, cuts);
+        for (const cut of before.cuts.filter((one) => one.fate?.holder === holder.id)) {
+          this.fallenPieces.get(player)?.delete(cut.id);
+        }
+      }
+    }
+  }
+
   requireLivePlayerCall(entity) {
     const owner = this.context.getStore();
     if (owner && (this.resources.get(owner.name) !== owner || !owner.active || owner.failing)) {
@@ -4845,6 +4988,7 @@ class ResourceHost {
     this.tabletops.playerLeft(p);
     this.webAudio.left(id);
     this.emit('playerDisconnect', p);
+    this.letGoOfPieces(p);
     // After the handlers, which may still read player.lantern.
     this.lanterns.playerLeft(p);
     this.playerSeats.playerLeft(p);

@@ -94,3 +94,30 @@ test('setHandTarget is checked, sent on change and let go with null', async (t) 
   );
   assert.throws(() => player.setHandTarget('right', 5), TypeError);
 });
+
+test('a hand can follow the blades of a cut', () => {
+  const target = handTargetOf('left', {
+    position: { x: -0.05, y: -0.02, z: 0.03 },
+    relativeTo: { player: { id: 7 }, cut: 12 },
+  });
+  assert.deepEqual(target.relativeTo, { player: 7, cut: 12 });
+  assert.equal(fieldOf({ right: null, left: target }), 'lh|@7,12|-50,-20,30|||100|200||');
+  const open = handTargetOf('right', { position: { x: 0, y: 0.4, z: 1 }, grip: 'hand' });
+  assert.equal(fieldOf({ right: open, left: null }), 'rh||0,400,1000|||100|200||');
+  assert.throws(
+    () => handTargetOf('right', { position: { x: 0, y: 0, z: 0 }, grip: 'palm' }),
+    TypeError,
+  );
+  for (const relativeTo of [
+    { cut: 12 },
+    { player: { id: 7 } },
+    { player: 7, cut: 12 },
+    7,
+    '@7,1',
+  ]) {
+    assert.throws(
+      () => handTargetOf('left', { position: { x: 0, y: 0, z: 0 }, relativeTo }),
+      TypeError,
+    );
+  }
+});

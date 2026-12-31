@@ -236,6 +236,10 @@ function clientRequest(event) {
         // Where a stack this player's game laid came to rest.
         host.groundItems.rest(host.players.get(event.player), message);
         break;
+      case 'modelPieceLand':
+        // Where a piece cut off this player's clothes lies in their game.
+        host.modelPieceLanded(host.players.get(event.player), message);
+        break;
       case 'resourcesReady':
         host.bridge.log('host', `Client resources ready for player ${event.playerIndex}`);
         // The player's client resources run now: what the server sends them from here on arrives

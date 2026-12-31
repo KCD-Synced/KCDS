@@ -4498,7 +4498,8 @@ void Server::handle_message(PeerId pid, Client& c, transport::DeliveredMessage& 
       return;
     }
     if (op != "catalogRequest" && op != "catalogChunk" && op != "fileRequest" && op != "event" &&
-        op != "resourcesReady" && op != "entityAck" && op != "groundItemRest")
+        op != "resourcesReady" && op != "entityAck" && op != "groundItemRest" &&
+        op != "modelPieceLand")
       return;
     if (c.script_window < 0 || now - c.script_window >= 1) {
       c.script_window = now;

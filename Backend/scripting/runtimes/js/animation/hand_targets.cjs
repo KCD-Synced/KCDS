@@ -49,6 +49,41 @@ function turnOf(value, what) {
   return { x: q.x / size, y: q.y / size, z: q.z / size, w: q.w / size };
 }
 
+// The ids of players and cuts are 32-bit numbers.
+const MAX_ID = 0x7fffffff;
+
+function isId(value) {
+  return Number.isInteger(value) && value > 0 && value <= MAX_ID;
+}
+
+// What the position is measured from: '' for the feet, a joint's name, or { player, cut } for the
+// blades of a cut in that player's clothes, the player by id.
+function originOf(relativeTo) {
+  if (relativeTo === undefined || relativeTo === null) {
+    return '';
+  }
+  if (typeof relativeTo === 'string' && JOINT_NAME.test(relativeTo)) {
+    return relativeTo;
+  }
+  if (isId(relativeTo.player?.id) && isId(relativeTo.cut)) {
+    return { player: relativeTo.player.id, cut: relativeTo.cut };
+  }
+  throw new TypeError(
+    'Player.setHandTarget: relativeTo must be a joint name or { player, cut } of Player.cutModel',
+  );
+}
+
+// Whether the hand itself goes to the target, as to a cut, or the point held items sit at.
+function isBare(grip, relativeTo) {
+  if (grip === undefined || grip === null) {
+    return typeof relativeTo !== 'string';
+  }
+  if (grip !== 'hand' && grip !== 'item') {
+    throw new TypeError("Player.setHandTarget: grip is 'item' or 'hand'");
+  }
+  return grip === 'hand';
+}
+
 // The checked target of Player.setHandTarget(hand, options): { position, relativeTo, rotation,
 // pole, weight, blend, firstPerson: { position, rotation } | null }.
 function handTargetOf(hand, options) {
@@ -60,19 +95,15 @@ function handTargetOf(hand, options) {
   }
   const target = {
     position: pointOf(options.position, 'position'),
-    relativeTo: '',
+    relativeTo: originOf(options.relativeTo),
+    grip: 'item',
     rotation: null,
     pole: null,
     weight: 1,
     blend: DEFAULT_BLEND,
     firstPerson: null,
   };
-  if (options.relativeTo !== undefined && options.relativeTo !== null) {
-    if (typeof options.relativeTo !== 'string' || !JOINT_NAME.test(options.relativeTo)) {
-      throw new TypeError('Player.setHandTarget: relativeTo must be a joint name');
-    }
-    target.relativeTo = options.relativeTo;
-  }
+  target.grip = isBare(options.grip, target.relativeTo) ? 'hand' : 'item';
   if (options.rotation !== undefined && options.rotation !== null) {
     target.rotation = turnOf(options.rotation, 'rotation');
   }
@@ -116,6 +147,10 @@ function tenThousandths(q) {
   return parts.map((n) => Math.round(n * 10000)).join(',');
 }
 
+function originText(relativeTo) {
+  return typeof relativeTo === 'string' ? relativeTo : `@${relativeTo.player},${relativeTo.cut}`;
+}
+
 // The field for both hands ({ right, left }, each a target or null), "" for none.
 function fieldOf(targets) {
   const entries = [];
@@ -127,8 +162,8 @@ function fieldOf(targets) {
     const view = target.firstPerson;
     entries.push(
       [
-        hand === 'right' ? 'r' : 'l',
-        target.relativeTo,
+        (hand === 'right' ? 'r' : 'l') + (target.grip === 'hand' ? 'h' : ''),
+        originText(target.relativeTo),
         mm(target.position),
         target.rotation ? tenThousandths(target.rotation) : '',
         target.pole ? mm(target.pole) : '',

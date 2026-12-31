@@ -31,6 +31,35 @@ public partial class Player : Kcds.Players.Entity
     }
 
     /// <summary>
+    /// Sets how much cutModel gives each player, on the whole server: how many cuts at a time, how many
+    /// points a line has and how long all cuts of a player are as they go over the network. The default
+    /// fits most uses. Every game near gets a player's whole list each time a cut is made, changed or
+    /// taken away, and only a few characters each time continueCut leads one further along its line. A
+    /// player who comes later makes each cut again, so higher limits cost bandwidth, loading time and
+    /// memory (up to about 1 MB for a cut, on every game near) where many players meet. Cuts already
+    /// made stay. A finished cut costs next to no time per frame. Returns the limits now in force.
+    /// Throws a TypeError for a number out of its range. (Server only.)
+    /// </summary>
+    /// <param name="limits">`{ cuts?, points?, size? }`, or null for the default. `cuts`: at a time for a player, 0 to 256, 12 by default. `points`: in one line, 4 to 512, 64 by default; a closed line has one less. `size`: the characters of all cuts of a player, 0 to 32000, 4000 by default; about 300 points fit in the default.</param>
+    /// <returns>{ cuts, points, size }</returns>
+    public static JsValue SetCutLimits(object? limits = null) => Sdk.Call<JsValue>("players", "Player", "setCutLimits", Sdk.Optional(limits));
+
+    /// <summary>
+    /// Sets how far setModelShape goes for every player, on the whole server: how much longer or
+    /// shorter all layers of a player together may make a bone. The default is a tenth of its length,
+    /// which keeps hands, feet and what two bodies do together close to where the game's animations put
+    /// them. Further than that the body still looks whole, but hands miss what they reach for and feet
+    /// leave the ground or sink into it, so try it with your animations first. Where a player's layers
+    /// ask for more, the parts that change that bone show only as far as the limit lets them. Shapes
+    /// already on players take the new limit at once, without a transition, so call it when your
+    /// resource starts. Returns the limits now in force. Throws a TypeError for a number out of its
+    /// range. (Server only.)
+    /// </summary>
+    /// <param name="limits">`{ length? }`, or null for the default. `length`: a share of the bone's own length in steps of 0.001, 0 to 0.5, 0.1 by default; 0 leaves every bone as long as it is.</param>
+    /// <returns>{ length }</returns>
+    public static JsValue SetShapeLimits(object? limits = null) => Sdk.Call<JsValue>("players", "Player", "setShapeLimits", Sdk.Optional(limits));
+
+    /// <summary>
     /// All connected players, including those still loading. (Server only.)
     /// </summary>
     /// <returns>Player[]</returns>
@@ -677,6 +706,116 @@ public partial class Player : Kcds.Players.Entity
     }
 
     /// <summary>
+    /// The cuts in the clothes this player wears, in the order they were made: each `{ id, model,
+    /// origin, right, up, points, closed, falls, depth, duration, upTo?, look, piece }`, as cutModel
+    /// takes them. A script can keep them, in a database or with the item they belong to, and give them
+    /// back later with `duration: 0`: the piece is then cut as it was and nothing falls. (Server only.)
+    /// </summary>
+    public JsValue ModelCuts
+    {
+        get => GetMember<JsValue>("modelCuts");
+    }
+
+    /// <summary>
+    /// Cuts a piece of clothing this player wears along a line, as scissors do. Every game near cuts
+    /// the piece on that player's body: the cloth opens along the line over `duration` seconds, and a
+    /// piece the line cuts off falls to the ground: what lies inside a closed line, or right of an open
+    /// line that goes from edge to edge, seen in the direction it is drawn (`falls`). A level line
+    /// drawn from left to right with a `depth` that reaches the back cuts a skirt all round and its hem
+    /// falls. The body and the clothes under the piece show where it was cut away and stay hidden under
+    /// the rest of it. A player who comes later sees the cut done. With `upTo` the blades stop there
+    /// and wait for continueCut. The cut stays, also when the piece is taken off and put on again,
+    /// until mendModels or until the player leaves; modelCuts gives it back to keep it longer. A player
+    /// has at most 12 cuts at a time, unless setCutLimits says otherwise. setModelPiece hangs the piece
+    /// from a player's hand instead, or takes it away. The event modelPieceFallen says where a piece
+    /// came to lie. Nothing changes in the player's inventory. Returns the cut's id. Throws a TypeError
+    /// for a model that is not the file name of a .skin, points that are not 2 to 64 positions (3 at
+    /// least when closed), axes that are not at right angles or a number out of its range, and a
+    /// RangeError for a cut too many or cuts with too many points together (setCutLimits). (Server
+    /// only.)
+    /// </summary>
+    /// <param name="options">`{ model, origin, points, right?, up?, closed?, falls?, duration?, depth?, upTo?, look?, piece? }`. `model`: the file name of the worn piece's model, such as 'coat02_m_torso.skin', also when it is worn fitted to the other gender. `origin`: a point on the cloth, `{ x, y, z }` in metres in the model's own space (x to the side, y front and back, z up from the feet; the body looks along y). `points`: the line, 2 to 64 `{ x, y }` in metres from the origin along `right` and `up` (3 to 63 when `closed`). `right` and `up`: the directions of those axes in the model's space, { x: -1, y: 0, z: 0 } and { x: 0, y: 0, z: 1 } by default, the right and up of someone who faces the body. For a cut at the back give right as { x: 1, y: 0, z: 0 }: right times up points out of the cloth, the way a piece falls. `closed`: whether the line goes back to its first point, false by default. `falls`: what an open line from edge to edge takes off, seen in the direction it is drawn: 'right', by default, 'left' or 'smaller', whichever side has less cloth. `duration`: the seconds the blades take to the end of the line, 0 to 60, 3 by default, the same on every game; the cloth right behind them opens after that, within a second at most, and then a piece falls. With 0 the cut is there at once and nothing falls. `upTo`: how far along the line the blades go in that time, in metres from its first point; they wait there and a piece falls only once the cut is led to its end. The next cut in the same piece ends one that waits where it stands. `depth`: how far in front of and behind the line's plane cloth is cut, 0.001 to 0.6 m, 0.06 by default, so the back of a coat stays whole. `look`: how the cut opens, `{ gape?, gapeShare?, lift?, lean?, softness?, lag? }`, all in metres but gapeShare: how far each side draws back at the widest place (0 to 0.2, 0.022 by default) and the share of the line's length that may be (0 to 0.5, 0.075), how far the edges lift off the body (0 to 0.05, 0.006), how far a piece that is cut off leans out (0 to 0.2, 0.02), how far from the line the cloth still gives way (0.005 to 0.3, 0.05) and how long a stretch behind the blades is still opening (0.005 to 1, 0.05). `piece`: the piece cut off, `{ weight?, speed?, stays? }`: its kilograms (0.01 to 20, 0.15 by default), how fast it leaves the body in metres per second (0 to 3, 0.25) and the seconds it lies on the ground once it rests there (1 to 600, 120).</param>
+    /// <returns>number</returns>
+    public double CutModel(object? options = null) => CallMember<double>("cutModel", Sdk.Optional(options));
+
+    /// <summary>
+    /// Leads a cut on that waits because of its `upTo`, or back: the cloth then closes behind the
+    /// blades, as someone sews it up, and a cut led back to 0 and ended there (`points: []`) is gone.
+    /// The blades go on from where they stand over `duration` seconds, on every game, so players can
+    /// cut slowly together and say where to go next. A pause is simply no call. A player who comes
+    /// meanwhile sees the cut as far as the blades were last sent, so lead a slow cut in steps of a few
+    /// seconds. Throws a RangeError for an id that is not a waiting cut and for a line of more than 64
+    /// points (63 for a closed one), and a TypeError for a value out of its range. (Server only.)
+    /// </summary>
+    /// <param name="id">The id cutModel returned.</param>
+    /// <param name="options">`{ upTo?, points?, closed?, falls?, duration? }`. `upTo`: where the blades go now, in metres from the first point of the line, further or back; without it they go to the end and the cut is done. `points`: another way on from where the blades stand, as in cutModel; the rest of the old line is given up, and with an empty list the cut ends there, in half a second at most unless `duration` says otherwise. `closed`: with `points`, whether the line then goes back to its first point, false by default. `falls`: what an open line then takes off, as in cutModel; as it was when left out. With blades that players lead any way they like give 'smaller', or the side your script means to keep can come off. `duration`: the seconds the blades take, as in cutModel, 0 to 60, 3 by default.</param>
+    /// <returns>void</returns>
+    public void ContinueCut(object? id, object? options = null) => CallMember("continueCut", id, Sdk.Optional(options));
+
+    /// <summary>
+    /// Says what becomes of the piece a cut from cutModel takes off, on every game that sees it come
+    /// off: it hangs as cloth from a player's hand, it falls, or it is gone. It can be called while the
+    /// cut still waits or opens, so that the piece goes straight into a hand or away without falling,
+    /// and again later: a player can take a piece up from the ground, pass it to another one, drop it
+    /// or put it away. The hand closes round the piece and it follows the player; it falls when the
+    /// wearer or the holder leaves, and a game that does not see the holder does not show it meanwhile.
+    /// The hand does not reach for the cut by itself; setHandTarget with `relativeTo: { player, cut }`
+    /// or an animation does that. A held piece does not go into the inventory and the time it lies
+    /// (`stays`) starts when it rests on the ground after it was let go. The event modelPieceFallen
+    /// comes once the piece is in the hand, again where it lies when it was let go, and at once for one
+    /// that is taken away before, so a script can give the holder an item for the cloth or lay one on
+    /// the ground. A player who comes later sees a piece that hangs from a hand, but not one that lies.
+    /// Throws a RangeError for an id that is not one of this player's cuts and a TypeError for a holder
+    /// that is not a Player or another hand. (Server only.)
+    /// </summary>
+    /// <param name="id">The id cutModel returned.</param>
+    /// <param name="options">`{ holder?, hand? }`. `holder`: the Player from whose hand it hangs; without one, or with null, the piece falls. `hand`: 'right' or 'left', 'right' by default. `null` instead of the options takes the piece away.</param>
+    /// <returns>void</returns>
+    public void SetModelPiece(object? id, object? options = null) => CallMember("setModelPiece", id, Sdk.Optional(options));
+
+    /// <summary>
+    /// Makes the clothes this player wears whole again: every cut from cutModel is gone, on every game,
+    /// or only those in one piece. Pieces that already fell stay on the ground until they disappear by
+    /// themselves. Does nothing without cuts. Throws a TypeError for a model that is not a string.
+    /// (Server only.)
+    /// </summary>
+    /// <param name="model">The file name of the piece's model, as cutModel took it. Every piece when left out.</param>
+    /// <returns>void</returns>
+    public void MendModels(object? model = null) => CallMember("mendModels", Sdk.Optional(model));
+
+    /// <summary>
+    /// Reshapes the models on this player's body, smoothly over `duration` seconds: the body itself,
+    /// its hair and what it wears, or only the models you name. Every game near shows it; one who comes
+    /// while it changes sees the new shape at once. Pieces put on later take it too, and clothes stay
+    /// over the body where it grows more roundly than their own model could follow. Shapes come in
+    /// layers with names of your choice: each call sets one whole layer (a part left out goes back),
+    /// other layers stay, and `null` takes the layer away. A player has at most 8 layers, which last
+    /// until they are taken away or the player leaves. What a layer does is described in a file your
+    /// resource streams, as named parts: how far the trunk widens at every height, grids of moves in
+    /// the space around it, how far each limb widens along its length, and how much longer or shorter
+    /// its bones get (a tenth of their length at most in all layers together, unless setShapeLimits
+    /// says otherwise; parts that go further show only in part);
+    /// Client/runtime/appearance/shape/shape_file.hpp has the format. The joints and places in it are
+    /// those of one body, so men and women need a file each. Such a file can also hold the place of
+    /// every vertex of a worn model (`fitted`), for clothing fitted to a body by hand: the piece is
+    /// worn that way while the layer is there, at once, and grows and is cut like any other. Other bone
+    /// lengths change only what is seen: walking speed, collision, hits and animations two bodies share
+    /// stay those of the game's own body, so keep them small. A layer that takes another file goes
+    /// smoothly from one shape to the other. Clothes that are cut already are made anew for a layer
+    /// that brings another file. The whole body waits for them, so that clothes and body change
+    /// together, and also until blades that are on their way through the clothes have stopped. Set such
+    /// a layer with all parts at 0 beforehand and its first change starts at once. A file that cannot
+    /// be used is named in the client's log and changes nothing. A server that never calls this changes
+    /// nothing on its players. Throws a TypeError for a layer's name, a file, a model, a part or a
+    /// number that is not one, and a RangeError for a ninth layer or layers that name too much
+    /// together. (Server only.)
+    /// </summary>
+    /// <param name="layer">The layer's name: up to 24 lower case letters, digits and '_'.</param>
+    /// <param name="options">`{ file, parts?, models?, duration? }` or null. `file`: the path of a streamed file, 'objects/kcds/&lt;resource&gt;/&lt;name&gt;.json', up to 160 characters and a file of up to 8 MB; the layer shows once a game has read it, while a new limit of the bones' lengths (setShapeLimits) holds before that. `parts`: how much of each part of that file shows, 0 to 1, by its name, up to 8; none by default. Layers with the same file for the same models share its parts: their amounts add up, to 1 at most. `models`: the file names of the models the layer is for, such as ['coat02_m_torso.skin'], up to 16; everything on the body by default. `duration`: the seconds the change takes, 0 to 60, 2 by default.</param>
+    /// <returns>void</returns>
+    public void SetModelShape(object? layer, object? options = null) => CallMember("setModelShape", layer, Sdk.Optional(options));
+
+    /// <summary>
     /// The rope or whip in the player's right hand, as `{ kind, segments, length }`, or null for none.
     /// A copy: change it with setPhysicalProp. (Server only.)
     /// </summary>
@@ -747,24 +886,31 @@ public partial class Player : Kcds.Players.Entity
     /// each frame so the hand's grip (the point held items sit at) is there, on top of whatever the
     /// body plays, walking and running too. Use it to hold a mug, a letter or a lantern where you want
     /// it. The point is on the body's axes in metres (x to the right, y forward, z up), from the feet,
-    /// or from a joint such as 'RightArm' with `relativeTo`. The hand keeps the turn its animation
-    /// gives it (a vessel stays upright) unless `rotation` gives one. All players see it, including
-    /// later joiners, until it is set to null or the player leaves. Throws a TypeError for a hand that
-    /// is not 'right' or 'left', options that are not an object, a point that is not { x, y, z }, a
-    /// rotation that is neither a Quaternion nor Euler degrees or has no turn, or a joint name with
-    /// other characters than letters, digits, '_' and spaces, and a RangeError for a point more than 3
-    /// m away, a weight out of 0 to 1 or a blend out of 0 to 10 s. (Server only.)
+    /// or from a joint such as 'RightArm' with `relativeTo`. With `relativeTo: { player, cut }` the
+    /// hand follows the blades of a cut that cutModel or continueCut makes in that player's clothes,
+    /// wherever both of them stand and move: it waits until the blades are there, goes along the line
+    /// with them and stays at its end until it is let go. It then goes there as with `grip: 'hand'`,
+    /// and everything is measured on the axes at the blades: x along the line, y to the left of it, z
+    /// out of the cloth. An arm reaches only as far as it is long, so bring the bodies together and
+    /// choose an animation that fits the height. The hand keeps the turn its animation gives it (a
+    /// vessel stays upright) unless `rotation` gives one. All players see it, including later joiners,
+    /// until it is set to null or the player leaves. Throws a TypeError for a hand that is not 'right'
+    /// or 'left', options that are not an object, a point that is not { x, y, z }, a rotation that is
+    /// neither a Quaternion nor Euler degrees or has no turn, or a `relativeTo` that is neither a joint
+    /// name (letters, digits, '_' and spaces) nor a Player and the id of a cut, or another `grip`, and
+    /// a RangeError for a point more than 3 m away, a weight out of 0 to 1 or a blend out of 0 to 10 s.
+    /// (Server only.)
     /// </summary>
     /// <param name="hand">'right' or 'left'.</param>
-    /// <param name="options">`{ position, relativeTo?, rotation?, pole?, weight?, blend?, firstPerson? }`, or null to let the hand go. `position`: where the grip goes, `{ x, y, z }` in metres. `relativeTo`: a joint name the position is measured from, such as 'RightArm' (the shoulder), on the body's axes. `rotation`: the hand's turn on the body's axes, a Quaternion or Euler degrees as Player.rotation takes them. `pole`: a point the elbow bends toward, on the same axes as the position. `weight`: how much of the hold is applied, 0 to 1, 1 by default. `blend`: the seconds it takes to reach the hold and to let go of it, 0 to 10, 0.2 by default. `firstPerson`: `{ position?, rotation? }` used instead in the player's own first-person view, so a held item can sit in view without changing what others see; their own body's shadow follows it.</param>
+    /// <param name="options">`{ position, relativeTo?, grip?, rotation?, pole?, weight?, blend?, firstPerson? }`, or null to let the hand go. `grip`: 'item', by default, for the point held items sit at, which is in the hand only while an animation holds something there; 'hand' for the hand itself, at the root of its middle finger, for a hand that holds nothing the game knows of. `position`: where the grip goes, `{ x, y, z }` in metres. `relativeTo`: a joint name the position is measured from, such as 'RightArm' (the shoulder), on the body's axes, or `{ player, cut }`, the id cutModel returned and the Player whose clothes are cut. `rotation`: the hand's turn on the body's axes, a Quaternion or Euler degrees as Player.rotation takes them. `pole`: a point the elbow bends toward, on the same axes as the position. `weight`: how much of the hold is applied, 0 to 1, 1 by default. `blend`: the seconds it takes to reach the hold and to let go of it, 0 to 10, 0.2 by default. `firstPerson`: `{ position?, rotation? }` used instead in the player's own first-person view, so a held item can sit in view without changing what others see; their own body's shadow follows it.</param>
     /// <returns>void</returns>
     public void SetHandTarget(object? hand, object? options = null) => CallMember("setHandTarget", hand, Sdk.Optional(options));
 
     /// <summary>
     /// Where the player's hands are held (setHandTarget): `{ right, left }`, each the checked options
-    /// (the position, relativeTo '' for the feet, the rotation and pole or null, the weight, the blend
-    /// and the firstPerson position and rotation or null) or null for a free hand. A copy: change it
-    /// with setHandTarget. (Server only.)
+    /// (the position, relativeTo '' for the feet or `{ player, cut }` with the player's id, the grip,
+    /// the rotation and pole or null, the weight, the blend and the firstPerson position and rotation
+    /// or null) or null for a free hand. A copy: change it with setHandTarget. (Server only.)
     /// </summary>
     public JsValue HandTargets
     {
