@@ -302,38 +302,42 @@ std::atomic<bool> any_pass_store{false};
 constexpr std::size_t kMaxPassListeners = 4;
 std::atomic<PassListener> pass_listeners[kMaxPassListeners]{};
 
+// Pushes the legs' modifiers of a body that plays an upper-body clip.
+void push_legs(void* character, void* animation) {
+  std::shared_ptr<LegModifier> store;
+  std::shared_ptr<LegModifier> restore;
+  {
+    std::lock_guard<std::mutex> lock(pass_stores_mutex);
+    const auto found = pass_stores.find(character);
+    if (found != pass_stores.end() &&
+        std::chrono::steady_clock::now() - found->second.kept < kStoreFor) {
+      store = found->second.store;
+      restore = found->second.restore;
+    }
+  }
+  if (store && restore) {
+    push_layer(animation, kWalkLayer, store);
+    push_stage(animation, kDrawnPoseStage, restore);
+  }
+}
+
 std::int64_t __fastcall hooked_pass(std::int64_t job, std::uint64_t* pass, std::int64_t view) {
   void* character = pass ? reinterpret_cast<void*>(pass[0]) : nullptr;
-  if (character && pass_listeners[0].load(std::memory_order_relaxed)) {
+  const bool legs = any_pass_store.load(std::memory_order_relaxed);
+  if (character && (legs || pass_listeners[0].load(std::memory_order_relaxed))) {
     using Getter = void*(__fastcall*)(void* object);
     if (void* animation = slot<Getter>(character, kSkeletonAnimSlot)(character)) {
+      // The modifiers of a stage run in the order they are pushed. The legs come first: they are
+      // put back as the walk's clip has them, and what the listeners push changes the whole pose.
+      if (legs) {
+        push_legs(character, animation);
+      }
       for (const auto& slot_listener : pass_listeners) {
         const PassListener listener = slot_listener.load(std::memory_order_relaxed);
         if (!listener) {
           break;
         }
         listener(character, animation);
-      }
-    }
-  }
-  if (character && any_pass_store.load(std::memory_order_relaxed)) {
-    std::shared_ptr<LegModifier> store;
-    std::shared_ptr<LegModifier> restore;
-    {
-      std::lock_guard<std::mutex> lock(pass_stores_mutex);
-      const auto found = pass_stores.find(character);
-      if (found != pass_stores.end() &&
-          std::chrono::steady_clock::now() - found->second.kept < kStoreFor) {
-        store = found->second.store;
-        restore = found->second.restore;
-      }
-    }
-    if (store && restore) {
-      using Getter = void*(__fastcall*)(void* object);
-      void* animation = slot<Getter>(character, kSkeletonAnimSlot)(character);
-      if (animation) {
-        push_layer(animation, kWalkLayer, store);
-        push_stage(animation, kDrawnPoseStage, restore);
       }
     }
   }
