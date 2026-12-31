@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../props/prop_entity.hpp"
+#include "first_person_group.hpp"
 
 namespace kcds::runtime::appearance::first_person_head {
 namespace {
@@ -42,10 +43,10 @@ constexpr const char* kEyes[] = {"eye_left", "eye_right"};
 
 // The attachments this module hid, so it shows only those again.
 std::vector<void*> hidden;
-// The view switch, and the actor whose FirstPersonView group this module turned off.
+// The view switch, and whether this module turned the FirstPersonView group off with it.
 using ViewSwitch = void(__fastcall*)(void* actor, bool first_person, std::uint8_t detail);
 ViewSwitch view_switch = nullptr;
-void* group_off_for = nullptr;
+FirstPersonGroup group;
 
 template <class Fn>
 Fn slot_of(void* object, std::size_t index) {
@@ -150,21 +151,22 @@ void keep(void* actor, void* entity, const float* camera, bool animating, Logger
   const bool first_person = *(static_cast<std::uint8_t*>(actor) + kActorFirstPerson) != 0;
   // An animation that moves the head away from the first-person camera keeps it hidden.
   const bool wanted = first_person && (animating || camera_at_head(entity, camera));
+  std::vector<void*> parts = head_parts(character);
   // Henry's own head: the game's group off while the camera is away from it in first person.
-  if (group_off_for && (group_off_for != actor || !first_person)) {
-    group_off_for = nullptr;
-  }
-  if (view_switch && first_person && !wanted && !group_off_for) {
-    set_first_person_group(actor, false);
-    group_off_for = actor;
-    if (log) {
-      log("APPEARANCE first person: the head shown to a camera away from it");
+  if (view_switch) {
+    const GroupTurn turn = group.next(actor, parts, first_person, wanted);
+    if (turn != GroupTurn::None) {
+      set_first_person_group(actor, turn == GroupTurn::On);
+      // Read again: the game's switch may have changed the attachments.
+      parts = head_parts(character);
     }
-  } else if (view_switch && wanted && group_off_for == actor) {
-    set_first_person_group(actor, true);
-    group_off_for = nullptr;
+    if (turn == GroupTurn::Off) {
+      group.turned_off(parts);
+      if (log) {
+        log("APPEARANCE first person: the head shown to a camera away from it");
+      }
+    }
   }
-  const std::vector<void*> parts = head_parts(character);
   // What this module hid and the body no longer has (rebuilt with another look) is forgotten.
   hidden.erase(std::remove_if(hidden.begin(), hidden.end(),
                               [&](void* attachment) {

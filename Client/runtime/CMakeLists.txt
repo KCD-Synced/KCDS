@@ -108,6 +108,8 @@ if(KCD2S_BUILD_TESTS)
     SOURCES winter/tests/snow_cover_test.cpp)
   kcd2s_add_test(NAME runtime.animation_events TARGET test_runtime_animation_events
     SOURCES appearance/tests/animation_events_test.cpp appearance/animation_events.cpp)
+  kcd2s_add_test(NAME runtime.first_person_group TARGET test_runtime_first_person_group
+    SOURCES appearance/tests/first_person_group_test.cpp)
   kcd2s_add_test(NAME runtime.character_stats TARGET test_runtime_character_stats
     SOURCES hud/character_stats/tests/stat_rows_test.cpp)
   kcd2s_add_test(NAME runtime.hud_parts_shown TARGET test_runtime_hud_parts_shown
