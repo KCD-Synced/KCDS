@@ -5,10 +5,10 @@
 // Wire contract:
 //   POST /v1/server/lease
 //     req: {token, serverPubKey, timestamp, nonce, port, hostComponents[], sig, name, listed,
-//           players, maxPlayers, version, sinceEpoch}
+//           players, maxPlayers, version, sinceEpoch[, publicAddress]}
 //     sig: Ed25519 by serverPubKey over:
 //          "kcds-lease-v2\n" + serverPubKey + "\n" + ts + "\n" + nonce + "\n" + port + "\n" +
-//          sortedComponentsJoinedByComma
+//          sortedComponentsJoinedByComma [+ "\n" + publicAddress]
 //     resp 200: {lease:{v:2, kid, payload:<b64url JSON>, sig:<b64url 64B>},
 //                revocationEpoch, revocations:[...]}
 //     resp 403: {error:"server_banned"|"token_revoked"|"operator_banned"|"operator_not_in_guild",
@@ -66,6 +66,7 @@ struct ServerLeaseConfig {
   ServerIdentity identity;
   std::vector<std::string> host_components;
   std::uint16_t port = 7777;
+  std::string public_address;
   std::string name = "KCDS server";
   bool listed = false;
   int max_players = 32;
@@ -174,7 +175,8 @@ inline std::string random_nonce_b64url() {
 // Exact signing message for POST /v1/server/lease.
 inline std::string server_lease_request_signing_message(
     std::string_view server_pub_key_b64, std::int64_t timestamp, std::string_view nonce,
-    std::uint16_t port, const std::vector<std::string>& sorted_components) {
+    std::uint16_t port, const std::vector<std::string>& sorted_components,
+    std::string_view public_address = {}) {
   std::string joined;
   for (std::size_t i = 0; i < sorted_components.size(); ++i) {
     if (i > 0) {
@@ -192,6 +194,10 @@ inline std::string server_lease_request_signing_message(
   msg.append(std::to_string(port));
   msg.push_back('\n');
   msg.append(joined);
+  if (!public_address.empty()) {
+    msg.push_back('\n');
+    msg.append(public_address);
+  }
   return msg;
 }
 
@@ -203,6 +209,14 @@ class ServerLeaseClient {
     }
     while (!config_.master_url.empty() && config_.master_url.back() == '/') {
       config_.master_url.pop_back();
+    }
+    const auto first_non_ws = config_.public_address.find_first_not_of(" \t\r\n");
+    if (first_non_ws == std::string::npos) {
+      config_.public_address.clear();
+    } else {
+      const auto last_non_ws = config_.public_address.find_last_not_of(" \t\r\n");
+      config_.public_address =
+          config_.public_address.substr(first_non_ws, last_non_ws - first_non_ws + 1);
     }
     std::sort(config_.host_components.begin(), config_.host_components.end());
     config_.host_components.erase(
@@ -424,8 +438,8 @@ class ServerLeaseClient {
     const std::int64_t ts = now_unix();
     const std::string nonce = lease_detail::random_nonce_b64url();
     const std::string& spk = config_.identity.public_key_b64url();
-    const std::string sign_msg =
-        server_lease_request_signing_message(spk, ts, nonce, config_.port, config_.host_components);
+    const std::string sign_msg = server_lease_request_signing_message(
+        spk, ts, nonce, config_.port, config_.host_components, config_.public_address);
     const auto sig_bytes = config_.identity.sign(sign_msg);
     const std::string sig_b64 = core::crypto::base64url_encode(sig_bytes.data(), sig_bytes.size());
 
@@ -451,6 +465,9 @@ class ServerLeaseClient {
     body += ",\"maxPlayers\":" + std::to_string(config_.max_players);
     body += ",\"version\":" + lease_detail::json_escape(config_.version);
     body += ",\"sinceEpoch\":" + std::to_string(revocation_epoch_.load(std::memory_order_acquire));
+    if (!config_.public_address.empty()) {
+      body += ",\"publicAddress\":" + lease_detail::json_escape(config_.public_address);
+    }
     body += "}";
 
     const std::string url = config_.master_url + "/v1/server/lease";

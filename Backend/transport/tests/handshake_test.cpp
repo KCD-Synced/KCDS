@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "kcd2s/core/bits.hpp"
+#include "kcd2s/core/crypto/ed25519.hpp"
 #include "kcd2s/core/version.hpp"
 #include "kcd2s/testkit.hpp"
 #include "kcd2s/transport/datagram.hpp"
@@ -816,4 +817,219 @@ KCD2S_TEST(handshake, client_keeps_the_wait_status_of_its_own_response) {
   // A new attempt forgets it.
   client.start();
   KCD2S_CHECK(!client.wait_status());
+}
+
+KCD2S_TEST(handshake, is_private_lan_ip_enforces_exact_cidr_boundaries) {
+  using kcd2s::transport::is_private_lan_ip;
+
+  // RFC1918: 10.0.0.0/8
+  KCD2S_CHECK(is_private_lan_ip("10.0.0.0"));
+  KCD2S_CHECK(is_private_lan_ip("10.0.0.1"));
+  KCD2S_CHECK(is_private_lan_ip("10.255.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("9.255.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("11.0.0.0"));
+
+  // RFC1918: 172.16.0.0/12
+  KCD2S_CHECK(is_private_lan_ip("172.16.0.0"));
+  KCD2S_CHECK(is_private_lan_ip("172.24.12.34"));
+  KCD2S_CHECK(is_private_lan_ip("172.31.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("172.15.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("172.32.0.0"));
+
+  // RFC1918: 192.168.0.0/16
+  KCD2S_CHECK(is_private_lan_ip("192.168.0.0"));
+  KCD2S_CHECK(is_private_lan_ip("192.168.1.50"));
+  KCD2S_CHECK(is_private_lan_ip("192.168.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("192.167.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("192.169.0.0"));
+
+  // RFC6598 CGNAT / Tailscale: 100.64.0.0/10
+  KCD2S_CHECK(is_private_lan_ip("100.64.0.0"));
+  KCD2S_CHECK(is_private_lan_ip("100.100.50.10"));
+  KCD2S_CHECK(is_private_lan_ip("100.127.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("100.63.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("100.128.0.0"));
+
+  // RFC3927 link-local: 169.254.0.0/16
+  KCD2S_CHECK(is_private_lan_ip("169.254.0.0"));
+  KCD2S_CHECK(is_private_lan_ip("169.254.12.34"));
+  KCD2S_CHECK(is_private_lan_ip("169.254.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("169.253.255.255"));
+  KCD2S_CHECK(!is_private_lan_ip("169.255.0.0"));
+
+  // IPv4-mapped IPv6, brackets, whitespace, and zone ids
+  KCD2S_CHECK(is_private_lan_ip("::ffff:192.168.1.50"));
+  KCD2S_CHECK(is_private_lan_ip("  [::FFFF:10.0.0.7%eth0]  "));
+  KCD2S_CHECK(is_private_lan_ip("::ffff:172.16.0.1"));
+  KCD2S_CHECK(is_private_lan_ip("::ffff:100.64.0.1"));
+  KCD2S_CHECK(is_private_lan_ip("::ffff:c0a8:0132"));
+  KCD2S_CHECK(!is_private_lan_ip("::ffff:172.32.0.1"));
+  KCD2S_CHECK(!is_private_lan_ip("::ffff:203.0.113.10"));
+  KCD2S_CHECK(!is_private_lan_ip("::ffff:cb00:710a"));
+
+  // IPv6 ULA: fc00::/7
+  KCD2S_CHECK(is_private_lan_ip("fc00::"));
+  KCD2S_CHECK(is_private_lan_ip("fc00::1"));
+  KCD2S_CHECK(is_private_lan_ip("fd12:3456:789a::1"));
+  KCD2S_CHECK(is_private_lan_ip("fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"));
+  KCD2S_CHECK(!is_private_lan_ip("fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"));
+  KCD2S_CHECK(!is_private_lan_ip("fe00::1"));
+
+  // IPv6 link-local: fe80::/10
+  KCD2S_CHECK(is_private_lan_ip("fe80::"));
+  KCD2S_CHECK(is_private_lan_ip("fe80::1"));
+  KCD2S_CHECK(is_private_lan_ip("[FE80::1%12]"));
+  KCD2S_CHECK(is_private_lan_ip("febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff"));
+  KCD2S_CHECK(!is_private_lan_ip("fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff"));
+  KCD2S_CHECK(!is_private_lan_ip("fec0::1"));
+
+  // Loopback, public, and malformed inputs must all be rejected
+  KCD2S_CHECK(!is_private_lan_ip("127.0.0.1"));
+  KCD2S_CHECK(!is_private_lan_ip("::1"));
+  KCD2S_CHECK(!is_private_lan_ip("::"));
+  KCD2S_CHECK(!is_private_lan_ip("0.0.0.0"));
+  KCD2S_CHECK(!is_private_lan_ip("8.8.8.8"));
+  KCD2S_CHECK(!is_private_lan_ip("203.0.113.10"));
+  KCD2S_CHECK(!is_private_lan_ip("2001:db8::1"));
+  KCD2S_CHECK(!is_private_lan_ip(""));
+  KCD2S_CHECK(!is_private_lan_ip("10.0.0.256"));
+  KCD2S_CHECK(!is_private_lan_ip("010.0.0.1"));
+  KCD2S_CHECK(!is_private_lan_ip("192.168.1"));
+  KCD2S_CHECK(!is_private_lan_ip("192.168.1.1.1"));
+  KCD2S_CHECK(!is_private_lan_ip("fe80:::1"));
+  KCD2S_CHECK(!is_private_lan_ip("fe80::1::2"));
+  KCD2S_CHECK(!is_private_lan_ip("fe80:gggg::1"));
+  KCD2S_CHECK(!is_private_lan_ip("1:2:3:4:5:6:7:8::"));
+  KCD2S_CHECK(!is_private_lan_ip("my-realm.gl.at.ply.gg"));
+}
+
+KCD2S_TEST(handshake, verify_server_lease_frame_handles_lan_and_tunnel_hosts) {
+  namespace crypto = kcd2s::core::crypto;
+  namespace transport = kcd2s::transport;
+
+  const std::int64_t kNow = 1800000000;
+  crypto::Ed25519Seed master_seed{};
+  master_seed.fill(0x21);
+  crypto::Ed25519SecretKey master_sk{};
+  crypto::Ed25519PublicKey master_pk{};
+  crypto::ed25519_key_pair(master_sk, master_pk, master_seed);
+  const std::vector<kcd2s::core::PinnedMasterKey> master_keys = {{"k1", master_pk}};
+
+  crypto::Ed25519Seed srv_seed{};
+  srv_seed.fill(0x31);
+  crypto::Ed25519SecretKey srv_sk{};
+  crypto::Ed25519PublicKey srv_pk{};
+  crypto::ed25519_key_pair(srv_sk, srv_pk, srv_seed);
+  const std::string spk_b64 = crypto::base64url_encode(srv_pk.data(), srv_pk.size());
+
+  const std::uint64_t client_nonce = 0x1122334455667788ull;
+  const std::uint64_t server_nonce = 0x99AABBCCDDEEFF00ull;
+  const std::uint64_t cookie = 0xCAFEBABE12345678ull;
+
+  auto make_frame = [&](const std::string& lease_ip, std::uint16_t lease_port,
+                        const std::string& lease_host, std::int64_t exp,
+                        const crypto::Ed25519SecretKey& signing_srv_sk) {
+    std::string payload = "{\"v\":2,\"kid\":\"k1\",\"sid\":\"srv-1\",\"spk\":\"" + spk_b64 +
+                          "\",\"ip\":\"" + lease_ip + "\",\"port\":" + std::to_string(lease_port);
+    if (!lease_host.empty()) {
+      payload += ",\"host\":\"" + lease_host + "\"";
+    }
+    payload += ",\"hh\":\"hh1\",\"iat\":" + std::to_string(kNow - 10) +
+               ",\"exp\":" + std::to_string(exp) + "}";
+    transport::ServerLeaseFrame frame;
+    frame.echo = server_nonce;
+    frame.lease.version = 2;
+    frame.lease.kid = "k1";
+    frame.lease.payload_b64 = crypto::base64url_encode(payload);
+    const std::string sign_input = "kcds-srv-lease-v2\n" + frame.lease.payload_b64;
+    frame.lease.master_sig = crypto::ed25519_sign(
+        master_sk, reinterpret_cast<const std::uint8_t*>(sign_input.data()), sign_input.size());
+    frame.server_sig =
+        transport::sign_server_handshake(signing_srv_sk, client_nonce, server_nonce, cookie);
+    return frame;
+  };
+
+  transport::DecodedServerLease decoded;
+  std::string err;
+
+  // 1. LAN peer + public WAN IP in lease + valid Master & server sig -> PASS.
+  {
+    const auto frame = make_frame("203.0.113.10", 12345, "", kNow + 900, srv_sk);
+    KCD2S_CHECK(transport::verify_server_lease_frame(frame, client_nonce, server_nonce, cookie,
+                                                     "192.168.1.50", 7777, master_keys, kNow,
+                                                     decoded, err));
+    KCD2S_CHECK(transport::verify_server_lease_frame(frame, client_nonce, server_nonce, cookie,
+                                                     "10.0.0.5", 7777, master_keys, kNow, decoded,
+                                                     err));
+    KCD2S_CHECK(transport::verify_server_lease_frame(frame, client_nonce, server_nonce, cookie,
+                                                     "100.64.10.20", 7777, master_keys, kNow,
+                                                     decoded, err));
+    KCD2S_CHECK(transport::verify_server_lease_frame(frame, client_nonce, server_nonce, cookie,
+                                                     "[fe80::1%eth0]", 7777, master_keys, kNow,
+                                                     decoded, err));
+    KCD2S_CHECK(transport::verify_server_lease_frame(frame, client_nonce, server_nonce, cookie,
+                                                     "fd00::42", 7777, master_keys, kNow, decoded,
+                                                     err));
+  }
+
+  // 2. LAN peer + bad server sig -> FAIL (no ban/auth bypass on LAN).
+  {
+    crypto::Ed25519Seed wrong_seed{};
+    wrong_seed.fill(0x77);
+    crypto::Ed25519SecretKey wrong_sk{};
+    crypto::Ed25519PublicKey wrong_pk{};
+    crypto::ed25519_key_pair(wrong_sk, wrong_pk, wrong_seed);
+    const auto bad_sig_frame = make_frame("203.0.113.10", 7777, "", kNow + 900, wrong_sk);
+    KCD2S_CHECK(!transport::verify_server_lease_frame(bad_sig_frame, client_nonce, server_nonce,
+                                                      cookie, "192.168.1.50", 7777, master_keys,
+                                                      kNow, decoded, err));
+  }
+
+  // 3. LAN peer + expired lease -> FAIL.
+  {
+    const auto expired_frame = make_frame("203.0.113.10", 7777, "", kNow - 1, srv_sk);
+    KCD2S_CHECK(!transport::verify_server_lease_frame(expired_frame, client_nonce, server_nonce,
+                                                      cookie, "192.168.1.50", 7777, master_keys,
+                                                      kNow, decoded, err));
+  }
+
+  // 4. Tunnel DNS host match with different edge IP (case-insensitive) -> PASS.
+  {
+    const auto tunnel_frame =
+        make_frame("209.25.140.99", 12345, "My-Realm.GL.at.Ply.GG", kNow + 900, srv_sk);
+    KCD2S_CHECK(transport::verify_server_lease_frame(tunnel_frame, client_nonce, server_nonce,
+                                                     cookie, "209.25.140.16", 12345, master_keys,
+                                                     kNow, decoded, err, "my-realm.gl.at.ply.gg"));
+    KCD2S_CHECK_EQ(decoded.host, std::string("my-realm.gl.at.ply.gg"));
+  }
+
+  // 5. Tunnel DNS-failure fallback (lease ip == host) -> PASS when remote_host matches.
+  {
+    const auto fallback_frame =
+        make_frame("my-realm.gl.at.ply.gg", 12345, "my-realm.gl.at.ply.gg", kNow + 900, srv_sk);
+    KCD2S_CHECK(transport::verify_server_lease_frame(fallback_frame, client_nonce, server_nonce,
+                                                     cookie, "209.25.140.16", 12345, master_keys,
+                                                     kNow, decoded, err, "my-realm.gl.at.ply.gg"));
+  }
+
+  // 6. Public IP mismatch without matching host -> FAIL.
+  {
+    const auto mismatch_frame =
+        make_frame("209.25.140.99", 12345, "my-realm.gl.at.ply.gg", kNow + 900, srv_sk);
+    KCD2S_CHECK(!transport::verify_server_lease_frame(mismatch_frame, client_nonce, server_nonce,
+                                                      cookie, "209.25.140.16", 12345, master_keys,
+                                                      kNow, decoded, err, "other.gl.at.ply.gg"));
+    KCD2S_CHECK(!transport::verify_server_lease_frame(mismatch_frame, client_nonce, server_nonce,
+                                                      cookie, "209.25.140.16", 12345, master_keys,
+                                                      kNow, decoded, err));
+  }
+
+  // 7. Public port mismatch -> FAIL even when IP or host matches.
+  {
+    const auto tunnel_frame =
+        make_frame("209.25.140.16", 12345, "my-realm.gl.at.ply.gg", kNow + 900, srv_sk);
+    KCD2S_CHECK(!transport::verify_server_lease_frame(tunnel_frame, client_nonce, server_nonce,
+                                                      cookie, "209.25.140.16", 12346, master_keys,
+                                                      kNow, decoded, err, "my-realm.gl.at.ply.gg"));
+  }
 }

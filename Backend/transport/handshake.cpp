@@ -738,10 +738,12 @@ std::optional<JoinIdentity> decode_join_identity(const std::vector<std::uint8_t>
 }
 
 std::string normalize_ip_address(std::string_view ip) {
-  while (!ip.empty() && (ip.front() == ' ' || ip.front() == '\t')) {
+  while (!ip.empty() &&
+         (ip.front() == ' ' || ip.front() == '\t' || ip.front() == '\r' || ip.front() == '\n')) {
     ip.remove_prefix(1);
   }
-  while (!ip.empty() && (ip.back() == ' ' || ip.back() == '\t')) {
+  while (!ip.empty() &&
+         (ip.back() == ' ' || ip.back() == '\t' || ip.back() == '\r' || ip.back() == '\n')) {
     ip.remove_suffix(1);
   }
   if (ip.size() >= 2 && ip.front() == '[' && ip.back() == ']') {
@@ -765,6 +767,229 @@ std::string normalize_ip_address(std::string_view ip) {
 bool is_strict_loopback_ip(std::string_view ip) {
   const std::string norm = normalize_ip_address(ip);
   return norm == "127.0.0.1" || norm == "::1";
+}
+
+namespace {
+
+bool parse_ipv4_octets(std::string_view text, std::array<std::uint8_t, 4>& out) {
+  if (text.empty()) {
+    return false;
+  }
+  std::size_t pos = 0;
+  for (int part = 0; part < 4; ++part) {
+    if (part > 0) {
+      if (pos >= text.size() || text[pos] != '.') {
+        return false;
+      }
+      ++pos;
+    }
+    const std::size_t start = pos;
+    while (pos < text.size() && text[pos] >= '0' && text[pos] <= '9') {
+      ++pos;
+    }
+    const std::size_t len = pos - start;
+    if (len == 0 || len > 3) {
+      return false;
+    }
+    if (len > 1 && text[start] == '0') {
+      return false;
+    }
+    unsigned value = 0;
+    for (std::size_t i = start; i < pos; ++i) {
+      value = value * 10u + static_cast<unsigned>(text[i] - '0');
+    }
+    if (value > 255u) {
+      return false;
+    }
+    out[static_cast<std::size_t>(part)] = static_cast<std::uint8_t>(value);
+  }
+  return pos == text.size();
+}
+
+bool is_private_ipv4_octets(const std::array<std::uint8_t, 4>& ip) {
+  const std::uint8_t a = ip[0];
+  const std::uint8_t b = ip[1];
+  // RFC1918: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+  if (a == 10u) {
+    return true;
+  }
+  if (a == 172u && b >= 16u && b <= 31u) {
+    return true;
+  }
+  if (a == 192u && b == 168u) {
+    return true;
+  }
+  // RFC6598 CGNAT / Tailscale: 100.64.0.0/10
+  if (a == 100u && b >= 64u && b <= 127u) {
+    return true;
+  }
+  // RFC3927 link-local: 169.254.0.0/16
+  if (a == 169u && b == 254u) {
+    return true;
+  }
+  return false;
+}
+
+bool parse_ipv6_bytes(std::string_view text, std::array<std::uint8_t, 16>& out) {
+  if (text.size() < 2 || text.find(':') == std::string_view::npos) {
+    return false;
+  }
+  std::array<std::uint16_t, 8> head{};
+  std::array<std::uint16_t, 8> tail{};
+  std::size_t head_count = 0;
+  std::size_t tail_count = 0;
+  bool seen_compress = false;
+
+  std::size_t pos = 0;
+  if (text[0] == ':') {
+    if (text[1] != ':') {
+      return false;
+    }
+    seen_compress = true;
+    pos = 2;
+    if (pos == text.size()) {
+      out.fill(0);
+      return true;
+    }
+  }
+
+  auto append_group = [&](std::uint16_t value) -> bool {
+    if (!seen_compress) {
+      if (head_count >= 8) {
+        return false;
+      }
+      head[head_count++] = value;
+    } else {
+      if (head_count + tail_count >= 7) {
+        return false;
+      }
+      tail[tail_count++] = value;
+    }
+    return true;
+  };
+
+  while (pos < text.size()) {
+    if (text[pos] == ':') {
+      return false;
+    }
+    const std::size_t next_colon = text.find(':', pos);
+    const std::string_view token = next_colon == std::string_view::npos
+                                       ? text.substr(pos)
+                                       : text.substr(pos, next_colon - pos);
+    if (token.find('.') != std::string_view::npos) {
+      // Embedded IPv4 must be the final component and occupies two 16-bit groups.
+      if (next_colon != std::string_view::npos) {
+        return false;
+      }
+      std::array<std::uint8_t, 4> v4{};
+      if (!parse_ipv4_octets(token, v4)) {
+        return false;
+      }
+      const std::uint16_t hi =
+          static_cast<std::uint16_t>((static_cast<std::uint16_t>(v4[0]) << 8) | v4[1]);
+      const std::uint16_t lo =
+          static_cast<std::uint16_t>((static_cast<std::uint16_t>(v4[2]) << 8) | v4[3]);
+      if (!append_group(hi) || !append_group(lo)) {
+        return false;
+      }
+      pos = text.size();
+      break;
+    }
+    if (token.empty() || token.size() > 4) {
+      return false;
+    }
+    std::uint16_t value = 0;
+    for (char c : token) {
+      unsigned digit = 0;
+      if (c >= '0' && c <= '9') {
+        digit = static_cast<unsigned>(c - '0');
+      } else if (c >= 'a' && c <= 'f') {
+        digit = static_cast<unsigned>(c - 'a' + 10);
+      } else {
+        return false;
+      }
+      value = static_cast<std::uint16_t>((value << 4) | digit);
+    }
+    if (!append_group(value)) {
+      return false;
+    }
+    if (next_colon == std::string_view::npos) {
+      pos = text.size();
+      break;
+    }
+    pos = next_colon + 1;
+    if (pos == text.size()) {
+      return false;  // trailing single ':'
+    }
+    if (text[pos] == ':') {
+      if (seen_compress) {
+        return false;
+      }
+      seen_compress = true;
+      ++pos;
+      if (pos == text.size()) {
+        break;  // trailing '::'
+      }
+    }
+  }
+
+  if (!seen_compress) {
+    if (head_count != 8) {
+      return false;
+    }
+  } else {
+    if (head_count + tail_count >= 8) {
+      return false;
+    }
+  }
+
+  out.fill(0);
+  for (std::size_t i = 0; i < head_count; ++i) {
+    out[2 * i] = static_cast<std::uint8_t>(head[i] >> 8);
+    out[2 * i + 1] = static_cast<std::uint8_t>(head[i] & 0xFFu);
+  }
+  const std::size_t tail_start = 8 - tail_count;
+  for (std::size_t i = 0; i < tail_count; ++i) {
+    out[2 * (tail_start + i)] = static_cast<std::uint8_t>(tail[i] >> 8);
+    out[2 * (tail_start + i) + 1] = static_cast<std::uint8_t>(tail[i] & 0xFFu);
+  }
+  return true;
+}
+
+}  // namespace
+
+bool is_private_lan_ip(std::string_view ip) {
+  const std::string norm = normalize_ip_address(ip);
+  if (norm.empty()) {
+    return false;
+  }
+  std::array<std::uint8_t, 4> v4{};
+  if (parse_ipv4_octets(norm, v4)) {
+    return is_private_ipv4_octets(v4);
+  }
+  std::array<std::uint8_t, 16> v6{};
+  if (!parse_ipv6_bytes(norm, v6)) {
+    return false;
+  }
+  // IPv4-mapped IPv6 (::ffff:0:0/96) in hex or expanded notation.
+  bool ipv4_mapped = v6[10] == 0xFFu && v6[11] == 0xFFu;
+  for (std::size_t i = 0; ipv4_mapped && i < 10; ++i) {
+    if (v6[i] != 0) {
+      ipv4_mapped = false;
+    }
+  }
+  if (ipv4_mapped) {
+    return is_private_ipv4_octets({v6[12], v6[13], v6[14], v6[15]});
+  }
+  // IPv6 ULA: fc00::/7
+  if ((v6[0] & 0xFEu) == 0xFCu) {
+    return true;
+  }
+  // IPv6 link-local: fe80::/10
+  if (v6[0] == 0xFEu && (v6[1] & 0xC0u) == 0x80u) {
+    return true;
+  }
+  return false;
 }
 
 std::array<std::uint8_t, kServerHandshakeSigMessageBytes> server_handshake_sig_message(
@@ -896,6 +1121,13 @@ bool verify_master_lease(const MasterSignedLease& lease,
     error = "incomplete server lease payload";
     return false;
   }
+  if (const auto it = fields.find("host"); it != fields.end()) {
+    if (it->second.is_int) {
+      error = "invalid server lease host";
+      return false;
+    }
+    decoded.host = normalize_ip_address(it->second.str);
+  }
   const auto spk_bytes = core::crypto::base64url_decode(decoded.server_pub_key_b64);
   if (!spk_bytes || spk_bytes->size() != 32) {
     error = "invalid server public key in lease";
@@ -921,7 +1153,8 @@ bool verify_server_lease_frame(const ServerLeaseFrame& frame, std::uint64_t clie
                                std::uint64_t server_nonce, std::uint64_t cookie,
                                std::string_view remote_ip, std::uint16_t remote_port,
                                const std::vector<core::PinnedMasterKey>& master_keys,
-                               std::int64_t now_unix, DecodedServerLease& out, std::string& error) {
+                               std::int64_t now_unix, DecodedServerLease& out, std::string& error,
+                               std::string_view remote_host) {
   if (frame.echo != server_nonce) {
     error = "server lease nonce mismatch";
     return false;
@@ -930,10 +1163,16 @@ bool verify_server_lease_frame(const ServerLeaseFrame& frame, std::uint64_t clie
   if (!verify_master_lease(frame.lease, master_keys, now_unix, decoded, error)) {
     return false;
   }
-  if (normalize_ip_address(decoded.ip) != normalize_ip_address(remote_ip) ||
-      decoded.port != remote_port) {
-    error = "server lease address mismatch";
-    return false;
+  if (!is_private_lan_ip(remote_ip)) {
+    const bool ip_match = normalize_ip_address(decoded.ip) == normalize_ip_address(remote_ip);
+    const std::string norm_decoded_host = normalize_ip_address(decoded.host);
+    const std::string norm_remote_host = normalize_ip_address(remote_host);
+    const bool host_match = !norm_decoded_host.empty() && !norm_remote_host.empty() &&
+                            norm_decoded_host == norm_remote_host;
+    if (decoded.port != remote_port || (!ip_match && !host_match)) {
+      error = "server lease address mismatch";
+      return false;
+    }
   }
   const auto hs_msg = server_handshake_sig_message(client_nonce, server_nonce, cookie);
   if (!core::crypto::ed25519_verify(frame.server_sig, decoded.server_pub_key, hs_msg.data(),
@@ -1112,9 +1351,11 @@ std::string ClientHandshake::refusal_text() const {
 }
 
 void ClientHandshake::require_server_lease(std::string remote_ip, std::uint16_t remote_port,
-                                           std::vector<core::PinnedMasterKey> master_keys) {
+                                           std::vector<core::PinnedMasterKey> master_keys,
+                                           std::string remote_host) {
   require_lease_ = true;
   remote_ip_ = std::move(remote_ip);
+  remote_host_ = std::move(remote_host);
   remote_port_ = remote_port;
   master_keys_ = std::move(master_keys);
 }
@@ -1146,7 +1387,7 @@ bool ClientHandshake::try_complete_challenge_with_lease(std::vector<std::uint8_t
   std::string error;
   if (!verify_server_lease_frame(*pending_lease_, nonce_, pending_challenge_->server_nonce,
                                  pending_challenge_->cookie, remote_ip_, remote_port_, master_keys_,
-                                 now, decoded, error)) {
+                                 now, decoded, error, remote_host_)) {
     fail_missing_server_lease(kUnauthorizedServerText);
     return false;
   }

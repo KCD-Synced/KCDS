@@ -306,8 +306,9 @@ DWORD WINAPI network_worker(void*) {
 bool open_client(const std::string& address, const std::string& listing,
                  const std::string& password, bool kcd1) {
   std::string server_ip;
+  std::string server_host;
   std::uint16_t server_port = 0;
-  if (!resolve_server_address(address, server_ip, server_port)) {
+  if (!resolve_server_address(address, server_ip, server_port, &server_host)) {
     return false;
   }
   log("Game server %s:%u", server_ip.c_str(), unsigned(server_port));
@@ -322,7 +323,7 @@ bool open_client(const std::string& address, const std::string& listing,
   kcds::runtime::keybinds::set_server(
       listing.empty() ? server_ip + ":" + std::to_string(server_port) : listing);
   try {
-    auto created = std::make_unique<local::Client>(server_ip.c_str(), server_port);
+    auto created = std::make_unique<local::Client>(server_ip.c_str(), server_port, server_host);
     created->peer().set_combat_flush_clock([session = created.get()]() -> std::optional<double> {
       if (session->disconnected() || session->offline()) {
         return std::nullopt;

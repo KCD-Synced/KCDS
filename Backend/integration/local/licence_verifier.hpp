@@ -93,6 +93,10 @@ class LicenceVerifier {
     expected_port_ = port;
   }
 
+  void set_expected_public_port(std::uint16_t port) {
+    expected_public_port_ = port;
+  }
+
   void set_loopback_only(bool enabled) {
     loopback_only_ = enabled;
   }
@@ -497,7 +501,10 @@ class LicenceVerifier {
     if (!parse_addr_audience(server, addr_ip, addr_port)) {
       return false;
     }
-    if (expected_port_ != 0 && addr_port != expected_port_) {
+    const bool port_ok =
+        expected_port_ == 0 || addr_port == expected_port_ ||
+        (!loopback_only_ && expected_public_port_ != 0 && addr_port == expected_public_port_);
+    if (!port_ok) {
       return false;
     }
     if (loopback_only_) {
@@ -535,6 +542,7 @@ class LicenceVerifier {
   bool require_srv_ = false;
   std::string expected_listing_id_;
   std::uint16_t expected_port_ = 0;
+  std::uint16_t expected_public_port_ = 0;
   bool loopback_only_ = false;
   std::vector<std::string> expected_addresses_;
   std::unordered_map<std::string, std::int64_t> nonces_;

@@ -71,7 +71,7 @@ KCD2S_TEST(live_revocation, lease_client_signs_request_verifies_lease_and_evicts
   cfg.name = "Live Revocation Test";
   cfg.listed = false;
   cfg.max_players = 16;
-  cfg.version = "1.4.0";
+  cfg.version = "1.4.0.1";
   cfg.master_keys = keys;
   cfg.unix_clock = [kNow] { return kNow; };
   cfg.http_transport = [&](const char* method, const std::string& url,
@@ -285,4 +285,107 @@ KCD2S_TEST(live_revocation, host_revocation_cache_is_bounded_and_ttl_evicted) {
   // After TTL expires, stale entries are pruned when new revocations arrive.
   host.apply_revocations({RevocationItem{7, "player", "account", "steam:fresh"}}, 115.0);
   KCD2S_CHECK_EQ(host.revoked_cache_size(), std::size_t{1});
+}
+
+KCD2S_TEST(live_revocation, lease_client_public_address_signing_and_json_parity) {
+  const std::int64_t kNow = 1800000000;
+  crypto::Ed25519Seed master_seed{};
+  master_seed.fill(0x63);
+  crypto::Ed25519SecretKey master_sk{};
+  crypto::Ed25519PublicKey master_pk{};
+  crypto::ed25519_key_pair(master_sk, master_pk, master_seed);
+  const std::vector<kcd2s::core::PinnedMasterKey> keys = {{"k1", master_pk}};
+  const auto identity = master::ServerIdentity::generate();
+
+  // Direct signing message parity: empty public_address must match legacy exact string without
+  // trailing newline; non-empty appends "\n" + public_address.
+  const std::vector<std::string> comps = {"disk:b", "mid:a"};
+  const std::string legacy_msg =
+      master::server_lease_request_signing_message("spk123", 1700000000, "nonce1", 7777, comps);
+  KCD2S_CHECK_EQ(legacy_msg, std::string("kcds-lease-v2\nspk123\n1700000000\nnonce1\n7777\ndisk:b,"
+                                         "mid:a"));
+  const std::string pub_msg = master::server_lease_request_signing_message(
+      "spk123", 1700000000, "nonce1", 7777, comps, "my-realm.gl.at.ply.gg:12345");
+  KCD2S_CHECK_EQ(pub_msg, legacy_msg + "\nmy-realm.gl.at.ply.gg:12345");
+
+  auto run_case = [&](const std::string& configured_public_address,
+                      const std::string& expected_public_address) {
+    bool saw_public_field = false;
+    std::string observed_public_address;
+    bool sig_ok = false;
+
+    master::ServerLeaseConfig cfg;
+    cfg.master_url = "https://master.test";
+    cfg.server_token = "kcds_srv_pub_test";
+    cfg.identity = identity;
+    cfg.host_components = {"mid:a", "disk:b"};
+    cfg.port = 7777;
+    cfg.public_address = configured_public_address;
+    cfg.version = "1.4.0.1";
+    cfg.master_keys = keys;
+    cfg.unix_clock = [kNow] { return kNow; };
+    cfg.http_transport = [&](const char* method, const std::string& url,
+                             const std::string& body) -> master::LeaseHttpResponse {
+      if (std::string(method) != "POST" || url != "https://master.test/v1/server/lease") {
+        return {404, "{}", ""};
+      }
+      const auto parsed = kcd2s::sdk::json_to_value(body);
+      KCD2S_CHECK(parsed.ok);
+      const auto* pub_field = master::lease_detail::map_field(parsed.value, "publicAddress");
+      saw_public_field = (pub_field != nullptr);
+      if (pub_field && pub_field->tag() == kcd2s::sdk::Tag::Str) {
+        observed_public_address = pub_field->as_str();
+      }
+      const std::string spk = master::lease_detail::map_str(parsed.value, "serverPubKey");
+      const std::int64_t ts = master::lease_detail::map_int(parsed.value, "timestamp", 0);
+      const std::string req_nonce = master::lease_detail::map_str(parsed.value, "nonce");
+      const std::string sig_b64 = master::lease_detail::map_str(parsed.value, "sig");
+      const auto sig_bytes = crypto::base64url_decode(sig_b64);
+      if (sig_bytes && sig_bytes->size() == 64) {
+        crypto::Ed25519Signature sig{};
+        std::memcpy(sig.data(), sig_bytes->data(), 64);
+        const std::string expected_msg = master::server_lease_request_signing_message(
+            spk, ts, req_nonce, 7777, comps, expected_public_address);
+        sig_ok = crypto::ed25519_verify(sig, identity.public_key(),
+                                        reinterpret_cast<const std::uint8_t*>(expected_msg.data()),
+                                        expected_msg.size());
+      }
+      const std::string lease_ip =
+          expected_public_address.empty() ? "203.0.113.20" : "209.25.140.16";
+      const std::uint16_t lease_port = expected_public_address.empty() ? 7777 : 12345;
+      std::string payload = "{\"v\":2,\"kid\":\"k1\",\"sid\":\"srv-pub\",\"spk\":\"" + spk +
+                            "\",\"ip\":\"" + lease_ip + "\",\"port\":" + std::to_string(lease_port);
+      if (!expected_public_address.empty()) {
+        payload += ",\"host\":\"my-realm.gl.at.ply.gg\"";
+      }
+      payload += ",\"hh\":\"hhash\",\"iat\":" + std::to_string(kNow - 10) +
+                 ",\"exp\":" + std::to_string(kNow + 900) + "}";
+      const std::string payload_b64 = crypto::base64url_encode(payload);
+      const std::string to_sign = "kcds-srv-lease-v2\n" + payload_b64;
+      const auto msig = crypto::ed25519_sign(
+          master_sk, reinterpret_cast<const std::uint8_t*>(to_sign.data()), to_sign.size());
+      const std::string resp = "{\"lease\":{\"v\":2,\"kid\":\"k1\",\"payload\":\"" + payload_b64 +
+                               "\",\"sig\":\"" +
+                               crypto::base64url_encode(msig.data(), msig.size()) +
+                               "\"},\"revocationEpoch\":1,\"revocations\":[]}";
+      return {200, resp, ""};
+    };
+
+    master::ServerLeaseClient client(std::move(cfg));
+    std::string err;
+    KCD2S_CHECK(client.acquire_initial_lease(err));
+    KCD2S_CHECK(sig_ok);
+    KCD2S_CHECK_EQ(saw_public_field, !expected_public_address.empty());
+    KCD2S_CHECK_EQ(observed_public_address, expected_public_address);
+    const auto decoded = client.decoded_lease();
+    KCD2S_CHECK(decoded.has_value());
+    if (decoded) {
+      KCD2S_CHECK_EQ(decoded->host, expected_public_address.empty()
+                                        ? std::string()
+                                        : std::string("my-realm.gl.at.ply.gg"));
+    }
+  };
+
+  run_case("", "");
+  run_case("  my-realm.gl.at.ply.gg:12345  ", "my-realm.gl.at.ply.gg:12345");
 }

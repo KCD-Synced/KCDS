@@ -330,6 +330,9 @@ class Host {
   void set_expected_listing_id(std::string id) {
     licence_verifier_.set_expected_listing_id(std::move(id));
   }
+  void set_expected_public_port(std::uint16_t port) {
+    licence_verifier_.set_expected_public_port(port);
+  }
   void add_expected_licence_address(std::string_view ip) {
     licence_verifier_.add_expected_address(ip);
   }
@@ -7360,11 +7363,12 @@ class Host {
 };
 class Client {
  public:
-  Client(const char* ip, unsigned short port)
+  Client(const char* ip, unsigned short port, std::string remote_host = {})
       : schema_(player_schema()),
         socket_(address("0.0.0.0", 0)),
         remote_(address(ip, port)),
         remote_ip_(ip ? ip : ""),
+        remote_host_(std::move(remote_host)),
         remote_port_(port),
         link_(socket_, remote_),
         frames_(&link_, transport::kDefaultMtu, transport::FragmentFraming::Verbatim),
@@ -7377,7 +7381,8 @@ class Client {
     // Mutual handshake ServerLease verification is mandatory for every non-loopback peer;
     // bypassed ONLY when the remote socket address is strictly loopback (127.0.0.1 / ::1).
     if (!transport::is_strict_loopback_ip(remote_ip_)) {
-      handshake_.require_server_lease(remote_ip_, remote_port_, core::pinned_master_keys());
+      handshake_.require_server_lease(remote_ip_, remote_port_, core::pinned_master_keys(),
+                                      remote_host_);
     }
     pending_ = handshake_.start();
     // Kit tests only: KCDS_TEST_RECEIVE_DELAY_MS holds every datagram of the session this
@@ -7948,8 +7953,10 @@ class Client {
   // mutual lease verification over loopback sockets).
   void configure_server_lease_verification(std::string expected_ip, std::uint16_t expected_port,
                                            std::vector<core::PinnedMasterKey> master_keys,
-                                           std::function<std::int64_t()> clock = {}) {
-    handshake_.require_server_lease(std::move(expected_ip), expected_port, std::move(master_keys));
+                                           std::function<std::int64_t()> clock = {},
+                                           std::string expected_host = {}) {
+    handshake_.require_server_lease(std::move(expected_ip), expected_port, std::move(master_keys),
+                                    std::move(expected_host));
     if (clock) {
       handshake_.set_time_source(std::move(clock));
     }
@@ -8264,6 +8271,7 @@ class Client {
   UdpSocket socket_;
   sockaddr_in remote_;
   std::string remote_ip_;
+  std::string remote_host_;
   std::uint16_t remote_port_ = 0;
   QueueLink link_;
   // Datagrams above the safe UDP payload are split into verbatim fragments (protocol 2).

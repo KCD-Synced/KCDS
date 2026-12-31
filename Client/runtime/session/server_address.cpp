@@ -11,7 +11,8 @@ namespace kcds::game_client {
 
 // The game server address, "host:port": from the launcher (KCDS_SERVER_ADDRESS) or picked in the
 // in-game browser. A DNS name is resolved to its first IPv4 address. Winsock must be started.
-bool resolve_server_address(const std::string& text, std::string& ip, std::uint16_t& port) {
+bool resolve_server_address(const std::string& text, std::string& ip, std::uint16_t& port,
+                            std::string* dialed_host) {
   namespace server_address = kcds::launcher::server_address;
   std::string host;
   if (!server_address::parse(text, host, port)) {
@@ -36,6 +37,9 @@ bool resolve_server_address(const std::string& text, std::string& ip, std::uint1
     return false;
   }
   ip = numeric;
+  if (dialed_host) {
+    *dialed_host = std::move(host);
+  }
   return true;
 }
 void launcher_join_link(std::string& address, std::string& server) {

@@ -38,13 +38,16 @@ struct MasterSigner {
 
   transport::MasterSignedLease sign_lease(const std::string& server_id,
                                           const std::string& server_pub_b64, const std::string& ip,
-                                          std::uint16_t port, std::int64_t iat,
-                                          std::int64_t exp) const {
-    const std::string payload_json = "{\"v\":2,\"kid\":\"" + kid + "\",\"sid\":\"" + server_id +
-                                     "\",\"spk\":\"" + server_pub_b64 + "\",\"ip\":\"" + ip +
-                                     "\",\"port\":" + std::to_string(port) +
-                                     ",\"hh\":\"hosthash123\",\"iat\":" + std::to_string(iat) +
-                                     ",\"exp\":" + std::to_string(exp) + "}";
+                                          std::uint16_t port, std::int64_t iat, std::int64_t exp,
+                                          const std::string& host = "") const {
+    std::string payload_json = "{\"v\":2,\"kid\":\"" + kid + "\",\"sid\":\"" + server_id +
+                               "\",\"spk\":\"" + server_pub_b64 + "\",\"ip\":\"" + ip +
+                               "\",\"port\":" + std::to_string(port);
+    if (!host.empty()) {
+      payload_json += ",\"host\":\"" + host + "\"";
+    }
+    payload_json += ",\"hh\":\"hosthash123\",\"iat\":" + std::to_string(iat) +
+                    ",\"exp\":" + std::to_string(exp) + "}";
     transport::MasterSignedLease lease;
     lease.version = 2;
     lease.kid = kid;
@@ -132,6 +135,58 @@ KCD2S_TEST(server_lease_handshake, valid_mutual_handshake_passes_and_binds_licen
   KCD2S_CHECK_EQ(host.member_count(), std::size_t{1});
   KCD2S_CHECK_EQ(observed_spk, identity.public_key_b64url());
   KCD2S_CHECK_EQ(observed_sid, std::string("srv-eu-1"));
+}
+
+KCD2S_TEST(server_lease_handshake, lan_and_tunnel_dns_host_handshakes_pass_with_valid_lease) {
+  Winsock winsock;
+  const std::int64_t kNow = 1800000000;
+  const auto master = MasterSigner::make("k1", 0x29);
+  const std::vector<kcd2s::core::PinnedMasterKey> keys = {master.pinned()};
+
+  crypto::Ed25519Seed srv_seed{};
+  srv_seed.fill(0x5B);
+  const auto identity = master::ServerIdentity::from_seed(srv_seed);
+
+  Host host("127.0.0.1", 0);
+  const std::uint16_t local_port = host.port();
+  const std::uint16_t tunnel_port = 12345;
+  const auto lease =
+      master.sign_lease("srv-tunnel-1", identity.public_key_b64url(), "209.25.140.99", tunnel_port,
+                        kNow - 10, kNow + 900, "my-realm.gl.at.ply.gg");
+  host.set_server_identity(identity);
+  host.set_server_lease(lease, "srv-tunnel-1");
+  host.set_expected_public_port(tunnel_port);
+  host.enable_native_licence_verifier(keys, identity.public_key_b64url(), true);
+  host.set_licence_clock([kNow] { return kNow; });
+
+  // 1. LAN client dialing local RFC1918 IP:local_port succeeds against WAN/tunnel lease.
+  Client lan_client("127.0.0.1", local_port);
+  lan_client.configure_server_lease_verification("192.168.1.50", local_port, keys,
+                                                 [kNow] { return kNow; });
+  lan_client.set_licence_request_provider([&](const Client::LicenceRequest& req) {
+    const std::string pass = master.sign_join_pass(
+        2, "steam", "76561198000000051", "addr:192.168.1.50:" + std::to_string(local_port),
+        req.server_pub_key, transport::licence_binding(req.nonce), "nonce_lan_peer_0001", kNow - 5,
+        kNow + 180);
+    return Client::LicenceProof{pass, 120.0};
+  });
+  tick_both(host, lan_client, 0.3);
+  KCD2S_CHECK(lan_client.established());
+
+  // 2. Tunnel client dialing DNS host -> different edge IP:tunnel_port succeeds via host match.
+  Client tunnel_client("127.0.0.1", local_port);
+  tunnel_client.configure_server_lease_verification(
+      "209.25.140.16", tunnel_port, keys, [kNow] { return kNow; }, "my-realm.gl.at.ply.gg");
+  tunnel_client.set_licence_request_provider([&](const Client::LicenceRequest& req) {
+    const std::string pass = master.sign_join_pass(
+        2, "steam", "76561198000000052", "addr:209.25.140.16:" + std::to_string(tunnel_port),
+        req.server_pub_key, transport::licence_binding(req.nonce), "nonce_tun_peer_0001", kNow - 5,
+        kNow + 180);
+    return Client::LicenceProof{pass, 120.0};
+  });
+  tick_both(host, tunnel_client, 0.3);
+  KCD2S_CHECK(tunnel_client.established());
+  KCD2S_CHECK_EQ(host.member_count(), std::size_t{2});
 }
 
 KCD2S_TEST(server_lease_handshake, forged_expired_mismatched_and_wrong_key_leases_rejected) {

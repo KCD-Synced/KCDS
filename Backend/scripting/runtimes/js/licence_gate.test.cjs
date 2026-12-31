@@ -179,6 +179,22 @@ test('KCDS_SERVER_PUBLIC_ADDRESS: an IP, or a host name resolved and kept for te
     ).why,
     'wrongServer',
   );
+  // Tunnel/NAT with external port different from local UDP port (e.g. playit.gg).
+  const tunneled = unlistedGate(t, {
+    publicAddress: 'realm.gl.at.ply.gg:12345',
+    masterAddress: '',
+    lookup: async () => [{ address: '209.25.140.16', family: 4 }],
+  });
+  assert.equal(
+    (await tunneled.licence.check(tunneled.sign({ server: 'addr:209.25.140.16:12345' }), IDENTITY))
+      .allowed,
+    true,
+  );
+  assert.equal(
+    (await tunneled.licence.check(tunneled.sign({ server: 'addr:209.25.140.16:12346' }), IDENTITY))
+      .why,
+    'wrongServer',
+  );
 });
 
 test('network interfaces are read once for many joins and again after 30 seconds', async () => {

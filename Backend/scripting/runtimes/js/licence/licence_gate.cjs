@@ -159,6 +159,29 @@ function publicHost(text) {
   return value.replace(/:[0-9]{1,5}$/, '');
 }
 
+// The port of a "host:port" public address (1..65535), or 0 for none.
+function publicPort(text) {
+  if (typeof text !== 'string' || text.trim() === '' || text.length > 255) {
+    return 0;
+  }
+  const value = text.trim();
+  const bracketed = /^\[[^\]]+\]:([0-9]{1,5})$/.exec(value);
+  let digits = '';
+  if (bracketed) {
+    digits = bracketed[1];
+  } else if (!net.isIP(value)) {
+    const plain = /:([0-9]{1,5})$/.exec(value);
+    if (plain) {
+      digits = plain[1];
+    }
+  }
+  if (!digits) {
+    return 0;
+  }
+  const port = Number(digits);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 0;
+}
+
 function masterURL(value, allowLoopbackHTTP) {
   if (typeof value !== 'string' || value.length > 2048) {
     return null;
@@ -407,7 +430,8 @@ class LicenceGate {
       return true;
     }
     const audience = addressAudience(server);
-    if (!audience || !this.port || audience.port !== this.port) {
+    const pubPort = publicPort(this.publicAddress);
+    if (!audience || !this.port || (audience.port !== this.port && audience.port !== pubPort)) {
       return false;
     }
     return (await this.ownAddresses()).has(audience.address);

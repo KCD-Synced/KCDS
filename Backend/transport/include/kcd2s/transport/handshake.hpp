@@ -306,6 +306,7 @@ struct DecodedServerLease {
   std::string server_pub_key_b64;
   std::array<std::uint8_t, 32> server_pub_key{};
   std::string ip;
+  std::string host;
   std::uint16_t port = 0;
   std::string host_hash;
   std::int64_t iat = 0;
@@ -322,6 +323,9 @@ struct ServerLeaseFrame {
 std::string normalize_ip_address(std::string_view ip);
 // True ONLY for strict loopback ("127.0.0.1" or "::1", including "::ffff:127.0.0.1").
 bool is_strict_loopback_ip(std::string_view ip);
+// True for private LAN / CGNAT / link-local IPv4 & IPv6 addresses (RFC1918, RFC6598, RFC3927,
+// IPv6 ULA fc00::/7, IPv6 link-local fe80::/10, and IPv4-mapped IPv6 equivalents).
+bool is_private_lan_ip(std::string_view ip);
 
 // Exact 36-byte signing input: "kcds-srv-hs2" || clientNonce || serverNonce || cookie (LE).
 std::array<std::uint8_t, kServerHandshakeSigMessageBytes> server_handshake_sig_message(
@@ -341,13 +345,15 @@ bool verify_master_lease(const MasterSignedLease& lease,
                          const std::vector<core::PinnedMasterKey>& master_keys,
                          std::int64_t now_unix, DecodedServerLease& out, std::string& error);
 
-// Full mutual-handshake verification: Master signature, lease lifetime, normalized IP:port match,
-// and server Ed25519 signature over (clientNonce, serverNonce, cookie).
+// Full mutual-handshake verification: Master signature, lease lifetime, address/host+port match
+// (relaxed on private LAN peers after cryptographic verification), and server Ed25519 signature
+// over (clientNonce, serverNonce, cookie).
 bool verify_server_lease_frame(const ServerLeaseFrame& frame, std::uint64_t client_nonce,
                                std::uint64_t server_nonce, std::uint64_t cookie,
                                std::string_view remote_ip, std::uint16_t remote_port,
                                const std::vector<core::PinnedMasterKey>& master_keys,
-                               std::int64_t now_unix, DecodedServerLease& out, std::string& error);
+                               std::int64_t now_unix, DecodedServerLease& out, std::string& error,
+                               std::string_view remote_host = {});
 
 // Stateless keyed-cookie generator/verifier. Holds only the server secret.
 class CookieAuth {
@@ -481,7 +487,8 @@ class ClientHandshake {
   // Enforces mutual ServerLease verification before responding to CHALLENGE. Mandatory for all
   // non-loopback servers; bypassed only when the remote peer socket address is strictly loopback.
   void require_server_lease(std::string remote_ip, std::uint16_t remote_port,
-                            std::vector<core::PinnedMasterKey> master_keys);
+                            std::vector<core::PinnedMasterKey> master_keys,
+                            std::string remote_host = {});
   bool requires_server_lease() const {
     return require_lease_;
   }
@@ -516,6 +523,7 @@ class ClientHandshake {
   std::optional<WaitStatus> wait_;  // the last WAIT_STATUS of this attempt's response
   bool require_lease_ = false;
   std::string remote_ip_;
+  std::string remote_host_;
   std::uint16_t remote_port_ = 0;
   std::vector<core::PinnedMasterKey> master_keys_;
   std::function<std::int64_t()> time_source_;

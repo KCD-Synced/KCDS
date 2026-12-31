@@ -160,3 +160,37 @@ KCD2S_TEST(master_registration, an_unlisted_server_reports_its_player_count) {
   KCD2S_CHECK_EQ(unlisted_count_body("0123456789abcdef", -1, "1.0.7\"x"),
                  std::string("{\"id\":\"0123456789abcdef\",\"players\":0,\"version\":\"1.0.7\"}"));
 }
+
+KCD2S_TEST(master_registration, public_address_supports_tunnel_dns_for_listed_and_unlisted) {
+  auto lookup_map = [](const std::map<std::string, std::string>& env) {
+    return [&env](const char* name) -> std::optional<std::string> {
+      const auto found = env.find(name);
+      if (found == env.end()) {
+        return std::nullopt;
+      }
+      return found->second;
+    };
+  };
+
+  // Unlisted server still reads and validates KCDS_SERVER_PUBLIC_ADDRESS for ServerLease.
+  std::vector<std::string> problems;
+  std::uint16_t parsed_port = 0;
+  const std::map<std::string, std::string> tunnel_env = {
+      {"KCDS_SERVER_PUBLIC_ADDRESS", "  foo.gl.at.ply.gg:12345  "}};
+  const std::string addr =
+      kcd2s::local::master::read_public_address(lookup_map(tunnel_env), problems, &parsed_port);
+  KCD2S_CHECK_EQ(addr, std::string("foo.gl.at.ply.gg:12345"));
+  KCD2S_CHECK_EQ(parsed_port, std::uint16_t{12345});
+  KCD2S_CHECK(problems.empty());
+
+  // Listed heartbeat carries the exact trimmed tunnel DNS host:port.
+  const auto listed = read(tunnel_env, "0.0.0.0", problems);
+  KCD2S_CHECK(listed.enabled);
+  KCD2S_CHECK_EQ(listed.address, std::string("foo.gl.at.ply.gg:12345"));
+  KCD2S_CHECK(problems.empty());
+
+  // Invalid non-empty public address reports a problem and returns empty.
+  const std::map<std::string, std::string> bad_env = {{"KCDS_SERVER_PUBLIC_ADDRESS", "bad_addr"}};
+  KCD2S_CHECK(kcd2s::local::master::read_public_address(lookup_map(bad_env), problems).empty());
+  KCD2S_CHECK_EQ(problems.size(), std::size_t{1});
+}

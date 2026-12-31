@@ -206,6 +206,33 @@ inline std::vector<std::string> server_tags(const std::string& text,
   return tags;
 }
 
+// Reads and validates optional KCDS_SERVER_PUBLIC_ADDRESS ("host:port") for both listed
+// heartbeats and ServerLease requests (listed or unlisted). Returns empty string when unset or
+// whitespace-only; when non-empty and invalid, records a problem and returns empty string.
+template <class Lookup>
+std::string read_public_address(Lookup&& lookup, std::vector<std::string>& problems,
+                                std::uint16_t* parsed_port = nullptr) {
+  const auto raw = lookup("KCDS_SERVER_PUBLIC_ADDRESS");
+  if (!raw) {
+    return {};
+  }
+  const std::string value = detail::trimmed(*raw);
+  if (value.empty()) {
+    return {};
+  }
+  std::string host;
+  std::uint16_t public_port = 0;
+  if (!kcds::launcher::server_address::parse(value, host, public_port)) {
+    problems.push_back("Ignoring invalid KCDS_SERVER_PUBLIC_ADDRESS=" + value +
+                       " (host:port required)");
+    return {};
+  }
+  if (parsed_port) {
+    *parsed_port = public_port;
+  }
+  return value;
+}
+
 // Reads the registration settings through `lookup` for a server bound to bind_ip:port. Invalid
 // values turn registration off and add a message to `problems`.
 inline RegistrationSettings read_registration_settings(const SettingLookup& lookup,
@@ -292,16 +319,24 @@ inline RegistrationSettings read_registration_settings(const SettingLookup& look
     }
   }
 
-  if (const auto address = lookup("KCDS_SERVER_PUBLIC_ADDRESS")) {
-    std::string host;
-    std::uint16_t public_port = 0;
-    if (!kcds::launcher::server_address::parse(*address, host, public_port)) {
-      problems.push_back("Ignoring invalid KCDS_SERVER_PUBLIC_ADDRESS=" + *address +
-                         " (host:port required)");
-      settings.reason = "invalid KCDS_SERVER_PUBLIC_ADDRESS";
+  if (const auto raw_address = lookup("KCDS_SERVER_PUBLIC_ADDRESS")) {
+    const std::string trimmed = detail::trimmed(*raw_address);
+    if (!trimmed.empty()) {
+      std::string host;
+      std::uint16_t public_port = 0;
+      if (!kcds::launcher::server_address::parse(trimmed, host, public_port)) {
+        problems.push_back("Ignoring invalid KCDS_SERVER_PUBLIC_ADDRESS=" + trimmed +
+                           " (host:port required)");
+        settings.reason = "invalid KCDS_SERVER_PUBLIC_ADDRESS";
+        return settings;
+      }
+      settings.address = trimmed;
+    } else if (detail::loopback_host(bind_ip)) {
+      settings.reason = "bound to " + bind_ip + " without KCDS_SERVER_PUBLIC_ADDRESS";
       return settings;
+    } else {
+      settings.address = ":" + std::to_string(port);
     }
-    settings.address = *address;
   } else if (detail::loopback_host(bind_ip)) {
     settings.reason = "bound to " + bind_ip + " without KCDS_SERVER_PUBLIC_ADDRESS";
     return settings;

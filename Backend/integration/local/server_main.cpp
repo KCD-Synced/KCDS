@@ -154,7 +154,11 @@ int main(int argc, char** argv) {
     if (config_text) {
       std::vector<std::string> file_problems;
       const auto file = settings_file::read_server_file(
-          *config_text, [](const char* name) { return environment_value(name).has_value(); },
+          *config_text,
+          [](const char* name) {
+            const auto value = environment_value(name);
+            return value.has_value() && !value->empty();
+          },
           file_problems);
       for (const auto& problem : file_problems)
         std::cerr << problem << std::endl;
@@ -377,6 +381,21 @@ int main(int argc, char** argv) {
       lease_cfg.identity = identity;
       lease_cfg.host_components = kcd2s::local::master::collect_host_components();
       lease_cfg.port = host.port();
+      std::vector<std::string> public_address_problems;
+      std::uint16_t public_port = 0;
+      const std::string public_address = kcd2s::local::master::read_public_address(
+          environment_value, public_address_problems, &public_port);
+      if (registration.reason != "invalid KCDS_SERVER_PUBLIC_ADDRESS") {
+        for (const auto& problem : public_address_problems) {
+          std::cerr << problem << std::endl;
+        }
+      }
+      if (!public_address.empty()) {
+        lease_cfg.public_address = public_address;
+        if (public_port != 0) {
+          host.set_expected_public_port(public_port);
+        }
+      }
       lease_cfg.name = server_name;
       lease_cfg.listed = registration.enabled;
       lease_cfg.max_players = int(settings.max_peers);
