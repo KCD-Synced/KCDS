@@ -1815,6 +1815,9 @@ class ResourceHost {
           host.setModelCuts(this, before.last, left);
         }
       }
+      get modelShapes() {
+        return modelShapes.shapesOf(host.modelShapes.get(this) ?? []);
+      }
       // Reshapes the models on the body, over `duration` seconds, by the parts of a streamed file;
       // null takes the layer away.
       setModelShape(layer, options) {

@@ -130,4 +130,24 @@ function limitsOf(options) {
   return Object.freeze({ length: Math.floor(length * 1000 + 1e-6) / 1000 });
 }
 
-module.exports = { LIMITS, fieldOf, limitsOf, withLayer };
+// The layers as setModelShape takes them, each with its name, in their order: of two that place the
+// same model the last one does.
+function shapesOf(layers) {
+  return Array.from(layers.values(), (entry) => {
+    const [layer, duration, file, models, ...parts] = entry.split('|');
+    const shape = {
+      layer,
+      file,
+      parts: Object.fromEntries(
+        parts.map((part) => {
+          const [name, amount] = part.split('=');
+          return [name, Number(amount) / 1000];
+        }),
+      ),
+      duration: Number(duration) / 1000,
+    };
+    return models === '' ? shape : { ...shape, models: models.split(',') };
+  });
+}
+
+module.exports = { LIMITS, fieldOf, limitsOf, shapesOf, withLayer };

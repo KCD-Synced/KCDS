@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { fieldOf, limitsOf, withLayer } = require('./appearance/model_shapes.cjs');
+const { fieldOf, limitsOf, shapesOf, withLayer } = require('./appearance/model_shapes.cjs');
 
 const file = 'objects/kcds/bodies/smith.json';
 const none = new Map();
@@ -41,6 +41,25 @@ test('a layer is replaced and taken away without the others', () => {
   assert.equal(fieldOf(withLayer(none, 'a', { file })), `100;a|2000|${file}|`);
   // The layers given stay as they were.
   assert.equal(two.size, 2);
+});
+
+test('layers read back give the same layers in the same order', () => {
+  const coat = { file, parts: { wide: 0.5 }, models: ['a.skin', 'b.skin'], duration: 0.25 };
+  const layers = withLayer(withLayer(none, 'coat', coat), '2', { file });
+  const read = shapesOf(layers);
+  assert.deepEqual(read, [
+    { layer: 'coat', ...coat },
+    { layer: '2', file, parts: {}, duration: 2 },
+  ]);
+  let again = none;
+  for (const { layer, ...shape } of read) {
+    again = withLayer(again, layer, shape);
+  }
+  assert.equal(fieldOf(again), fieldOf(layers));
+  // What a script does to them changes nothing here.
+  read[0].parts.wide = 1;
+  assert.deepEqual(shapesOf(layers)[0].parts, coat.parts);
+  assert.deepEqual(shapesOf(none), []);
 });
 
 test('shapes no client could show are refused', () => {

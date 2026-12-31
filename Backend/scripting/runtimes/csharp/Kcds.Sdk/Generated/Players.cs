@@ -784,6 +784,17 @@ public partial class Player : Kcds.Players.Entity
     public void MendModels(object? model = null) => CallMember("mendModels", Sdk.Optional(model));
 
     /// <summary>
+    /// The layers that reshape the models on this player's body, in the order they were first set: each
+    /// `{ layer, file, parts, models?, duration }`, as setModelShape takes them, with where its parts
+    /// are to be, also while they still change. A part at 0 is left out. A script can keep them, in a
+    /// database or with the item they belong to, and set them again later. (Server only.)
+    /// </summary>
+    public JsValue ModelShapes
+    {
+        get => GetMember<JsValue>("modelShapes");
+    }
+
+    /// <summary>
     /// Reshapes the models on this player's body, smoothly over `duration` seconds: the body itself,
     /// its hair and what it wears, or only the models you name. Every game near shows it; one who comes
     /// while it changes sees the new shape at once. Pieces put on later take it too, and clothes stay
@@ -792,17 +803,18 @@ public partial class Player : Kcds.Players.Entity
     /// other layers stay, and `null` takes the layer away. A player has at most 8 layers, which last
     /// until they are taken away or the player leaves. What a layer does is described in a file your
     /// resource streams, as named parts: how far the trunk widens at every height, grids of moves in
-    /// the space around it, how far each limb widens along its length, and how much longer or shorter
-    /// its bones get (a tenth of their length at most in all layers together, unless setShapeLimits
-    /// says otherwise; parts that go further show only in part);
-    /// Client/runtime/appearance/shape/shape_file.hpp has the format. The joints and places in it are
-    /// those of one body, so men and women need a file each. Such a file can also hold the place of
-    /// every vertex of a worn model (`fitted`), for clothing fitted to a body by hand: the piece is
-    /// worn that way while the layer is there, at once, and grows and is cut like any other. Other bone
-    /// lengths change only what is seen: walking speed, collision, hits and animations two bodies share
-    /// stay those of the game's own body, so keep them small. A layer that takes another file goes
-    /// smoothly from one shape to the other. Clothes that are cut already are made anew for a layer
-    /// that brings another file. The whole body waits for them, so that clothes and body change
+    /// the space around it, how far each limb widens along its length, how much longer or shorter its
+    /// bones get (a tenth of their length at most in all layers together, unless setShapeLimits says
+    /// otherwise; parts that go further show only in part), and how joints that swing by themselves do
+    /// so (`swings`: how far, how firmly and how soon they rest, such as a woman's breasts in a loose
+    /// or a tight dress); Client/runtime/appearance/shape/shape_file.hpp has the format. The joints and
+    /// places in it are those of one body, so men and women need a file each. Such a file can also hold
+    /// the place of every vertex of a worn model (`fitted`), for clothing fitted to a body by hand: the
+    /// piece is worn that way while the layer is there, at once, and grows and is cut like any other.
+    /// Other bone lengths change only what is seen: walking speed, collision, hits and animations two
+    /// bodies share stay those of the game's own body, so keep them small. A layer that takes another
+    /// file goes smoothly from one shape to the other. Clothes that are cut already are made anew for a
+    /// layer that brings another file. The whole body waits for them, so that clothes and body change
     /// together, and also until blades that are on their way through the clothes have stopped. Set such
     /// a layer with all parts at 0 beforehand and its first change starts at once. A file that cannot
     /// be used is named in the client's log and changes nothing. A server that never calls this changes
