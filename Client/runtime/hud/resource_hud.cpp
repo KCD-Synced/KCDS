@@ -7,6 +7,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "../core/log.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "common_events.hpp"
+#include "held_clips.hpp"
 #include "knockout_clips.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 #include "parts_shown.hpp"
@@ -104,9 +106,9 @@ const std::set<std::string> kElements = {
 // The resources' HUD part for the speaker's name before the subtitles (hud/speaker_name.hpp).
 const std::string kSpeakerNamePart = "SpeakerName";
 
-// The game sets its clips' visibility itself, so a hidden clip is hidden again every frame. The
-// visibility it had before the first hide is kept and given back on release (engine thread).
-std::map<std::string, bool> shown_before;
+// The game sets its clips' visibility itself, so a hidden clip is hidden again every frame, and
+// gets back what the game wants for it on release (held_clips.hpp; engine thread).
+HeldClips held_clips;
 
 // The server's switch for the game's combat marker (CombatMarker.setEnabled): the
 // crossed swords under the compass are the HUD's Crime clip, hidden like a resource's hold until
@@ -329,29 +331,47 @@ void run(const Call& call) {
   }
 }
 
+// Whether the HUD's clip is visible now, nothing when the HUD does not tell.
+std::optional<bool> clip_visible(const std::string& element) {
+  const sdk::Value clip = hud_request("elementGetClip", {{"clip", sdk::Value(element)}});
+  const sdk::Value* visible = kcd2s::integration::script_field(clip, "visible");
+  if (!visible || visible->tag() != sdk::Tag::Bool) {
+    return std::nullopt;
+  }
+  return visible->as_bool();
+}
+
+void set_clip_visible(const std::string& element, bool visible) {
+  hud_request("elementSetClip", {{"clip", sdk::Value(element)}, {"visible", sdk::Value(visible)}});
+}
+
 // Gives the held clips the visibility they are held at again (false hidden, true drawn) and the
-// released ones the visibility they had.
-void keep_clips(const std::map<std::string, bool>& held, const std::set<std::string>& release) {
+// released ones the visibility the game wants for them. `waking`: the player woke from a
+// knock-out, which the clips of the fight before it do not outlast.
+void keep_clips(const std::map<std::string, bool>& held, const std::set<std::string>& release,
+                bool waking) {
   for (const std::string& element : release) {
-    auto it = shown_before.find(element);
-    if (it == shown_before.end() || held.count(element)) {
+    if (held.count(element) || !held_clips.holds(element)) {
       continue;
     }
-    hud_request("elementSetClip",
-                {{"clip", sdk::Value(element)}, {"visible", sdk::Value(it->second)}});
-    shown_before.erase(it);
+    bool visible = held_clips.release(element, clip_visible(element)).value_or(false);
+    if (waking && visible && !visible_on_waking(element, visible)) {
+      visible = false;
+      game_client::log("HUD woke from the knock-out: %s given back hidden, the fight is over",
+                       element.c_str());
+    }
+    set_clip_visible(element, visible);
   }
   for (const auto& [element, visible_now] : held) {
-    if (!shown_before.count(element)) {
-      const sdk::Value clip = hud_request("elementGetClip", {{"clip", sdk::Value(element)}});
-      const sdk::Value* visible = kcd2s::integration::script_field(clip, "visible");
-      if (!visible || visible->tag() != sdk::Tag::Bool) {
-        continue;
-      }
-      shown_before[element] = visible->as_bool();
+    const std::optional<bool> seen = clip_visible(element);
+    if (!seen) {
+      continue;
     }
-    hud_request("elementSetClip",
-                {{"clip", sdk::Value(element)}, {"visible", sdk::Value(visible_now)}});
+    held_clips.hold(element, *seen, visible_now);
+    if (waking && !visible_on_waking(element, true)) {
+      held_clips.settle(element, false);
+    }
+    set_clip_visible(element, visible_now);
   }
 }
 
@@ -682,7 +702,7 @@ void frame(bool in_world) {
     calls.swap(queued);
     if (!in_world) {
       // Outside a world the calls are dropped; screen effects wait for a world.
-      shown_before.clear();
+      held_clips.clear();
       held_before.clear();
       return;
     }
@@ -738,16 +758,7 @@ void frame(bool in_world) {
   for (const auto& [element, visible] : held) {
     held_before.insert(element);
   }
-  if (waking) {
-    for (auto& [element, visible] : shown_before) {
-      if (visible && !visible_on_waking(element, visible)) {
-        visible = false;
-        game_client::log("HUD woke from the knock-out: %s given back hidden, the fight is over",
-                         element.c_str());
-      }
-    }
-  }
-  keep_clips(held, release);
+  keep_clips(held, release, waking);
   set_screen(screen);
   look_parts(true);
 }
