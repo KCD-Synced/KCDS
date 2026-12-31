@@ -16,6 +16,7 @@
 #include "../winter/snow_stage.hpp"
 #include "../world/world_clock.hpp"
 #include "../world/world_weather.hpp"
+#include "connection_start.hpp"
 #include "inventory_use.hpp"
 #include "item_names.hpp"
 #include "item_overrides.hpp"
@@ -75,7 +76,9 @@ void redress_local_body() {
 // their game holds goes to the server, then every stock the server sends is shown and reported.
 void tick_inventory(void* local_actor) {
   namespace integration = kcd2s::integration;
+  static ConnectionStart connection_start;
   static bool census_sent = false;
+  bool new_connection = false;
   // Item types a resource registered come before the items and names that use them.
   std::vector<integration::ItemTypes> types;
   std::vector<integration::ItemNames> names;
@@ -89,6 +92,16 @@ void tick_inventory(void* local_actor) {
     names = client->peer().take_item_names();
     overrides = client->peer().take_item_overrides();
     limit_notices = client->peer().take_item_limit_notices();
+    new_connection = connection_start.begin(network_client_generation);
+  }
+  // What the last connection showed went with its world; the server waits for a new census.
+  if (new_connection) {
+    kcds::runtime::inventory::reset();
+    kcds::runtime::inventory::reset_uses();
+    kcds::runtime::inventory::reset_item_overrides();
+    kcds::runtime::stash::reset();
+    kcds::runtime::riding::saddlebags::reset();
+    census_sent = false;
   }
   // Shown as the game's own notification or its line in the middle of the screen, as a resource's
   // Hud.showNotification and Hud.showBanner are.
@@ -123,14 +136,6 @@ void tick_inventory(void* local_actor) {
   kcds::runtime::inventory::keep_item_overrides(soul, log);
   kcds::runtime::inventory::tick_max_column(log);
   if (!multiplayer_world.load() || !local_actor) {
-    if (census_sent) {
-      kcds::runtime::inventory::reset();
-      kcds::runtime::inventory::reset_uses();
-      kcds::runtime::inventory::reset_item_overrides();
-      kcds::runtime::stash::reset();
-      kcds::runtime::riding::saddlebags::reset();
-    }
-    census_sent = false;
     return;
   }
   std::optional<integration::InventoryShow> stock;
@@ -152,10 +157,11 @@ void tick_inventory(void* local_actor) {
   // The quickslots last reported, and last read; none until a stock is shown on this connection.
   static std::optional<integration::InventoryQuickslots> reported_quickslots;
   static std::optional<integration::InventoryQuickslots> seen_quickslots;
-  if (!census_sent) {
+  if (new_connection) {
+    shown_revision = 0;
     reported_quickslots.reset();
     seen_quickslots.reset();
-    // A new connection: what the last one did not deliver is gone with its epoch.
+    // What the last connection did not deliver is gone with its epoch.
     batches = ChangeBatches{};
   }
   // Quickslots a resource restored and the frames since their stock was shown: the
@@ -172,7 +178,7 @@ void tick_inventory(void* local_actor) {
   // slot, and a resource's check saw the row of the weapon not yet worn.
   static std::optional<std::uint64_t> shown_after_quickslots;
   static bool holding_for_quickslots = false;
-  if (!census_sent) {
+  if (new_connection) {
     quickslots_to_restore.reset();
     shown_after_quickslots.reset();
     holding_for_quickslots = false;

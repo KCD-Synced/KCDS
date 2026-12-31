@@ -27,6 +27,9 @@ if(KCD2S_BUILD_TESTS)
     SOURCES stash/tests/lock_view_test.cpp)
   kcd2s_add_test(NAME runtime.campaign_script_blocks TARGET test_runtime_campaign_script_blocks
     SOURCES campaign/tests/script_blocks_test.cpp)
+  kcd2s_add_test(NAME runtime.inventory_connection_start
+    TARGET test_runtime_inventory_connection_start
+    SOURCES inventory/tests/connection_start_test.cpp)
   kcd2s_add_test(NAME runtime.kettles TARGET test_runtime_kettles
     SOURCES inventory/tests/kettles_test.cpp inventory/kettles.cpp)
   kcd2s_add_test(NAME runtime.worn_item_aging TARGET test_runtime_worn_item_aging
