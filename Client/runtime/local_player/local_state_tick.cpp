@@ -29,6 +29,7 @@
 #include "../appearance/first_person_head.hpp"
 #include "../appearance/grime.hpp"
 #include "../appearance/outfit.hpp"
+#include "../appearance/worn_bags.hpp"
 #include "../body_state/body_state_tick.hpp"
 #include "../book/resource_book.hpp"
 #include "../branding/runtime_branding.hpp"
@@ -397,6 +398,8 @@ void send_local_state(const Frame& frame, bool& sent) {
   // Whether the helmet's visor is down (Player.visorDown).
   input.emplace_back(local::VisorClosed,
                      kcds::runtime::appearance::outfit::visor_closed(local_actor));
+  // The pouch and the bag on its clothes, shown by what it carries.
+  input.emplace_back(local::WornBags, kcds::runtime::appearance::worn_bags::capture(local_actor));
   // Whether one of the game's screens is open: the game takes the world's characters away
   // meanwhile, so the server gives the NPCs and animals this game simulates to another player.
   input.emplace_back(local::InGameScreen, game_menu_open());
