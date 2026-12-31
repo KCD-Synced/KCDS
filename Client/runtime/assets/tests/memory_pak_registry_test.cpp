@@ -205,3 +205,52 @@ KCD2S_TEST(memory_pak_registry, replacing_a_studio_path_during_an_open_keeps_the
   KCD2S_CHECK(second && second != first && second->data[0] == 2);
   KCD2S_CHECK_EQ(registry.stats().blocks, std::size_t{2});
 }
+
+// An archive of the game's takes a reference to its bytes and gives it back when it is closed.
+void hold(Block* block) {
+  block->references = block->references + 1;
+}
+
+bool let_go(Block* block) {
+  block->references = block->references - 1;
+  return true;
+}
+
+KCD2S_TEST(memory_pak_registry, a_closed_pack_gives_its_bytes_back) {
+  MemoryPakRegistry registry({3});
+  const auto name = registry.provide_virtual("pack", {1, 2, 3});
+  KCD2S_CHECK(!registry.close_virtual(name, [] { return true; }));
+  Block* block = mount(registry, name);
+  hold(block);
+  KCD2S_CHECK(!registry.close_virtual(name, [] { return false; }));
+  // The game knows no pack by this name and says it is closed.
+  KCD2S_CHECK(!registry.close_virtual(name, [] { return true; }));
+  KCD2S_CHECK(registry.owns(block) && !registry.can_unload());
+  KCD2S_CHECK(registry.close_virtual(name, [&] { return let_go(block); }));
+  KCD2S_CHECK(!registry.owns(block) && registry.can_unload());
+  KCD2S_CHECK_EQ(registry.stats().bytes, std::size_t{0});
+  KCD2S_CHECK(!registry.provide_virtual("pack", {4, 5, 6}).empty());
+}
+
+KCD2S_TEST(memory_pak_registry, a_closed_pack_keeps_bytes_the_game_or_another_pack_still_uses) {
+  MemoryPakRegistry registry({});
+  const auto held = registry.provide_virtual("held", {1});
+  Block* block = mount(registry, held);
+  hold(block);
+  hold(block);
+  KCD2S_CHECK(registry.close_virtual(held, [&] { return let_go(block); }));
+  KCD2S_CHECK(registry.owns(block) && !registry.can_unload());
+  let_go(block);
+  KCD2S_CHECK(registry.can_unload() && !registry.owns(block));
+
+  const auto first = registry.provide_virtual("first", {2});
+  const auto second = registry.provide_virtual("second", {2});
+  Block* shared = mount(registry, first);
+  KCD2S_CHECK(mount(registry, second) == shared);
+  hold(shared);
+  hold(shared);
+  KCD2S_CHECK(registry.close_virtual(first, [&] { return let_go(shared); }));
+  KCD2S_CHECK(registry.owns(shared));
+  KCD2S_CHECK(registry.close_virtual(second, [&] { return let_go(shared); }));
+  KCD2S_CHECK(!registry.owns(shared));
+}

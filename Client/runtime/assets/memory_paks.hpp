@@ -60,4 +60,8 @@ std::string provide_virtual(const std::string& key, std::vector<std::uint8_t> by
 // failed virtual opens. It is safe to call this after either kind of failure.
 void discard_virtual(const std::string& name);
 
+// Has `close` close the opened pack of that name in CryPak, and frees its bytes. False when the
+// game kept the pack.
+bool close_virtual(const std::string& name, const std::function<bool()>& close);
+
 }  // namespace kcds::runtime::assets::memory_paks

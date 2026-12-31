@@ -98,6 +98,34 @@ class MemoryPakRegistry {
     return true;
   }
 
+  // Closes a mounted virtual pack: `close` has the game close its archive. The game also says yes
+  // for a pack it does not find, so only a reference it gives back counts. The bytes are freed with
+  // the last one. False when the game kept the pack.
+  template <typename Close>
+  bool close_virtual(const std::string& name, Close&& close) {
+    std::unique_lock lock(mutex_);
+    const std::string wanted = normalize(name);
+    const auto found = names_.find(wanted);
+    if (closed_ || found == names_.end() || !found->second.is_virtual || !found->second.mounted ||
+        found->second.opening) {
+      return false;
+    }
+    Backing& backing = *found->second.backing;
+    const std::int32_t held = backing.block.references;
+    lock.unlock();
+    const bool gone = close();
+    lock.lock();
+    const auto current = names_.find(wanted);
+    if (!gone || current == names_.end() || backing.block.references >= held) {
+      return false;
+    }
+    names_.erase(current);
+    --backing.names;
+    backing.closed = !backing.names;
+    reclaim_closed();
+    return true;
+  }
+
   // A missing name falls through to the game's public open. Keep a separate reference while
   // inside CryPak, which may call owns() or open another pack on this thread.
   template <typename Open>
@@ -127,7 +155,7 @@ class MemoryPakRegistry {
       has_live_blocks_ = true;
     }
     // A Studio path can be replaced during the open. A virtual name lasts until its last
-    // failed attempt, or forever once any attempt succeeds.
+    // failed attempt, or until close_virtual once any attempt succeeds.
     const auto current = names_.find(name);
     if (current != names_.end() && current->second.number == generation) {
       Mount& mount = current->second;
@@ -144,8 +172,9 @@ class MemoryPakRegistry {
 
   // A swap request can still be refused by the loader. Leave the registry open until it
   // actually asks the payload to stop.
-  bool can_unload() const {
+  bool can_unload() {
     std::lock_guard lock(mutex_);
+    reclaim_closed();
     return !opening_ && !has_live_blocks_;
   }
 
@@ -153,6 +182,7 @@ class MemoryPakRegistry {
   // payload's vtable even after the loader pauses its hooks.
   bool prepare_unload() {
     std::lock_guard lock(mutex_);
+    reclaim_closed();
     if (opening_ || has_live_blocks_) {
       return false;
     }
@@ -168,6 +198,8 @@ class MemoryPakRegistry {
     std::size_t names = 0;
     std::size_t opening = 0;
     bool live = false;
+    // The game closed its last pack, though it can still hold references.
+    bool closed = false;
 
     Backing(Bytes&& data, std::uint64_t digest, void* const* vtable)
         : bytes(std::move(data)), hash(digest) {
@@ -232,6 +264,7 @@ class MemoryPakRegistry {
     if (closed_ || next_ == UINT64_MAX) {
       return {};
     }
+    reclaim_closed();
     std::string name = is_virtual ? kPrefix + std::to_string(next_) + "\\" + key + ".pak" : key;
     std::replace(name.begin(), name.end(), '/', '\\');
     const std::string normalized = normalize(name);
@@ -266,6 +299,7 @@ class MemoryPakRegistry {
     if (!is_virtual) {
       suffix_lengths_.insert(normalized.size());
     }
+    backing->closed = false;
     names_.insert_or_assign(normalized, Mount{backing, next_++, is_virtual});
     ++backing->names;
     if (old) {
@@ -273,6 +307,24 @@ class MemoryPakRegistry {
       reclaim_unused(*old);
     }
     return name;
+  }
+
+  // Frees what the game has given back since its pack was closed.
+  void reclaim_closed() {
+    has_live_blocks_ = false;
+    for (auto it = contents_.begin(); it != contents_.end();) {
+      Backing& backing = it->second;
+      const bool returned = backing.closed && !backing.names && !backing.opening &&
+                            backing.block.references == Block::kInitialReferences;
+      has_live_blocks_ = has_live_blocks_ || (backing.live && !returned);
+      if (returned) {
+        bytes_ -= backing.bytes.size();
+        blocks_.erase(&backing.block);
+        it = contents_.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
 
   void reclaim_unused(Backing& backing) {

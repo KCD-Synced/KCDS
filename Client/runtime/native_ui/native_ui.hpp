@@ -146,9 +146,14 @@ bool mount_table_patch(const std::string& path, const std::string& text);
 // Engine thread: files put in the game's file system below a top folder ("objects/"), each
 // entry a path under it and its bytes, in a stored pack of their own (from memory when KCDS's
 // memory paks are in: assets/memory_paks.hpp). `key` names the pack; a new key for every new set,
-// as the game keeps a mounted pack open. True when the pack was mounted.
+// as the game keeps a mounted pack open. True when the pack was mounted; `pack` gets its name.
 bool mount_files(const std::string& key, const std::string& folder,
-                 const std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& entries);
+                 const std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& entries,
+                 std::string* pack = nullptr);
+
+// Engine thread: closes a pack mount_files named, and frees it. Only once the game has read the
+// files: it waits up to two seconds for a pack that is being read. False when the game kept it.
+bool unmount_files(const std::string& pack);
 
 // Engine thread: an item icon the server sent (a recipe's own), a .dds the game
 // shows as the icon of that name (Libs/UI/Textures/Icons/Items/<name>_icon.dds), fitted onto the

@@ -179,6 +179,10 @@ void discard_virtual(const std::string& name) {
   registry.discard_virtual(name);
 }
 
+bool close_virtual(const std::string& name, const std::function<bool()>& close) {
+  return registry.close_virtual(name, close);
+}
+
 bool provide(const std::string& path_end, std::vector<std::uint8_t> bytes) {
   const auto size = bytes.size();
   if (!registry.provide(path_end, std::move(bytes))) {

@@ -1,19 +1,9 @@
 #include "stored_zip.hpp"
 
+#include "zip_read.hpp"
+
 namespace kcds::runtime::files {
 namespace {
-
-std::uint32_t crc32_of(const std::vector<std::uint8_t>& bytes) {
-  std::uint32_t crc = 0xFFFFFFFFu;
-  for (std::uint8_t byte : bytes) {
-    crc ^= byte;
-    for (int bit = 0; bit < 8; ++bit) {
-      const std::uint32_t mask = 0u - (crc & 1u);
-      crc = (crc >> 1) ^ (0xEDB88320u & mask);
-    }
-  }
-  return ~crc;
-}
 
 void put16(std::vector<std::uint8_t>& out, std::uint32_t value) {
   out.push_back(static_cast<std::uint8_t>(value));
@@ -30,7 +20,7 @@ void put32(std::vector<std::uint8_t>& out, std::uint32_t value) {
 // A zip archive with one stored (uncompressed) entry.
 std::vector<std::uint8_t> stored_zip(const std::string& entry,
                                      const std::vector<std::uint8_t>& data) {
-  const std::uint32_t crc = crc32_of(data);
+  const std::uint32_t crc = zip_crc32(data.data(), data.size());
   const auto size = static_cast<std::uint32_t>(data.size());
   const auto name_size = static_cast<std::uint32_t>(entry.size());
   constexpr std::uint32_t kDosDate = 0x21;  // 1980-01-01
@@ -88,7 +78,7 @@ std::vector<std::uint8_t> stored_zip_entries(
   std::vector<std::uint32_t> crcs;
   for (const auto& [name, data] : entries) {
     offsets.push_back(static_cast<std::uint32_t>(out.size()));
-    crcs.push_back(crc32_of(data));
+    crcs.push_back(zip_crc32(data.data(), data.size()));
     put32(out, 0x04034B50u);
     put16(out, 20);
     put16(out, 0);

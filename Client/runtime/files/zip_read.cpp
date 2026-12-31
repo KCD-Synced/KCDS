@@ -301,20 +301,37 @@ std::optional<std::vector<std::uint8_t>> inflate(const std::uint8_t* data, std::
 }
 
 std::uint32_t zip_crc32(const std::uint8_t* data, std::size_t length) {
-  static const std::array<std::uint32_t, 256> table = [] {
-    std::array<std::uint32_t, 256> values{};
+  // The table of single bytes, and those of a byte with one to seven more behind it: eight bytes
+  // are taken in one step.
+  static const std::array<std::array<std::uint32_t, 256>, 8> tables = [] {
+    std::array<std::array<std::uint32_t, 256>, 8> values{};
     for (std::uint32_t index = 0; index < 256; ++index) {
       std::uint32_t value = index;
       for (int bit = 0; bit < 8; ++bit) {
         value = (value & 1u) ? (value >> 1) ^ 0xEDB88320u : value >> 1;
       }
-      values[index] = value;
+      values[0][index] = value;
+    }
+    for (std::size_t behind = 1; behind < values.size(); ++behind) {
+      for (std::size_t index = 0; index < 256; ++index) {
+        const std::uint32_t before = values[behind - 1][index];
+        values[behind][index] = values[0][before & 0xFFu] ^ (before >> 8);
+      }
     }
     return values;
   }();
   std::uint32_t crc = 0xFFFFFFFFu;
-  for (std::size_t index = 0; index < length; ++index) {
-    crc = table[(crc ^ data[index]) & 0xFFu] ^ (crc >> 8);
+  std::size_t at = 0;
+  for (; length - at >= tables.size(); at += tables.size()) {
+    std::uint32_t next = 0;
+    for (std::size_t byte = 0; byte < tables.size(); ++byte) {
+      const std::uint32_t mixed = byte < 4 ? (crc >> (8 * byte)) & 0xFFu : 0u;
+      next ^= tables[tables.size() - 1 - byte][data[at + byte] ^ mixed];
+    }
+    crc = next;
+  }
+  for (; at < length; ++at) {
+    crc = tables[0][(crc ^ data[at]) & 0xFFu] ^ (crc >> 8);
   }
   return ~crc;
 }

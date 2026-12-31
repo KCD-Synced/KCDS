@@ -1482,6 +1482,7 @@ std::shared_ptr<const std::vector<std::uint8_t>> shipped_file(const std::string&
 // "%USER%/cache/..." the same way) at Libs/UI/Textures/Books/Unique/ as a lookup sees it
 // (lookup_root), where the entry is <name>_ui.dds (book_picture_name).
 constexpr std::size_t kPakOpenPack = 48;
+constexpr std::size_t kPakClosePack = 64;
 constexpr unsigned kOpenPackFlags = 268502020;  // as OpenCachePak passes them
 constexpr const char* kTextureRoot = "Libs/UI/Textures/Books/Unique/";
 // An item type's own icon: the inventory loads
@@ -2475,7 +2476,8 @@ void show_screens_after_picture() {
 }
 
 bool mount_files(const std::string& key, const std::string& folder,
-                 const std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& entries) {
+                 const std::vector<std::pair<std::string, std::vector<std::uint8_t>>>& entries,
+                 std::string* pack) {
   void* pak = natives.pak ? *natives.pak : nullptr;
   if (!pak || entries.empty()) {
     return false;
@@ -2486,7 +2488,23 @@ bool mount_files(const std::string& key, const std::string& folder,
     }
   }
   const std::string binding = lookup_root(pak, folder);
-  return mount_pack(pak, binding, key, stored_zip_entries(entries));
+  return mount_pack(pak, binding, key, stored_zip_entries(entries), pack);
+}
+
+bool unmount_files(const std::string& pack) {
+  void* pak = natives.pak ? *natives.pak : nullptr;
+  if (!pak || pack.empty()) {
+    return false;
+  }
+  using ClosePack = bool(__fastcall*)(void* pak, const char* name, unsigned flags);
+  // Without flags, as in lookup_root: with those it was opened with the name stays without the game
+  // data folder and no pack is found, which counts as closed too.
+  const auto close = [&] { return slot<ClosePack>(pak, kPakClosePack)(pak, pack.c_str(), 0); };
+  if (assets::memory_paks::available()) {
+    return assets::memory_paks::close_virtual(pack, close);
+  }
+  // The file mount_pack wrote for it. Windows keeps it while the game still has it open.
+  return close() && DeleteFileA(pack.c_str());
 }
 
 bool mount_table_patch(const std::string& path, const std::string& text) {
