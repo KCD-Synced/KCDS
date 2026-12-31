@@ -43,6 +43,7 @@
 #include "../doors/doors_tick.hpp"
 #include "../graves/graves_tick.hpp"
 #include "../smart_objects/smart_objects_tick.hpp"
+#include "../appearance/cut/landed_pieces.hpp"
 #include "../ground/ground_tick.hpp"
 #include "../architect/level_doors.hpp"
 #include "../architect/level_sounds.hpp"
@@ -90,6 +91,7 @@
 #include "../movement/movement_mode_tick.hpp"
 #include "../npcs/npc_suppression.hpp"
 #include "../world/random_events.hpp"
+#include "../appearance/game_skins.hpp"
 #include "../appearance/player_skeleton.hpp"
 #include "../npcs/reactions/dress_cover.hpp"
 #include "../npcs/stuck_teleport.hpp"
@@ -248,6 +250,8 @@ void frame() {
   engine_stage = "voice";
   kcds::runtime::voice::frame();
   kcds::runtime::voice::settings_page::frame();
+  engine_stage = "model files";
+  kcds::runtime::appearance::game_skins::free_released();
   // The server browser picks the server first; the engine thread waits without blocking.
   if (!client_ready.load()) {
     kcds::runtime::branding::watermark::set_in_world(false);
@@ -658,6 +662,7 @@ void frame() {
     return;
   engine_stage = "world features";
   tick_ground_items(entities);
+  tell_landed_pieces();
   tick_body_containers(frame);
   tick_shots(entity_system);
   tick_pickpocket_orders(entity_system);

@@ -46,6 +46,8 @@ struct Chain {
 };
 
 struct Goal {
+  // The joint that goes there instead of the chain's grip, one that hangs from the hand.
+  int grip = -1;
   float position[3] = {};
   bool has_rotation = false;
   float rotation[4] = {0.0f, 0.0f, 0.0f, 1.0f};
@@ -74,6 +76,42 @@ inline QuatT compose(const QuatT& parent, const QuatT& child) {
   out.t[1] = moved[1] + parent.t[1];
   out.t[2] = moved[2] + parent.t[2];
   return out;
+}
+
+// `child` on the axes of `parent`, both on the same axes: compose undone.
+inline QuatT relative_to(const QuatT& parent, const QuatT& child) {
+  const QuatT back{{-parent.q[0], -parent.q[1], -parent.q[2], parent.q[3]}, {}};
+  QuatT away = child;
+  arm_ik::subtract(child.t, parent.t, away.t);
+  return compose(back, away);
+}
+
+// Brings a goal given on the axes of `frame` to those the frame itself is on.
+inline void measure_from(const QuatT& frame, Goal& goal) {
+  const auto bring = [&frame](float point[3]) {
+    const QuatT on_frame{{0.0f, 0.0f, 0.0f, 1.0f}, {point[0], point[1], point[2]}};
+    const QuatT brought = compose(frame, on_frame);
+    std::copy(brought.t, brought.t + 3, point);
+  };
+  bring(goal.position);
+  bring(goal.pole);
+  multiply(frame.q, goal.rotation, goal.rotation);
+}
+
+// The way from one goal to another, `share` of it done; both on the same axes. A turn or a pole
+// only one of them has is taken as `to` has it.
+inline Goal between(const Goal& from, const Goal& to, float share) {
+  Goal goal = to;
+  for (int axis = 0; axis < 3; ++axis) {
+    goal.position[axis] = from.position[axis] + (to.position[axis] - from.position[axis]) * share;
+    if (from.has_pole && to.has_pole) {
+      goal.pole[axis] = from.pole[axis] + (to.pole[axis] - from.pole[axis]) * share;
+    }
+  }
+  if (from.has_rotation && to.has_rotation) {
+    arm_ik::blend(from.rotation, to.rotation, share, goal.rotation);
+  }
+  return goal;
 }
 
 // The chain of an arm by its forearm, hand and grip joints: the upper arm is the forearm's parent,
@@ -168,7 +206,8 @@ inline bool solve(Pose& pose, const Chain& chain, const Goal& goal) {
   float hand_turn[4];
   std::copy(turn_source, turn_source + 4, hand_turn);
   float grip_offset[3];
-  arm_ik::subtract(abs[chain.grip].t, abs[chain.hand].t, grip_offset);
+  const int grip = goal.grip >= 0 ? goal.grip : chain.grip;
+  arm_ik::subtract(abs[grip].t, abs[chain.hand].t, grip_offset);
   const float* h = abs[chain.hand].q;
   const float hand_inverse[4] = {-h[0], -h[1], -h[2], h[3]};
   float grip_in_hand[3];

@@ -984,15 +984,22 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/cut/cut_mesh.cpp
                                            appearance/cut/cut_opening.cpp
                                            appearance/cut/fallen_piece.cpp
+                                           appearance/cut/loose_pieces.cpp
                                            appearance/cut/prepared_cut.cpp
                                            appearance/cut/skin_rewrite.cpp
                                            appearance/cut/uncovered.cpp
+                                           appearance/cut/cut_setting.cpp
+                                           appearance/cut/worn_cut.cpp
                                            appearance/cut/worn_skin.cpp
                                            appearance/game_skins.cpp
+                                           appearance/inventory_figure.cpp
                                            appearance/shape/shape_file.cpp
+                                           appearance/shape/shape_files.cpp
                                            appearance/shape/shape_layers.cpp
                                            appearance/shape/hung_things.cpp
                                            appearance/shape/over_body.cpp
+                                           appearance/shape/shaped_skin.cpp
+                                           appearance/shape/worn_shape.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
                                            appearance/refit/women_pieces.cpp)

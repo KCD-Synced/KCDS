@@ -13,12 +13,16 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../core/natives.hpp"
 #include "hand_ik.hpp"
+#include "../props/prop_entity.hpp"
 #include "kcd2s/integration/hand_targets.hpp"
 #include "upper_body.hpp"
 
 namespace kcds::runtime::animation::hand_targets {
 namespace {
+
+using game_client::slot;
 
 namespace integration = kcd2s::integration;
 
@@ -45,19 +49,16 @@ constexpr std::size_t kPoseAbsoluteOffset = 8;
 constexpr double kLongestStep = 0.25;
 
 // Each arm's joints: the forearm (its parent, the upper arm, turns too), the hand and the hand's
-// slot, the point held items attach at (the grip the target names).
+// slot, the point held items attach at (the grip the target names). Without an animation that holds
+// an item the slot is not in the hand; a bare hand goes there with the root of its middle finger.
 struct ArmNames {
   const char* fore;
   const char* hand;
   const char* grip;
+  const char* finger;
 };
-constexpr ArmNames kArms[2] = {{"RightForeArm", "RightHand", "RightHandSlot"},
-                               {"LeftForeArm", "LeftHand", "LeftHandSlot"}};
-
-template <class Fn>
-Fn slot(void* object, std::size_t index) {
-  return reinterpret_cast<Fn>((*reinterpret_cast<void***>(object))[index]);
-}
+constexpr ArmNames kArms[2] = {{"RightForeArm", "RightHand", "RightHandSlot", "RightHandMiddle1"},
+                               {"LeftForeArm", "LeftHand", "LeftHandSlot", "LeftHandMiddle1"}};
 
 template <class T>
 T read(const void* base, std::size_t offset) {
@@ -68,6 +69,10 @@ T read(const void* base, std::size_t offset) {
 struct HandGoal {
   bool active = false;
   std::string joint;
+  bool bare = false;
+  // Counts the targets it moves over to from another one, and how far on the way it is.
+  std::uint32_t move = 0;
+  float share = 1.0f;
   hand_ik::Goal goal;
 };
 
@@ -126,6 +131,19 @@ class HandModifier {
           goal.pole[axis] += at[axis];
         }
       }
+      if (goals[arm].bare) {
+        goal.grip = joint_id(skeleton, kArms[arm].finger);
+      }
+      Way& way = ways_[arm];
+      if (way.move != goals[arm].move) {
+        way.move = goals[arm].move;
+        // A body that was given another character has none.
+        way.from = way.last.value_or(goal);
+      }
+      if (goals[arm].share < 1.0f) {
+        goal = hand_ik::between(way.from, goal, goals[arm].share);
+      }
+      way.last = goal;
       solved = hand_ik::solve(pose, chains_[arm], goal) || solved;
     }
     return solved;
@@ -188,8 +206,16 @@ class HandModifier {
     return known;
   }
 
+  // Where a hand was drawn last and where it set out from to its newest target.
+  struct Way {
+    std::uint32_t move = 0;
+    hand_ik::Goal from;
+    std::optional<hand_ik::Goal> last;
+  };
+
   std::mutex mutex_;
   std::array<HandGoal, 2> goals_{};
+  std::array<Way, 2> ways_{};
   const void* skeleton_ = nullptr;
   bool known_ = false;
   std::vector<std::uint16_t> parents_;
@@ -202,6 +228,11 @@ struct Hand {
   std::optional<integration::HandTarget> target;
   float blend = 0.0f;
   float weight = 0.0f;
+  // For a target on a cut: where the blades were last, on the body's axes.
+  std::optional<hand_ik::QuatT> blades;
+  // It moves over from another target; see HandGoal.
+  std::uint32_t move = 0;
+  float share = 1.0f;
 };
 
 struct Body {
@@ -245,6 +276,19 @@ void on_pass(void* character, void* animation) {
   slot<Push>(animation, kPushStageModifierSlot)(animation, kDrawnPoseStage, copy, kModifierName);
 }
 
+// Where the blades the hand follows are, on the body's axes. False while there are none; the hand
+// is then let go from where they were.
+bool find_blades(void* entity, Hand& hand, const BladesOf& blades_of) {
+  const integration::FollowedCut& followed = *hand.target->followed;
+  const std::optional<hand_ik::QuatT> blades = blades_of(followed.player, followed.cut);
+  if (blades) {
+    hand_ik::QuatT body;
+    props::entity::world_pose(entity, body.t, body.q);
+    hand.blades = hand_ik::relative_to(body, *blades);
+  }
+  return blades.has_value();
+}
+
 void forget(void* entity) {
   const auto found = bodies.find(entity);
   if (found == bodies.end()) {
@@ -262,7 +306,8 @@ void install(Logger logger) {
   upper_body::add_pass_listener(&on_pass);
 }
 
-void keep(void* entity, const std::string& field, bool first_person, double now) {
+void keep(void* entity, const std::string& field, bool first_person, double now,
+          const BladesOf& blades_of) {
   if (!entity) {
     return;
   }
@@ -286,6 +331,12 @@ void keep(void* entity, const std::string& field, bool first_person, double now)
       const auto target = std::find_if(targets.begin(), targets.end(),
                                        [arm](const auto& one) { return one.right == (arm == 0); });
       if (target != targets.end()) {
+        if (hand.target && hand.target->followed != target->followed) {
+          // To the blades and from them it goes in one movement.
+          hand.blades.reset();
+          ++hand.move;
+          hand.share = 0.0f;
+        }
         hand.target = *target;
         hand.blend = target->blend;
       } else if (hand.target) {
@@ -306,19 +357,30 @@ void keep(void* entity, const std::string& field, bool first_person, double now)
     if (!hand.target) {
       continue;
     }
-    const float wanted = hand.target->weight;
+    const bool there = !hand.target->followed || find_blades(entity, hand, blades_of);
+    const float wanted = there ? hand.target->weight : 0.0f;
     const float change = hand.blend > 0.0f ? float(step / hand.blend) : 1.0f;
     if (hand.weight < wanted) {
       hand.weight = std::min(wanted, hand.weight + change);
     } else {
       hand.weight = std::max(wanted, hand.weight - change);
     }
-    if (!(hand.weight > 0.0f) && !(wanted > 0.0f)) {
+    if (!(hand.weight > 0.0f) && !(hand.target->weight > 0.0f)) {
       hand.target.reset();
+      hand.blades.reset();
       continue;
     }
+    any = true;
+    if (hand.target->followed && !hand.blades) {
+      hand.weight = 0.0f;
+      continue;
+    }
+    hand.share = std::min(1.0f, hand.share + change);
     const integration::HandTarget& target = *hand.target;
     HandGoal& goal = goals[arm];
+    goal.move = hand.move;
+    goal.share = hand.share;
+    goal.bare = target.bare;
     goal.active = true;
     goal.joint = target.joint;
     const auto& position = first_person && target.first_person_position
@@ -337,16 +399,23 @@ void keep(void* entity, const std::string& field, bool first_person, double now)
       std::copy(target.pole->begin(), target.pole->end(), goal.goal.pole);
     }
     goal.goal.weight = hand.weight;
-    any = true;
+    if (target.followed) {
+      hand_ik::measure_from(*hand.blades, goal.goal);
+    }
   }
   if (!any) {
     forget(entity);
     return;
   }
-  body.modifier->set(goals);
   void* character = character_of(entity);
+  const bool another = character != body.character;
+  if (another) {
+    // A job may still pose the last one with the modifier that knows its skeleton.
+    body.modifier = std::make_shared<HandModifier>();
+  }
+  body.modifier->set(goals);
   std::lock_guard<std::mutex> lock(pushed_mutex);
-  if (character != body.character) {
+  if (another) {
     pushed.erase(body.character);
     body.character = character;
   }

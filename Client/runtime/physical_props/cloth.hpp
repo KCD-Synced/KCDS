@@ -15,8 +15,11 @@
 // Engine thread.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <vector>
+
+#include "cloth_points.hpp"
 
 namespace kcds::runtime::physical_props::cloth {
 
@@ -55,8 +58,41 @@ void tick();
 // Forgets the cloth made on `entity` (any, when null) before that entity goes.
 void forget(void* entity);
 
+// Makes the entity's mesh cloth that falls on its own, past every character: `vertices` and
+// `indices` as for make(). let_go() starts it.
+// False when the game made no soft body; the entity then has none.
+//   pe_params_softbody (type 17): + 4 thickness, + 20 friction, + 28 air resistance, + 72 what it
+//   meets (0x100 the ground, 1, 2 and 4 the world's things, 8 characters), + 80 and + 84 how it
+//   resists bending and shearing. The game leaves friction, air resistance and these two at
+//   nothing. pe_simulation_params (type 10): + 12 the energy below which the body sleeps, + 16
+//   damping.
+bool drape(void* entity, const std::vector<float>& vertices,
+           const std::vector<std::uint16_t>& indices, float mass);
+
+// Every frame until it says true: a cloth simulates only what hangs together with a vertex once
+// attached (see make), so `holds` are attached where they are and let go again.
+bool let_go(void* entity, const std::vector<int>& holds);
+
+// Every frame while something holds a draped cloth: its `vertices` are attached at `place` in the
+// world, wherever that has moved to.
+void hold(void* entity, const std::vector<int>& vertices, const std::array<float, 3>& place);
+
+// Whether a draped cloth lies against characters, or passes through them as it does at first.
+void meet_characters(void* entity, bool meet);
+
+// How strongly a draped cloth's movement is damped: at `share` 0 as while it hangs or falls, at 1
+// so that it sinks together where it landed without trembling.
+void settle(void* entity, float share);
+
 // Keeps the cloth's physics on: the game turns an entity's physics off a moment after it is made
 // (its simulation class -1); EnablePhysics (the physics proxy's slot 24) turns it on again.
 void keep_on(void* entity);
+
+// As keep_on, and also while nobody looks at the cloth: the game leaves out of the simulation what
+// the camera does not see, so a cloth that falls behind the player's back would stay in the air.
+void keep_moving(void* entity);
+
+// The cloth's points that are simulated, in the world; none when it has no soft body.
+ClothPoints points_of(void* entity);
 
 }  // namespace kcds::runtime::physical_props::cloth

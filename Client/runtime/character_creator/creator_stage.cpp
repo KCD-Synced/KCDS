@@ -957,4 +957,10 @@ bool active() {
   return lifecycle.active();
 }
 
+void* player_figure() {
+  void* menu = lifecycle.active() ? nullptr : apse();
+  void* figure = menu && !menu_closed(menu) ? figure_actor(menu) : nullptr;
+  return figure ? read<void*>(figure, kActorEntity) : nullptr;
+}
+
 }  // namespace kcds::runtime::character_creator

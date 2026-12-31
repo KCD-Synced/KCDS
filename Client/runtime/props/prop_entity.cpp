@@ -79,6 +79,9 @@ constexpr std::size_t kLoadGeometry = 108;
 constexpr std::size_t kLoadCharacter = 109;
 constexpr std::size_t kGetStatObj = 103;
 constexpr std::size_t kStatObjFilePath = 41;
+constexpr std::size_t kGetRenderMesh = 10;
+constexpr std::size_t kStatObjStreamable = 8;
+constexpr std::size_t kStartStreaming = 1;
 constexpr std::size_t kGetMaterial = 85;
 constexpr std::size_t kMaterialName = 8;
 constexpr int kMeshSlot = 0;
@@ -332,6 +335,26 @@ void draw_with_material(void* entity, const std::string& material) {
   if (entity && !material.empty()) {
     set_material(entity, material.c_str());
   }
+}
+
+void draw_with(void* entity, void* material) {
+  if (entity && material) {
+    slot<SetMaterial>(entity, kSetMaterial)(entity, material);
+  }
+}
+
+bool load_mesh_now(void* entity) {
+  using GetStatObj = void*(__fastcall*)(void* entity, int slot);
+  void* model = entity ? slot<GetStatObj>(entity, kGetStatObj)(entity, kMeshSlot) : nullptr;
+  if (!model) {
+    return false;
+  }
+  if (!slot<Get>(model, kGetRenderMesh)(model)) {
+    void* streamed = static_cast<std::uint8_t*>(model) + kStatObjStreamable;
+    using StartStreaming = void(__fastcall*)(void* streamed, bool finish_now, void** stream);
+    slot<StartStreaming>(streamed, kStartStreaming)(streamed, true, nullptr);
+  }
+  return slot<Get>(model, kGetRenderMesh)(model) != nullptr;
 }
 
 void* load_material(const std::string& material) {

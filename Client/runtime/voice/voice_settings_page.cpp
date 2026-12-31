@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "../appearance/cut/cut_quality.hpp"
 #include "../camera/camera_setting.hpp"
 #include "../native_ui/native_ui.hpp"
 #include "../web/web_audio.hpp"
@@ -19,6 +20,7 @@ namespace kcds::runtime::voice::settings_page {
 namespace {
 
 namespace sdk = kcd2s::sdk;
+namespace cut = kcds::runtime::appearance::cut;
 namespace camera = kcds::runtime::camera;
 
 using SoundPage = std::int64_t(__fastcall*)(void* settings, void* page);
@@ -54,6 +56,7 @@ constexpr const char* kCameraWheel = "KcdsCameraWheel";
 constexpr const char* kCameraDistance = "KcdsCameraDistance";
 // The web views' sound (web/web_audio.hpp), on the same page.
 constexpr const char* kBrowserVolume = "KcdsBrowserVolume";
+constexpr const char* kModelCuts = "KcdsModelCuts";
 
 // Voice activation's threshold (how sure it must be that this is speech) runs from 0.9 (the
 // slider's left, hardest to open) to 0.3 (its right, opens easily).
@@ -170,6 +173,11 @@ void add_rows() {
   add_heading("kcds_browser", "Browser");
   add_slider(kBrowserVolume, "Browser volume", kcds::runtime::web::audio::setting(), 0.0f, 1.0f,
              "How loud web pages play: screens in the world and the servers' pages.");
+  add_heading("kcds_effects", "Effects");
+  add_choice(kModelCuts, "Model cuts", {"Auto", "High", "Medium", "Low"},
+             int(cut::chosen_quality()),
+             "Lower settings animate fewer cuts and keep fewer fallen pieces. Auto follows the "
+             "game's graphics settings.");
   if (log_line) {
     log_line("VOICE settings rows added to the KCDS page (%zu inputs, %zu outputs)",
              shown_inputs.size(), shown_outputs.size());
@@ -229,7 +237,12 @@ std::int64_t __fastcall hooked_choice_event(void* settings, void* id, unsigned c
   const std::string name = id_text(id);
   Settings values = kcds::runtime::voice::settings();
   bool ours = true;
-  if (name == kMode) {
+  if (name == kModelCuts) {
+    if (choice <= unsigned(cut::Quality::Low)) {
+      cut::choose_quality(cut::Quality(choice));
+    }
+    ours = false;
+  } else if (name == kMode) {
     values.voice_activation = choice == 1;
   } else if (name == kInput) {
     values.input_device = device_of(shown_inputs, choice);

@@ -11,8 +11,13 @@
 // Engine thread, except the modifier, which runs in the game's animation jobs.
 #pragma once
 
+#include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "hand_ik.hpp"
 
 namespace kcds::runtime::animation::hand_targets {
 
@@ -21,9 +26,15 @@ using Logger = void (*)(const char* format, ...);
 // Listens to the characters' animation pass.
 void install(Logger logger);
 
+// Where the blades of a player's cut are in the world now, none while no blades are seen here.
+using BladesOf =
+    std::function<std::optional<hand_ik::QuatT>(std::uint32_t player, std::uint32_t cut)>;
+
 // Every frame for a player's body (its engine entity): the player's field ("" for no targets),
-// and whether this is the local player's body seen in first person.
-void keep(void* entity, const std::string& field, bool first_person, double now);
+// and whether this is the local player's body seen in first person. A hand that follows a cut
+// waits for its blades and then goes to them.
+void keep(void* entity, const std::string& field, bool first_person, double now,
+          const BladesOf& blades_of);
 
 // Every frame after keep: bodies not kept this frame let go of their targets at once.
 void keep_only(const std::vector<void*>& entities);

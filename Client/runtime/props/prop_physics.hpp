@@ -11,6 +11,11 @@
 //   pe_status        awake (7): lag + 4, the result is whether the body moves; dynamics (8): its
 //                    velocity at + 12, its mass at + 76
 //
+//   pe_params        collision class (26): what the body is + 4 and what it ignores + 8, bits added
+//                    after its own are masked with + 16 and + 20. Two bodies pass through each
+//                    other when one is what the other ignores. A character is 4, its jointed
+//                    body 8.
+//
 // Engine thread.
 #pragma once
 
@@ -30,6 +35,10 @@ bool push(void* body, const std::array<float, 3>& impulse, const std::array<floa
 bool set_velocity(void* body, const std::array<float, 3>& velocity,
                   const std::array<float, 3>& spin);
 
+// Lets the body pass through every character, or meet them again; it always meets the world and
+// other things.
+bool pass_characters(void* body, bool pass = true);
+
 // Wakes the body where it lies, or puts it to sleep where it is.
 bool set_awake(void* body, bool awake);
 
@@ -45,5 +54,9 @@ bool has_parts(void* body);
 
 // The body's velocity in m/s; false (and none) when it has none.
 bool velocity(void* body, std::array<float, 3>& out);
+
+// The middle of the ground the body's box covers in the world; false when the body gives none. A
+// soft body's box does not follow it.
+bool lies_at(void* body, std::array<float, 3>& out);
 
 }  // namespace kcds::runtime::props::physics

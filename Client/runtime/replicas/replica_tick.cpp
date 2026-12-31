@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string_view>
 
@@ -29,6 +30,9 @@
 #include "../body_state/body_readings.hpp"
 #include "../appearance/disguise.hpp"
 #include "../appearance/grime.hpp"
+#include "../appearance/cut/worn_cut.hpp"
+#include "../appearance/inventory_figure.hpp"
+#include "../appearance/shape/worn_shape.hpp"
 #include "../appearance/head_pieces.hpp"
 #include "../appearance/outfit.hpp"
 #include "../appearance/visibility.hpp"
@@ -67,6 +71,7 @@
 #include "../riding/lead_rope.hpp"
 #include "../riding/native_horses.hpp"
 #include "../appearance/brand.hpp"
+#include "../character_creator/creator_stage.hpp"
 #include "../characters/rested_updates.hpp"
 #include "../nameplates/nameplates.hpp"
 #include "../npcs/native_npcs.hpp"
@@ -348,6 +353,60 @@ void keep_head_pieces(const MirrorEntities& entities, core::EntityId own, void* 
   kcds::runtime::appearance::head_pieces::keep_only(shown);
 }
 
+// The cuts in the clothes the players wear (Player.cutModel, appearance/cut/worn_cut.hpp) and
+// the shapes of the models on them (Player.setModelShape, appearance/shape/worn_shape.hpp): every
+// frame, on the local body and its figure in the inventory, and on every replica.
+void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId own,
+                                void* local_entity, void* entity_system) {
+  const double now = local::clock_seconds();
+  const auto player_type = core::type_id("NetworkPlayer");
+  struct Wearer {
+    core::EntityId id;
+    const std::vector<kcd2s::replication::FieldValue>* fields;
+    void* body;
+    float distance;
+  };
+  std::vector<Wearer> wearers;
+  for (const auto& [id, latest] : entities) {
+    if (latest.type != player_type || latest.fields.size() <= local::ModelShapes) {
+      continue;
+    }
+    void* body = local_entity;
+    if (id != own) {
+      const auto remote = remotes.find(id);
+      body =
+          remote == remotes.end() ? nullptr : get_entity(entity_system, remote->second.engine_id);
+    }
+    float distance = id == own ? 0.0f : std::numeric_limits<float>::max();
+    if (id != own && body) {
+      float place[3];
+      float turn[4];
+      kcds::runtime::props::entity::world_pose(body, place, turn);
+      distance = replica_camera_distance_sq(place);
+    }
+    wearers.push_back({id, &latest.fields, body, distance});
+  }
+  // A few models are made at a time: in a crowd the nearest players look right first.
+  std::sort(wearers.begin(), wearers.end(),
+            [](const Wearer& a, const Wearer& b) { return a.distance < b.distance; });
+  std::vector<std::uint32_t> shown;
+  for (const Wearer& wearer : wearers) {
+    const auto player = std::uint32_t(wearer.id);
+    const auto& cuts = std::get<std::string>((*wearer.fields)[local::ModelCuts]);
+    const auto& shape = std::get<std::string>((*wearer.fields)[local::ModelShapes]);
+    const auto& steps = std::get<std::string>((*wearer.fields)[local::ModelCutSteps]);
+    kcds::runtime::appearance::cut::show(player, wearer.body, local_entity, {cuts, steps}, now);
+    kcds::runtime::appearance::shape::show(player, wearer.body, shape,
+                                           kcds::runtime::appearance::cut::shown_cuts(player), now);
+    shown.push_back(player);
+  }
+  std::sort(shown.begin(), shown.end());
+  kcds::runtime::appearance::inventory_figure::show(
+      kcds::runtime::character_creator::player_figure(), local_entity, std::uint32_t(own));
+  kcds::runtime::appearance::cut::keep_only(shown, now);
+  kcds::runtime::appearance::shape::keep_only(shown, now);
+}
+
 // The players' held hands (Player.setHandTarget): on the local body and on every replica
 // (animation/hand_targets.hpp); the local body in first person takes the first-person targets.
 void keep_hand_targets(const MirrorEntities& entities, core::EntityId own, void* local_entity,
@@ -355,6 +414,18 @@ void keep_hand_targets(const MirrorEntities& entities, core::EntityId own, void*
   const double now = local::clock_seconds();
   const auto player_type = core::type_id("NetworkPlayer");
   const bool first_person = !kcds::runtime::camera::third_person::in_third_person();
+  const auto blades_of =
+      [now](std::uint32_t player,
+            std::uint32_t cut) -> std::optional<kcds::runtime::animation::hand_ik::QuatT> {
+    const auto blades = kcds::runtime::appearance::cut::blades_of(player, cut, now);
+    if (!blades) {
+      return std::nullopt;
+    }
+    kcds::runtime::animation::hand_ik::QuatT frame;
+    std::copy(blades->turn.begin(), blades->turn.end(), frame.q);
+    std::copy(blades->place.begin(), blades->place.end(), frame.t);
+    return frame;
+  };
   std::vector<void*> kept;
   for (const auto& [id, latest] : entities) {
     if (latest.type != player_type || latest.fields.size() <= local::HandTargets) {
@@ -370,7 +441,8 @@ void keep_hand_targets(const MirrorEntities& entities, core::EntityId own, void*
       continue;
     }
     const auto& field = std::get<std::string>(latest.fields[local::HandTargets]);
-    kcds::runtime::animation::hand_targets::keep(body, field, id == own && first_person, now);
+    kcds::runtime::animation::hand_targets::keep(body, field, id == own && first_person, now,
+                                                 blades_of);
     kept.push_back(body);
   }
   kcds::runtime::animation::hand_targets::keep_only(kept);
@@ -1835,6 +1907,8 @@ void tick_replicas(const Frame& frame, bool& finished) {
     keep_physical_props(entities, own, local_combat_actor.load());
     engine_stage = "head pieces";
     keep_head_pieces(entities, own, local_combat_actor.load());
+    engine_stage = "model cuts";
+    keep_model_cuts_and_shapes(entities, own, local_entity, entity_system);
     engine_stage = "hand targets";
     keep_hand_targets(entities, own, local_entity, entity_system);
     engine_stage = "lead ropes";

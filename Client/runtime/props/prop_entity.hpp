@@ -144,6 +144,15 @@ bool show_mesh(void* entity, const std::string& model, int mesh_slot = 0);
 // LoadMaterial, the entity's slot 84 SetMaterial); its physics stays as it was built.
 void draw_with_material(void* entity, const std::string& material);
 
+// The same with a material at hand; the entity takes a reference to it.
+void draw_with(void* entity, void* material);
+
+// Has the entity's model (slot 0) read at once, right after it was loaded, so it is drawn in this
+// frame: the game leaves a model's mesh to its streaming, which takes three frames. Its
+// IStreamable (CStatObj + 8) StartStreaming (slot 1: finish now, no stream) waits for the mesh;
+// GetRenderMesh (CStatObj slot 10) gives it. False when it is not there yet.
+bool load_mesh_now(void* entity);
+
 // The game's material by its path (the material manager's LoadMaterial, as the level's
 // objects name theirs, "objects/.../water_tub_empty"), or null when the game has none of that
 // name.

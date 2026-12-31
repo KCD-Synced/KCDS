@@ -9,6 +9,9 @@
 #include "../animation/no_gravity.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/hand_targets.hpp"
+#include "../appearance/cut/worn_cut.hpp"
+#include "../appearance/inventory_figure.hpp"
+#include "../appearance/shape/worn_shape.hpp"
 #include "../animation/pointing.hpp"
 #include "../appearance/components.hpp"
 #include "../appearance/disguise.hpp"
@@ -131,6 +134,9 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::animation::no_gravity::reset();
   kcds::runtime::animation::pointing::reset();
   kcds::runtime::animation::hand_targets::reset();
+  kcds::runtime::appearance::inventory_figure::reset();
+  kcds::runtime::appearance::cut::reset();
+  kcds::runtime::appearance::shape::reset();
   kcds::runtime::camera::free_look::reset();
   local_skeleton.store(nullptr);
   owner_overlay_membership.reset();

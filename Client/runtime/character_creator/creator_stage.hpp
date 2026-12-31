@@ -137,6 +137,10 @@ void reset();
 // Engine thread: whether the stage is open (its own camera films the body).
 bool active();
 
+// Engine thread: the entity of the figure of the player in the open pause screen (the inventory's),
+// or null. Null too while a creator has it, which dresses it in looks of its own.
+void* player_figure();
+
 // Network thread: sends the stage's changes to the runtime of session.
 void pump(const void* session, const RuntimeSender& send);
 
