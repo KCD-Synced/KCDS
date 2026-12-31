@@ -31,6 +31,7 @@
 
 #include "../animation/animation_props.hpp"
 #include "../appearance/female_skeleton.hpp"
+#include "../appearance/game_skins.hpp"
 #include "../appearance/refit/women_pieces.hpp"
 #include "../kcd1/kcd1_map.hpp"
 #include "../maps/custom_maps.hpp"
@@ -493,6 +494,8 @@ void mount_branding_pak(void* mod_manager, const char* const* game_folder) {
       kcds::runtime::appearance::female_skeleton::lent_cues());
   // Men's pieces fitted to a woman's body read the game's skins and mount their own packs.
   kcds::runtime::appearance::refit::pieces::set_pak(pak, *game_folder);
+  // Clothes cut while they are worn and bodies that grow are read from the game's skins too.
+  kcds::runtime::appearance::game_skins::set_pak(pak);
   // World Architect's custom maps (maps/custom_maps.hpp): listed as levels, read from the KCDS
   // folder.
   kcds::runtime::maps::custom::mount(pak, *game_folder, log_line);

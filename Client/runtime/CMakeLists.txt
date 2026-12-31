@@ -58,6 +58,8 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
             appearance/refit/body_fit.cpp)
+  kcd2s_add_test(NAME runtime.mounted_packs TARGET test_runtime_mounted_packs
+    SOURCES appearance/tests/mounted_packs_test.cpp)
   kcd2s_add_test(NAME runtime.cut TARGET test_runtime_cut
     SOURCES appearance/cut/tests/cut_test.cpp appearance/cut/tests/cut_blades_test.cpp appearance/cut/cut_mesh.cpp
             appearance/cut/cut_opening.cpp
@@ -975,6 +977,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/visibility.cpp appearance/worn_only.cpp
                                            appearance/skin_binding.cpp
                                            appearance/skin_binding_install.cpp
+                                           appearance/skin_buffers.cpp
                                            appearance/head_pieces.cpp
                                            appearance/cut/blade_path.cpp
                                            appearance/cut/cloth_mesh.cpp
@@ -984,6 +987,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/cut/prepared_cut.cpp
                                            appearance/cut/skin_rewrite.cpp
                                            appearance/cut/uncovered.cpp
+                                           appearance/cut/worn_skin.cpp
+                                           appearance/game_skins.cpp
                                            appearance/shape/shape_file.cpp
                                            appearance/shape/shape_layers.cpp
                                            appearance/shape/hung_things.cpp
