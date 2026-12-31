@@ -52,6 +52,12 @@ KCD2S_TEST(shape_layers, layers_that_are_alike_are_one) {
   KCD2S_CHECK(is_shape_name(shape_name(one, "wide")) && !is_shape_name("#kcds_cut_1"));
   KCD2S_CHECK(layers_for({one, other, body}, "objects/a.skin").size() == 2);
   KCD2S_CHECK(layers_id({one, body}, "hair.skin") == layers_id({body, other}, "hair.skin"));
+  // Nor does one that only tells how joints swing.
+  auto swings = std::make_shared<ShapeFile>();
+  swings->parts.emplace_back();
+  KCD2S_CHECK(layers_for({{"objects/kcds/a/loose.json", swings, {}}}, coat).empty());
+  swings->parts[0].reshapes = true;
+  KCD2S_CHECK(layers_for({{"objects/kcds/a/loose.json", swings, {}}}, coat).size() == 1);
   // A file that could not be read reshapes nothing.
   KCD2S_CHECK(layers_for({{"objects/kcds/a/none.json", nullptr, {}}}, coat).empty());
 }

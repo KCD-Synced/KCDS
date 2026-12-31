@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../animation/bone_lengths.hpp"
+#include "../animation/joint_swings.hpp"
 #include "../core/log.hpp"
 #include "cut/worn_cut.hpp"
 #include "cut/worn_skin.hpp"
@@ -146,6 +147,7 @@ void show(void* figure, void* body, std::uint32_t player) {
                         [&](const worn::Worn& one) { return one.path == entry.first; });
   });
   put_weights(skins, player, same);
+  animation::joint_swings::keep(figure, shape::shown_swings(player));
   const bone_lengths::Lengths lengths = shape::shown_lengths(player);
   if (!lengths.empty()) {
     stretched = figure;

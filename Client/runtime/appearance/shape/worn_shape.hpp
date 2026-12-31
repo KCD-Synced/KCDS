@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "../../animation/bone_lengths.hpp"
+#include "../../animation/joint_swings.hpp"
 #include "../cut/worn_skin.hpp"
 #include "shaped_skin.hpp"
 
@@ -72,6 +73,9 @@ std::vector<std::pair<std::string, float>> shown_weights(std::uint32_t player);
 // The same once all of them are where they go.
 std::vector<std::pair<std::string, float>> coming_weights(std::uint32_t player);
 animation::bone_lengths::Lengths shown_lengths(std::uint32_t player);
+
+// How the layers have its joints swing.
+animation::joint_swings::Swings shown_swings(std::uint32_t player);
 
 // The game's own path of a skin that is worn with our shapes; any other path as it is.
 std::string original_of(const std::string& path);

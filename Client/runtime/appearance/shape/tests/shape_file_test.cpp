@@ -163,6 +163,27 @@ KCD2S_TEST(shape_file, what_lies_along_a_bone_stretches_with_it) {
   KCD2S_CHECK(!read(text(R"({"tall":{"lengths":{"Arm":0.1}}})"), file));
 }
 
+KCD2S_TEST(shape_file, a_part_tells_how_joints_swing) {
+  ShapeFile file;
+  // Nothing else is needed, and what is not known yet is left alone.
+  KCD2S_CHECK(read(R"({"version":1,"parts":{"loose":{"later":1,
+    "swings":{"LeftBreast":{"angle":8,"stiffness":6.5}}}}})",
+                   file));
+  const FilePart& loose = file.parts[0];
+  KCD2S_CHECK(!loose.reshapes && loose.swings.size() == 1);
+  KCD2S_CHECK(loose.swings[0].first == "LeftBreast");
+  KCD2S_CHECK(loose.swings[0].second.angle == 8.0f && loose.swings[0].second.stiffness == 6.5f);
+  KCD2S_CHECK(!loose.swings[0].second.damping && !loose.swings[0].second.gravity);
+  KCD2S_CHECK(moves_of(file, skin({{{0.0f, 0.1f, 1.2f}, 0}}), Wear::Body).empty());
+  KCD2S_CHECK(!read(R"({"version":1,"parts":{"a":{"swings":{"X":{"angle":31}}}}})", file));
+  KCD2S_CHECK(!read(R"({"version":1,"parts":{"a":{"swings":{"X":{"damping":31}}}}})", file));
+  KCD2S_CHECK(!read(R"({"version":1,"parts":{"a":{"swings":{"X":3}}}})", file));
+  // A part that also moves something needs the body.
+  KCD2S_CHECK(!read(R"({"version":1,"parts":{"a":{"swings":{},
+    "growth":{"from":0,"step":1,"values":[0.1]}}}})",
+                    file));
+}
+
 KCD2S_TEST(shape_file, a_file_can_place_the_vertices_of_a_model) {
   ShapeFile file;
   // One vertex at 0.0001, 0.0256 and -0.0001 m.

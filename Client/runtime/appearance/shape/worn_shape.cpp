@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../../animation/bone_lengths.hpp"
+#include "../../animation/joint_swings.hpp"
 #include "../../core/log.hpp"
 #include "../cut/worn_skin.hpp"
 #include "../background_jobs.hpp"
@@ -29,6 +30,7 @@ namespace {
 
 namespace binding = skin_binding;
 namespace bone_lengths = animation::bone_lengths;
+namespace joint_swings = animation::joint_swings;
 namespace integration = kcd2s::integration;
 namespace worn = cut::worn;
 
@@ -44,6 +46,8 @@ struct Weight {
   double started = -1.0;
   // The share of `now` that shows (hold_lengths).
   float held = 1.0f;
+  // It moves something of the skins, and not only how joints swing.
+  bool on_skins = true;
 
   float shown() const {
     return now * held;
@@ -110,6 +114,13 @@ struct LongerBone {
   float share = 0.0f;
 };
 
+// A joint a shape lets swing another way.
+struct SwingingJoint {
+  std::string shape;
+  std::string joint;
+  animation::Swing swing;
+};
+
 struct Body {
   void* entity = nullptr;
   // The field it came with, whose shape shows at once; what changes from then on is seen changing.
@@ -131,6 +142,7 @@ struct Body {
   bool stretched = false;
   // How much longer or shorter they may get, as a share of their length.
   float longest = 0.0f;
+  std::vector<SwingingJoint> swinging;
   double checked_at = -1.0;
   double looked_at = -1.0;
   // worn::swaps() and worn::state_of() when its skins were looked at.
@@ -499,6 +511,23 @@ std::vector<LongerBone> longer_bones(const std::vector<Layer>& layers) {
   return all;
 }
 
+std::vector<SwingingJoint> swinging_joints(const std::vector<Layer>& layers) {
+  std::vector<SwingingJoint> all;
+  std::set<std::string> known;
+  for (const Layer& layer : layers) {
+    // The same file in two layers is one set of shapes.
+    if (!layer.models.empty() || !known.insert(layer_id(layer)).second) {
+      continue;
+    }
+    for (const FilePart& part : layer.file->parts) {
+      for (const auto& [joint, swing] : part.swings) {
+        all.push_back({shape_name(layer, part.name), joint, swing});
+      }
+    }
+  }
+  return all;
+}
+
 // How much longer and how much shorter the shapes that show make one bone.
 struct Change {
   float longer = 0.0f;
@@ -531,7 +560,9 @@ void hold_lengths(Body& body) {
 std::vector<std::pair<std::string, float>> weights_of(const Body& body) {
   std::vector<std::pair<std::string, float>> all;
   for (const auto& [name, weight] : body.weights) {
-    all.emplace_back(name, weight.shown());
+    if (weight.on_skins) {
+      all.emplace_back(name, weight.shown());
+    }
   }
   return all;
 }
@@ -569,6 +600,23 @@ bool same_layers(const std::vector<Layer>& some, const std::vector<Layer>& other
       });
 }
 
+joint_swings::Swings swings_of(const Body& body) {
+  joint_swings::Swings swings;
+  for (const SwingingJoint& one : body.swinging) {
+    const auto weight = body.weights.find(one.shape);
+    if (weight != body.weights.end() && weight->second.now > 0.0f) {
+      swings.push_back({one.joint, {one.swing, weight->second.shown()}});
+    }
+  }
+  return swings;
+}
+
+void swing(const Body& body) {
+  if (!body.swinging.empty() || joint_swings::changed(body.entity)) {
+    joint_swings::keep(body.entity, swings_of(body));
+  }
+}
+
 void take_field(Body& body, std::vector<integration::ShapeLayer> order, bool seen) {
   std::erase_if(body.weights,
                 [](const auto& one) { return one.second.now <= 0.0f && one.second.to <= 0.0f; });
@@ -586,6 +634,15 @@ void take_field(Body& body, std::vector<integration::ShapeLayer> order, bool see
   body.layers = std::move(layers);
   body.fits = body.fits || places_vertices(body.layers);
   body.bones = longer_bones(body.layers);
+  body.swinging = swinging_joints(body.layers);
+  for (const Layer& layer : body.layers) {
+    for (const FilePart& part : layer.file->parts) {
+      const auto weight = body.weights.find(shape_name(layer, part.name));
+      if (weight != body.weights.end()) {
+        weight->second.on_skins = part.reshapes;
+      }
+    }
+  }
   body.order = std::move(order);
   body.changing = true;
   body.refused.clear();
@@ -651,7 +708,9 @@ void put_weights(Body& body, const std::vector<worn::Worn>& skins) {
     if (known == mounted.end()) {
       // A cut skin: which of the shapes it has is not known here.
       for (const auto& [name, weight] : body.weights) {
-        put(one, name, weight.shown());
+        if (weight.on_skins) {
+          put(one, name, weight.shown());
+        }
       }
       continue;
     }
@@ -795,6 +854,11 @@ bone_lengths::Lengths shown_lengths(std::uint32_t player) {
   return body == bodies.end() ? bone_lengths::Lengths() : lengths_of(body->second);
 }
 
+joint_swings::Swings shown_swings(std::uint32_t player) {
+  const auto body = bodies.find(player);
+  return body == bodies.end() ? joint_swings::Swings() : swings_of(body->second);
+}
+
 std::string original_of(const std::string& path) {
   const auto known = mounted.find(path);
   return known == mounted.end() ? path : known->second->original;
@@ -813,6 +877,7 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
     if (body.stretched) {
       bone_lengths::forget(body.entity);
     }
+    joint_swings::forget(body.entity);
     body = Body{};
     body.entity = entity;
     body.first = field;
@@ -843,6 +908,7 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
   const bool due = shows && now - body.checked_at >= kCheckSeconds;
   // Also in a frame nothing else is done in: the body can have been given another character.
   stretch(body);
+  swing(body);
   const bool at_rest = body.looked && !(shows && !body.ready) && !body.changing;
   if (at_rest && !shows) {
     return;
@@ -874,6 +940,7 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
   stretch(body);
   const bool there = body.field && !body.changing && (body.ready || !body.fits);
   body.arrives = body.arrives && !there;
+  swing(body);
   body.swaps = worn::swaps(manager);
   body.worn = worn::state_of(manager);
 }
@@ -884,6 +951,9 @@ void keep_only(const std::vector<std::uint32_t>& shown, double now) {
     if (gone && body.second.stretched) {
       bone_lengths::forget(body.second.entity);
     }
+    if (gone) {
+      joint_swings::forget(body.second.entity);
+    }
     return gone;
   });
   take_next_skin();
@@ -893,6 +963,7 @@ void keep_only(const std::vector<std::uint32_t>& shown, double now) {
 void reset() {
   bodies.clear();
   bone_lengths::reset();
+  joint_swings::reset();
   working.clear();
   // Another server can stream other files at the same paths.
   mounted.clear();

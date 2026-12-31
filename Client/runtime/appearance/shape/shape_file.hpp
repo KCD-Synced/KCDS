@@ -34,7 +34,8 @@
 //            alone. A file with these needs nothing else but its version.
 //   parts    { <part>: { growth?: { from, step, values }, moves?: grid, hanging?: grid,
 //                        limbs?: { <limb>: values }, limbMoves?: { <limb>: grid }, lengths?: {
-//                        <joint>: share } } }
+//                        <joint>: share }, swings?: { <joint>: { angle?, stiffness?, damping?,
+//                        gravity? } } } }
 //     growth and a limb's values are shares of the distance from the middle: 0.1 widens by a
 //     tenth. The values of a limb are spread evenly from its `from` to its `to`.
 //     a grid is { from: [x, y, z], step, size: [x, y, z], data }: the moves as base64 of signed
@@ -45,6 +46,14 @@
 //     What lies along one stretches with it, what hangs from its end goes along. Longer legs lift
 //     nobody by themselves: the bone to the hips needs its share too. Only a layer for the whole
 //     body changes them.
+//     swings tell how joints the game itself lets swing (a woman's breasts) do so once the part
+//     shows all the way, between that and the game's own way as far as it shows: the `angle` they
+//     go at most, in degrees, how firmly they are pulled back (`stiffness`), how soon they come to
+//     rest (`damping`) and how heavily they hang (`gravity`), in the game's own units (30 degrees,
+//     30 of damping and 100 of the others at most). What is left out stays as the game has it. Only
+//     a layer for the whole body changes them. A file whose parts have nothing but swings needs no
+//     middle and no joints.
+//   What a part or a file has beside these is left alone, so files can hold more later.
 //   Beyond its ends a list or a grid goes on as at its end.
 //
 // Plain data, no game calls: any thread.
@@ -56,8 +65,10 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
+#include "../../animation/swing.hpp"
 #include "../refit/skin_file.hpp"
 #include "../vectors.hpp"
 
@@ -101,6 +112,9 @@ struct FilePart {
   std::vector<std::optional<Grid>> limb_moves;
   // One for each of the file's bones.
   std::vector<float> lengths;
+  std::vector<std::pair<std::string, animation::Swing>> swings;
+  // Whether it moves vertices or joints apart, not only how joints swing.
+  bool reshapes = false;
 };
 
 // What a skin is on the body: it tells how it goes with the shape.
@@ -122,6 +136,13 @@ struct ShapeFile {
   std::unordered_map<std::string, std::vector<float>> fitted;
 };
 
+// Joints whose swing one part changes.
+inline constexpr std::size_t kMostSwings = 8;
+// Degrees.
+inline constexpr float kMostSwingAngle = 30.0f;
+inline constexpr float kMostSwingForce = 100.0f;
+// More would make the game's own steps overshoot where frames are long.
+inline constexpr float kMostSwingDamping = 30.0f;
 inline constexpr std::size_t kMostFileBytes = 8 * 1024 * 1024;
 
 // False for a file that is not one, with the reason in `error`.

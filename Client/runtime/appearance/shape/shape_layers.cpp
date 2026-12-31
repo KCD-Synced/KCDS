@@ -12,6 +12,13 @@ namespace {
 constexpr const char* kShapePrefix = "#kcds_shape_";
 constexpr const char* kFittedPrefixes[] = {"kcds_female_", "kcds_male_"};
 
+// Whether all a file tells is how joints swing, which no skin needs shapes for.
+bool only_swings(const ShapeFile& file) {
+  return file.fitted.empty() && !file.parts.empty() &&
+         std::none_of(file.parts.begin(), file.parts.end(),
+                      [](const FilePart& part) { return part.reshapes; });
+}
+
 }  // namespace
 
 std::string model_name(const std::string& path) {
@@ -59,7 +66,8 @@ std::vector<Layer> layers_for(const std::vector<Layer>& layers, const std::strin
   std::vector<Layer> found;
   std::set<std::string> known;
   for (auto layer = layers.rbegin(); layer != layers.rend(); ++layer) {
-    if (layer->file && is_for(*layer, path) && known.insert(layer_id(*layer)).second) {
+    if (layer->file && !only_swings(*layer->file) && is_for(*layer, path) &&
+        known.insert(layer_id(*layer)).second) {
       found.push_back(*layer);
     }
   }

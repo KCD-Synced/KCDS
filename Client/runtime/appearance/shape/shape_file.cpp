@@ -170,6 +170,32 @@ bool read_lengths(const json::Value& value, const std::vector<FileBone>& bones,
   return true;
 }
 
+bool read_swing(const json::Value& value, const char* name, float most,
+                std::optional<float>& number) {
+  if (!value.has(name)) {
+    return true;
+  }
+  return read_number(value.member(name), number.emplace()) && *number >= 0.0f && *number <= most;
+}
+
+bool read_swings(const json::Value& value, FilePart& part) {
+  if (value.members().size() > kMostSwings) {
+    return false;
+  }
+  for (const auto& [joint, how] : value.members()) {
+    animation::Swing swing;
+    if (!is_joint_name(joint) || !how.is_object() ||
+        !read_swing(how, "angle", kMostSwingAngle, swing.angle) ||
+        !read_swing(how, "stiffness", kMostSwingForce, swing.stiffness) ||
+        !read_swing(how, "damping", kMostSwingDamping, swing.damping) ||
+        !read_swing(how, "gravity", kMostSwingForce, swing.gravity)) {
+      return false;
+    }
+    part.swings.emplace_back(joint, swing);
+  }
+  return true;
+}
+
 using LimbNumbers = std::map<std::string, int>;
 
 bool read_part(const json::Value& value, const LimbNumbers& numbers,
@@ -178,8 +204,12 @@ bool read_part(const json::Value& value, const LimbNumbers& numbers,
       (value.has("growth") && !read_line(value.member("growth"), part.growth)) ||
       (value.has("moves") && !read_grid(value.member("moves"), part.moves)) ||
       (value.has("hanging") && !read_grid(value.member("hanging"), part.hanging)) ||
-      !read_lengths(value.member("lengths"), bones, part.lengths)) {
+      !read_lengths(value.member("lengths"), bones, part.lengths) ||
+      !read_swings(value.member("swings"), part)) {
     return false;
+  }
+  for (const char* what : {"growth", "moves", "hanging", "limbs", "limbMoves", "lengths"}) {
+    part.reshapes = part.reshapes || value.has(what);
   }
   part.limbs.resize(numbers.size());
   for (const auto& [limb, values] : value.member("limbs").members()) {
@@ -349,10 +379,6 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
       return true;
     }
   }
-  if (!read_numbers(all.member("middle"), file.middle) || file.middle[2] <= file.middle[0]) {
-    error = "middle is not [hips height, depth, neck height, depth]";
-    return false;
-  }
   if (all.has("spare") && (!read_number(all.member("spare").member("share"), file.spare_share) ||
                            !read_number(all.member("spare").member("most"), file.spare_most) ||
                            file.spare_share < 0.0f || file.spare_most < 0.0f)) {
@@ -406,6 +432,14 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
     }
     file.parts.push_back(std::move(part));
   }
+  if (std::none_of(file.parts.begin(), file.parts.end(),
+                   [](const FilePart& part) { return part.reshapes; })) {
+    return true;
+  }
+  if (!read_numbers(all.member("middle"), file.middle) || file.middle[2] <= file.middle[0]) {
+    error = "middle is not [hips height, depth, neck height, depth]";
+    return false;
+  }
   if (file.joints.empty()) {
     error = "it has no joints";
     return false;
@@ -416,7 +450,9 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
 std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::SkinFile& skin,
                                            Wear wear, bool whole_body) {
   const std::size_t count = skin.positions.size() / 3;
-  if (count == 0 || skin.influences.size() != count) {
+  if (count == 0 || skin.influences.size() != count ||
+      std::none_of(file.parts.begin(), file.parts.end(),
+                   [](const FilePart& part) { return part.reshapes; })) {
     return {};
   }
   const bool hangs = wear == Wear::Hanging;
