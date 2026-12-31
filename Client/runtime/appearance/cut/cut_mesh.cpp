@@ -21,6 +21,8 @@ constexpr double kOnLine = 5e-5;
 // so that place still counts as on the line.
 constexpr double kAtVertex = 2e-5;
 constexpr std::size_t kMostPoints = 512;
+constexpr std::size_t kMostVertices = 65535;
+constexpr std::size_t kMostTriangles = 262144;
 constexpr float kMostDepth = 1.0f;
 constexpr float kBeside = 1e-4f;
 
@@ -80,28 +82,44 @@ class Cutter {
   }
 
   bool run() {
-    if (near_.empty()) {
+    if (near_.empty() || over_limit()) {
       return false;
     }
     for (const Point2& point : line_.points) {
       insert_point(point);
+      if (over_limit()) {
+        return false;
+      }
     }
     const std::size_t segments = segment_count();
     for (std::size_t segment = 0; segment < segments; ++segment) {
       cut_segment(segment);
+      if (over_limit()) {
+        return false;
+      }
     }
     if (cut_edges_.empty()) {
       return false;
     }
     halve_lone_edges();
+    if (over_limit()) {
+      return false;
+    }
     compact();
     find_parts();
     separate();
+    if (over_limit()) {
+      return false;
+    }
     mark_cut_off();
     return true;
   }
 
  private:
+  bool over_limit() const {
+    return overflowed_ || mesh_.sources.size() > kMostVertices ||
+           triangles_.size() > kMostTriangles;
+  }
   struct Segment {
     double x = 0.0;
     double y = 0.0;
@@ -293,6 +311,9 @@ class Cutter {
   // have vertices of their own; mixing always in the order of the places gives both the very same
   // new place.
   void split_edge(std::uint32_t a, std::uint32_t b, double share_of_b) {
+    if (over_limit()) {
+      return;
+    }
     if (before(b, a)) {
       std::swap(a, b);
       share_of_b = 1.0 - share_of_b;
@@ -308,6 +329,9 @@ class Cutter {
       return entry->second;
     };
     const std::uint32_t middle = places_[middle_of(a, b)];
+    if (over_limit()) {
+      return;
+    }
     if (cut_edges_.erase(edge_key(first, second)) != 0) {
       // The line crosses itself here.
       cut_edges_.insert(edge_key(first, middle));
@@ -315,6 +339,9 @@ class Cutter {
     }
     const std::vector<std::uint32_t> users = edges_[edge_key(first, second)];
     for (const std::uint32_t triangle : users) {
+      if (over_limit()) {
+        return;
+      }
       const auto corners = triangles_[triangle].corners;
       for (int side = 0; side < 3; ++side) {
         const std::uint32_t from = corners[side];
@@ -336,6 +363,9 @@ class Cutter {
   void insert_point(const Point2& point) {
     const std::size_t count = near_.size();
     for (std::size_t index = 0; index < count; ++index) {
+      if (over_limit()) {
+        return;
+      }
       if (triangles_[near_[index]].alive) {
         insert_in(near_[index], point);
       }
@@ -416,6 +446,9 @@ class Cutter {
     }
     const std::vector<std::uint64_t> edges(cut_edges_.begin(), cut_edges_.end());
     for (const std::uint64_t key : edges) {
+      if (over_limit()) {
+        return;
+      }
       const auto a = std::uint32_t(key >> 32);
       const auto b = std::uint32_t(key);
       if (uses[a] == 1 && uses[b] == 1) {
@@ -447,6 +480,9 @@ class Cutter {
   void end_at_depth(const Segment& segment) {
     // Triangles made on the way are looked at in their turn: one can lie across both ends.
     for (std::size_t at = 0; at < near_.size(); ++at) {
+      if (over_limit()) {
+        return;
+      }
       const std::uint32_t triangle = near_[at];
       if (!triangles_[triangle].alive) {
         continue;
@@ -559,12 +595,18 @@ class Cutter {
 
   void cut_segment(std::size_t index) {
     const Segment segment = segment_at(index);
-    if (segment.length <= kOnLine) {
+    if (segment.length <= kOnLine || over_limit()) {
       return;
     }
     end_at_depth(segment);
+    if (over_limit()) {
+      return;
+    }
     // Triangles made by a split are appended and looked at in their turn.
     for (std::size_t at = 0; at < near_.size(); ++at) {
+      if (over_limit()) {
+        return;
+      }
       const std::uint32_t triangle = near_[at];
       if (!triangles_[triangle].alive) {
         continue;
@@ -673,6 +715,9 @@ class Cutter {
     mesh_.sides.assign(mesh_.sources.size(), 0);
     for (const std::uint32_t place : places) {
       separate_at(place, corners_at[place]);
+      if (over_limit()) {
+        return;
+      }
     }
     note_open_ends(places);
   }
@@ -726,6 +771,10 @@ class Cutter {
         if (shared) {
           const auto [entry, added] = copies.emplace(vertex, 0);
           if (added) {
+            if (mesh_.sources.size() >= kMostVertices) {
+              overflowed_ = true;
+              return;
+            }
             entry->second = copy_vertex(vertex);
           }
           vertex = entry->second;
@@ -932,6 +981,7 @@ class Cutter {
   // For each corner, whether the edge to the triangle's next corner is cut.
   std::vector<std::uint8_t> is_cut_;
   std::vector<std::uint32_t> components_;
+  bool overflowed_ = false;
 };
 
 bool usable(const CutLine& line) {
@@ -1012,6 +1062,7 @@ bool cut_mesh(const std::vector<float>& positions, const std::vector<std::uint32
     }
   }
   if (!Cutter(positions, indices, line, result).run()) {
+    result = CutMesh{};
     return false;
   }
   const bool falls =

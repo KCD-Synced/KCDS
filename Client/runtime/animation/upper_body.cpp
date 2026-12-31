@@ -299,7 +299,7 @@ constexpr std::chrono::milliseconds kStoreFor{250};
 std::mutex pass_stores_mutex;
 std::unordered_map<void*, PassStore> pass_stores;
 std::atomic<bool> any_pass_store{false};
-constexpr std::size_t kMaxPassListeners = 4;
+constexpr std::size_t kMaxPassListeners = 8;
 std::atomic<PassListener> pass_listeners[kMaxPassListeners]{};
 
 // Pushes the legs' modifiers of a body that plays an upper-body clip.

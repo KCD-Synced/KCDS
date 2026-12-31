@@ -1620,6 +1620,29 @@ constexpr std::uint64_t kMaxDiskFallbackBytes = 512ULL * 1024ULL * 1024ULL;
 std::mutex disk_fallback_mutex;
 std::size_t disk_fallback_packs = 0;
 std::uint64_t disk_fallback_bytes = 0;
+std::unordered_map<std::string, std::uint64_t> disk_fallback_sizes;
+
+bool under_temp_pack_root(const std::string& path) {
+  const std::string root = temp_pack_root();
+  if (root.empty() || !plain_ascii(path)) {
+    return false;
+  }
+  std::string normalized_root = root;
+  std::replace(normalized_root.begin(), normalized_root.end(), '/', '\\');
+  while (!normalized_root.empty() && normalized_root.back() == '\\') {
+    normalized_root.pop_back();
+  }
+  const std::string prefix = normalized_root + "\\";
+  std::string normalized_path = path;
+  std::replace(normalized_path.begin(), normalized_path.end(), '/', '\\');
+  if (normalized_path.size() <= prefix.size() ||
+      _strnicmp(normalized_path.c_str(), prefix.c_str(), prefix.size()) != 0) {
+    return false;
+  }
+  std::string relative = normalized_path.substr(prefix.size());
+  std::replace(relative.begin(), relative.end(), '\\', '/');
+  return safe_relative(relative);
+}
 
 bool mount_pack(void* pak, const std::string& binding, const std::string& key,
                 std::vector<std::uint8_t> zip, std::string* opened_name = nullptr) {
@@ -1675,7 +1698,18 @@ bool mount_pack(void* pak, const std::string& binding, const std::string& key,
     std::string name = temp + "\\" + pack;
     std::replace(name.begin(), name.end(), '/', '\\');
     if (open(name)) {
+      std::lock_guard<std::mutex> lock(disk_fallback_mutex);
+      disk_fallback_sizes[name] = zip.size();
       return true;
+    }
+    DeleteFileA(name.c_str());
+    {
+      std::lock_guard<std::mutex> lock(disk_fallback_mutex);
+      if (disk_fallback_packs > 0) {
+        --disk_fallback_packs;
+      }
+      disk_fallback_bytes =
+          disk_fallback_bytes >= zip.size() ? disk_fallback_bytes - zip.size() : 0;
     }
   }
   return false;
@@ -2503,8 +2537,26 @@ bool unmount_files(const std::string& pack) {
   if (assets::memory_paks::available()) {
     return assets::memory_paks::close_virtual(pack, close);
   }
+  if (!under_temp_pack_root(pack)) {
+    return false;
+  }
   // The file mount_pack wrote for it. Windows keeps it while the game still has it open.
-  return close() && DeleteFileA(pack.c_str());
+  if (!close() || !DeleteFileA(pack.c_str())) {
+    return false;
+  }
+  std::string normalized = pack;
+  std::replace(normalized.begin(), normalized.end(), '/', '\\');
+  std::lock_guard<std::mutex> lock(disk_fallback_mutex);
+  const auto found = disk_fallback_sizes.find(normalized);
+  if (found != disk_fallback_sizes.end()) {
+    if (disk_fallback_packs > 0) {
+      --disk_fallback_packs;
+    }
+    disk_fallback_bytes =
+        disk_fallback_bytes >= found->second ? disk_fallback_bytes - found->second : 0;
+    disk_fallback_sizes.erase(found);
+  }
+  return true;
 }
 
 bool mount_table_patch(const std::string& path, const std::string& text) {

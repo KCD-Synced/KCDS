@@ -110,13 +110,17 @@ class MemoryPakRegistry {
         found->second.opening) {
       return false;
     }
-    Backing& backing = *found->second.backing;
-    const std::int32_t held = backing.block.references;
+    const std::uint64_t generation = found->second.number;
+    const std::int32_t held = found->second.backing->block.references;
     lock.unlock();
     const bool gone = close();
     lock.lock();
     const auto current = names_.find(wanted);
-    if (!gone || current == names_.end() || backing.block.references >= held) {
+    if (!gone || current == names_.end() || current->second.number != generation) {
+      return false;
+    }
+    Backing& backing = *current->second.backing;
+    if (backing.block.references >= held) {
       return false;
     }
     names_.erase(current);

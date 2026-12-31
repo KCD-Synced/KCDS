@@ -88,3 +88,28 @@ KCD2S_TEST(worn_bags, nothing_is_told_without_a_report_a_body_or_a_setter) {
   worn_bags::apply(1, replica.data(), &body, field);
   KCD2S_CHECK(calls == 0);
 }
+
+KCD2S_TEST(worn_bags, unknown_bits_are_rejected_without_calling_setters) {
+  KCD2S_CHECK(worn_bags::install(&set_pouch, &set_bag, nullptr));
+  const int body = 0;
+  Actor replica{};
+  calls = 0;
+  for (const std::int64_t invalid : {std::int64_t{8}, std::int64_t{9}, std::int64_t{15},
+                                     std::int64_t{-1}, std::int64_t{0x105}}) {
+    worn_bags::apply(1, replica.data(), &body, invalid);
+  }
+  KCD2S_CHECK(calls == 0);
+  KCD2S_CHECK(replica[kPouch] == 0 && replica[kBag] == 0);
+  // A valid report still applies once, and subsequent invalid values do not re-trigger setters.
+  Actor owner{};
+  owner[kPouch] = 1;
+  const std::int64_t valid = worn_bags::capture(owner.data());
+  worn_bags::apply(1, replica.data(), &body, valid);
+  KCD2S_CHECK(calls == 2);
+  KCD2S_CHECK(replica == owner);
+  worn_bags::apply(1, replica.data(), &body, valid | std::int64_t{8});
+  worn_bags::apply(1, replica.data(), &body, std::int64_t{-1});
+  KCD2S_CHECK(calls == 2);
+  KCD2S_CHECK(replica == owner);
+  worn_bags::forget(1);
+}

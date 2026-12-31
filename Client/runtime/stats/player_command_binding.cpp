@@ -90,7 +90,7 @@ bool current_player_command_body(void* opaque, const integration::PlayerEngineSc
 }
 
 // How the local player's body lies (knockout/lying_awake.hpp).
-kcds::runtime::knockout::LyingBody lying_body(void* actor, void* soul) {
+kcds::runtime::knockout::LyingBody lying_body(void* actor, void* tracked_soul) {
   namespace knockout = kcds::runtime::knockout;
   knockout::LyingBody lying;
   const int profile = physics_profile(actor);
@@ -100,8 +100,10 @@ kcds::runtime::knockout::LyingBody lying_body(void* actor, void* soul) {
       actor ? *reinterpret_cast<const std::uint8_t**>(static_cast<std::uint8_t*>(actor) + 2448)
             : nullptr;
   lying.game_owns_fall = model && (model[951] != 0 || model[953] != 0);
-  lying.unconscious =
-      knockout::observe_body(soul, soul, native_soul_is_unconscious) != knockout::BodyState::Awake;
+  void* live_soul =
+      actor ? *reinterpret_cast<void**>(static_cast<std::uint8_t*>(actor) + 1640) : nullptr;
+  lying.unconscious = knockout::observe_body(live_soul, tracked_soul, native_soul_is_unconscious) !=
+                      knockout::BodyState::Awake;
   return lying;
 }
 

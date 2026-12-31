@@ -219,8 +219,12 @@ void take(Piece& piece, void* entity, const Hand& hand, double now) {
     place_of(piece, entity, hold.from);
   } else {
     piece.holds = spots_near(piece, minus(hand.palm, piece.origin));
-    const Vector3 spot = place_at(piece.vertices, std::size_t(piece.holds.front()));
-    hold.from = moved(piece.origin, spot, 1.0f);
+    if (!piece.holds.empty()) {
+      const Vector3 spot = place_at(piece.vertices, std::size_t(piece.holds.front()));
+      hold.from = moved(piece.origin, spot, 1.0f);
+    } else {
+      hold.from = piece.origin;
+    }
   }
   piece.hold = hold;
   piece.told = false;
@@ -251,7 +255,9 @@ void carry(Piece& piece, void* entity, const Hand& hand, double now) {
   if (piece.is_cloth()) {
     cloth::hold(entity, piece.holds, place);
   } else {
-    place = minus(place, place_at(piece.vertices, std::size_t(piece.holds.front())));
+    if (!piece.holds.empty()) {
+      place = minus(place, place_at(piece.vertices, std::size_t(piece.holds.front())));
+    }
     entities::place_in_world(entity, place.data(), kUpright);
     physics::set_velocity(physics::body_of(entity), {}, {});
   }

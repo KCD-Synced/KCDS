@@ -14,6 +14,7 @@ constexpr std::size_t kPouchState = 2590;
 constexpr std::int64_t kKnown = 1;
 constexpr std::int64_t kPouch = 2;
 constexpr std::int64_t kBag = 4;
+constexpr std::int64_t kKnownBits = kKnown | kPouch | kBag;
 
 SetGroup set_pouch = nullptr;
 SetGroup set_bag = nullptr;
@@ -48,7 +49,8 @@ std::int64_t capture(const void* actor) {
 }
 
 void apply(std::uint32_t player, void* actor, const void* character, std::int64_t field) {
-  if (!actor || !character || !set_pouch || !set_bag || !(field & kKnown)) {
+  if (!actor || !character || !set_pouch || !set_bag || (field & ~kKnownBits) != 0 ||
+      !(field & kKnown)) {
     return;
   }
   Told& told = replicas[player];

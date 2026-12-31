@@ -659,6 +659,9 @@ bool learned_from(const Retarget& retarget, void* skeleton) {
     return false;
   }
   const auto joints = read<const char*>(skeleton, kSkeletonJoints);
+  if (!joints) {
+    return false;
+  }
   for (int joint = 0; joint < count; ++joint) {
     if (read<std::uint16_t>(joints, joint * kJointSize + kJointParent) != retarget.parents[joint]) {
       return false;
@@ -670,7 +673,7 @@ bool learned_from(const Retarget& retarget, void* skeleton) {
 std::shared_ptr<const Retarget> retarget_of(void* skeleton) {
   std::lock_guard<std::mutex> lock(retargets_mutex);
   const auto found = retargets.find(skeleton);
-  if (found != retargets.end() && (!found->second || learned_from(*found->second, skeleton))) {
+  if (found != retargets.end() && found->second && learned_from(*found->second, skeleton)) {
     return found->second;
   }
   std::shared_ptr<const MaleBind> male;
@@ -687,7 +690,11 @@ std::shared_ptr<const Retarget> retarget_of(void* skeleton) {
     log("ANIMATION female retarget: %zu joints, %zu slots, %zu arms, %zu finger joints",
         learned->moved.size(), learned->slots.size(), learned->arms.size(), fingers);
   }
-  retargets[skeleton] = learned;
+  if (learned) {
+    retargets[skeleton] = learned;
+  } else {
+    retargets.erase(skeleton);
+  }
   return learned;
 }
 

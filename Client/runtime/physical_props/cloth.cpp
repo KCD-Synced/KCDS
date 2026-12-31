@@ -125,9 +125,11 @@ constexpr std::uint32_t kParamsFlags = 15;
 constexpr std::size_t kPhysicsGetStatus = 6;
 constexpr std::int32_t kStatusPoints = 17;
 constexpr std::size_t kStatusBytes = 256;
+constexpr std::size_t kStatusCount = 0x04;
 constexpr std::size_t kStatusPlaces = 0x08;
 constexpr std::size_t kStatusStride = 0x10;
 constexpr std::size_t kStatusPlace = 0x58;
+constexpr std::int32_t kMinPlaceStride = int(sizeof(std::array<float, 3>));
 constexpr std::size_t kPoints = 0x158;
 constexpr std::size_t kPointCount = 0x170;
 constexpr std::size_t kPointBytes = 0xA0;
@@ -231,11 +233,13 @@ ClothPoints points_of(void* entity) {
     return points;
   }
   const auto* first = read<const std::uint8_t*>(body, kPoints);
-  const auto count = read<std::int32_t>(body, kPointCount);
+  const auto body_count = read<std::int32_t>(body, kPointCount);
+  const auto status_count = read<std::int32_t>(status, kStatusCount);
   const auto* places = read<const std::uint8_t*>(status, kStatusPlaces);
   const auto stride = read<std::int32_t>(status, kStatusStride);
   const auto place = read<std::array<float, 3>>(status, kStatusPlace);
-  if (first && places && stride > 0 && count > 0 && count <= kMostPoints) {
+  const std::int32_t count = std::min(body_count, status_count);
+  if (first && places && stride >= kMinPlaceStride && count > 0 && count <= kMostPoints) {
     points.reserve(std::size_t(count));
     for (std::int32_t index = 0; index < count; ++index) {
       const std::uint8_t* point = first + std::size_t(index) * kPointBytes;

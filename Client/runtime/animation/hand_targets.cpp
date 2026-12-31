@@ -94,6 +94,9 @@ class HandModifier {
     return true;
   }
   virtual bool execute(const void* params) {
+    if (!params) {
+      return false;
+    }
     void* character = read<void*>(params, kParamsCharacter);
     void* pose_object = read<void*>(params, kParamsPose);
     std::array<HandGoal, 2> goals;
@@ -106,11 +109,15 @@ class HandModifier {
     if (!skeleton || !pose_object || !learn(skeleton)) {
       return false;
     }
-    const auto buffer = read<std::uintptr_t>(pose_object, kPoseBuffer);
+    const auto raw_buffer = read<std::uintptr_t>(pose_object, kPoseBuffer);
+    if (!raw_buffer) {
+      return false;
+    }
+    const auto buffer = (raw_buffer + 3) & ~std::uintptr_t(3);
     const auto offset = read<std::uintptr_t>(pose_object, kPoseAbsoluteOffset);
     hand_ik::Pose pose;
-    pose.relative = reinterpret_cast<hand_ik::QuatT*>((buffer + 3) & ~std::uintptr_t(3));
-    pose.absolute = reinterpret_cast<hand_ik::QuatT*>(offset + ((buffer + 3) & ~std::uintptr_t(3)));
+    pose.relative = reinterpret_cast<hand_ik::QuatT*>(buffer);
+    pose.absolute = reinterpret_cast<hand_ik::QuatT*>(offset + buffer);
     pose.parents = parents_.data();
     pose.count = int(parents_.size());
     bool solved = false;
@@ -159,13 +166,35 @@ class HandModifier {
   }
 
  private:
+  bool matches_skeleton(void* skeleton) const {
+    if (skeleton != skeleton_ || !known_ || parents_.empty()) {
+      return false;
+    }
+    const auto joints = read<const char*>(skeleton, kSkeletonJoints);
+    if (!joints) {
+      return false;
+    }
+    const int count = *reinterpret_cast<const int*>(joints - sizeof(int));
+    if (count <= 0 || count > kMaxJoints || count != int(parents_.size())) {
+      return false;
+    }
+    for (int joint = 0; joint < count; ++joint) {
+      if (read<std::uint16_t>(joints, std::size_t(joint) * kJointSize + kJointParent) !=
+          parents_[joint]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // The parents and both arms' chains, once per skeleton.
   bool learn(void* skeleton) {
-    if (skeleton == skeleton_) {
-      return known_;
+    if (matches_skeleton(skeleton)) {
+      return true;
     }
     skeleton_ = skeleton;
     known_ = false;
+    parents_.clear();
     joint_ids_.clear();
     const auto joints = read<const char*>(skeleton, kSkeletonJoints);
     if (!joints) {
@@ -177,8 +206,9 @@ class HandModifier {
     }
     parents_.resize(count);
     for (int joint = 0; joint < count; ++joint) {
-      parents_[joint] = read<std::uint16_t>(joints, joint * kJointSize + kJointParent);
+      parents_[joint] = read<std::uint16_t>(joints, std::size_t(joint) * kJointSize + kJointParent);
       if (parents_[joint] != hand_ik::kNoParent && parents_[joint] >= count) {
+        parents_.clear();
         return false;
       }
     }

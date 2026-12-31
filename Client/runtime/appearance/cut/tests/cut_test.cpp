@@ -505,6 +505,22 @@ KCD2S_TEST(cut, unusable_lines_are_refused) {
   KCD2S_CHECK(!cut_mesh(cloth.positions, {0, 1, 999999}, line_of({{0, 0}, {0.2f, 0}}), mesh));
 }
 
+KCD2S_TEST(cut, runaway_subdivision_is_aborted_cleanly) {
+  const Cloth cloth = sheet(100);
+  std::vector<Point2> zigzag;
+  constexpr int kPasses = 250;
+  for (int pass = 0; pass < kPasses; ++pass) {
+    const float y = -0.45f + 0.9f * float(pass) / float(kPasses - 1);
+    const float x0 = (pass % 2 == 0) ? -0.45f : 0.45f;
+    const float x1 = -x0;
+    zigzag.push_back({x0, y});
+    zigzag.push_back({x1, y});
+  }
+  CutMesh mesh;
+  KCD2S_CHECK(!cut_mesh(cloth.positions, cloth.indices, line_of(zigzag), mesh));
+  KCD2S_CHECK(mesh.sources.empty() && mesh.indices.empty());
+}
+
 KCD2S_TEST(cut, the_cut_opens_behind_the_blades) {
   const Cloth cloth = sheet(20);
   const CutLine line = line_of({{-0.3f, 0.013f}, {0.3f, 0.017f}});

@@ -17,11 +17,18 @@ using game_client::slot;
 
 std::filesystem::path setting_path() {
   const char* base = std::getenv("LOCALAPPDATA");
-  return std::filesystem::path(base ? base : ".") / "KCDS" / "model-cuts.json";
+  if (!base || !*base) {
+    return {};
+  }
+  return std::filesystem::path(base) / "KCDS" / "model-cuts.json";
 }
 
 Quality read_choice() {
-  std::ifstream file(setting_path());
+  const auto path = setting_path();
+  if (path.empty()) {
+    return Quality::Auto;
+  }
+  std::ifstream file(path);
   char start = 0;
   char colon = 0;
   std::string key;
@@ -59,6 +66,9 @@ Quality quality() {
 void choose_quality(Quality value) {
   chosen() = value;
   const auto path = setting_path();
+  if (path.empty()) {
+    return;
+  }
   std::error_code error;
   std::filesystem::create_directories(path.parent_path(), error);
   std::ofstream file(path);

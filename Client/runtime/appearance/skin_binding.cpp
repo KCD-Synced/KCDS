@@ -101,7 +101,16 @@ struct GameArray {
   const Vector3* room;
 };
 
+constexpr std::size_t kMaxClothRestPoints = 65536;
+
 std::vector<Vector3> copy_of(const GameArray& array) {
+  if (!array.begin || !array.end || array.end < array.begin) {
+    return {};
+  }
+  const auto count = static_cast<std::size_t>(array.end - array.begin);
+  if (count > kMaxClothRestPoints) {
+    return {};
+  }
   return {array.begin, array.end};
 }
 
@@ -244,7 +253,7 @@ void finish_pose(void* manager) {
 
 bool bind(void* attachment, void* skin, bool cloth_goes_on) {
   // AddBinding on one that leaves throws while it holds the body's lock.
-  if (!installed() || leaving(attachment)) {
+  if (!installed() || !attachment || leaving(attachment)) {
     return false;
   }
   finish_pose(field_of<void*>(attachment, kAttachmentOwner));
@@ -343,6 +352,9 @@ void remove(void* manager, const char* name) {
 }
 
 bool leaving(void* attachment) {
+  if (!attachment) {
+    return true;
+  }
   using GetState = std::uint8_t(__fastcall*)(void* attachment);
   return slot_of<GetState>(attachment, kAttachmentState)(attachment) >= kLeaving;
 }

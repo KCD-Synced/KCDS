@@ -144,8 +144,15 @@ void apply_upstream(replication::World& world, PeerId sender,
     replication::FieldValue val = replication::decode_field(r, fd);
     if (r.overrun())
       return;
-    if (owns && fd.auth == replication::Authority::Owner)
+    if (owns && fd.auth == replication::Authority::Owner) {
+      if (td->id == kPlayerType && fid == local::WornBags) {
+        const auto* bags = std::get_if<std::int64_t>(&val);
+        if (!bags || (*bags != 0 && ((*bags & ~std::int64_t{7}) != 0 || (*bags & 1) == 0))) {
+          continue;
+        }
+      }
       updates.emplace_back(static_cast<core::FieldId>(fid), std::move(val));
+    }
   }
   if (!owns) {
     return;

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "../core/engine_stop.hpp"
 #include "MinHook.h"
 
 namespace kcds::runtime::appearance::skin_buffers {
@@ -59,26 +60,31 @@ bool was_changed(const void* attachment) {
 }
 
 void free_if_small(std::uint8_t* storage, const void* attachment, std::uint32_t vertices) {
+  if (!storage || !attachment || !erase) {
+    return;
+  }
   auto* lock = reinterpret_cast<SRWLOCK*>(storage + kLock);
   AcquireSRWLockExclusive(lock);
   const auto* head = read<const std::uint8_t*>(storage, kBufferList);
-  for (const auto* node = read<const std::uint8_t*>(head, kNodeNext); node != head;
-       node = read<const std::uint8_t*>(node, kNodeNext)) {
-    if (read<const void*>(node, kNodeAttachment) != attachment) {
-      continue;
+  if (head) {
+    for (const auto* node = read<const std::uint8_t*>(head, kNodeNext); node && node != head;
+         node = read<const std::uint8_t*>(node, kNodeNext)) {
+      if (read<const void*>(node, kNodeAttachment) != attachment) {
+        continue;
+      }
+      const auto* buffer = read<const std::uint8_t*>(node, kNodeBuffer);
+      if (buffer && read<std::uint32_t>(buffer, kBufferVertices) < vertices) {
+        erase(storage + kBuffers, &attachment);
+      }
+      break;
     }
-    const auto* buffer = read<const std::uint8_t*>(node, kNodeBuffer);
-    if (buffer && read<std::uint32_t>(buffer, kBufferVertices) < vertices) {
-      erase(storage + kBuffers, &attachment);
-    }
-    break;
   }
   ReleaseSRWLockExclusive(lock);
 }
 
 void* __fastcall hooked_find_or_make(std::uint8_t* storage, void* pass, std::uint64_t frame,
                                      const void* attachment, std::uint32_t vertices) {
-  if (was_changed(attachment)) {
+  if (!kcds::game_client::engine_stop::adapter_stopped() && was_changed(attachment)) {
     free_if_small(storage, attachment, vertices);
   }
   return find_or_make(storage, pass, frame, attachment, vertices);
@@ -91,9 +97,15 @@ bool install(const Natives& natives) {
     return false;
   }
   erase = reinterpret_cast<Erase>(natives.erase);
-  return MH_CreateHook(natives.find_or_make, reinterpret_cast<void*>(hooked_find_or_make),
-                       reinterpret_cast<void**>(&find_or_make)) == MH_OK &&
-         MH_EnableHook(natives.find_or_make) == MH_OK;
+  if (MH_CreateHook(natives.find_or_make, reinterpret_cast<void*>(hooked_find_or_make),
+                    reinterpret_cast<void**>(&find_or_make)) != MH_OK) {
+    return false;
+  }
+  if (MH_EnableHook(natives.find_or_make) != MH_OK) {
+    MH_RemoveHook(natives.find_or_make);
+    return false;
+  }
+  return true;
 }
 
 void skin_changed(const void* attachment) {

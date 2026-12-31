@@ -55,11 +55,18 @@ class LengthModifier {
     return true;
   }
   virtual bool execute(const void* params) {
+    if (!params) {
+      return false;
+    }
     void* character = read<void*>(params, kParamsCharacter);
     void* pose_object = read<void*>(params, kParamsPose);
     using Getter = void*(__fastcall*)(void* object);
     void* skeleton = character ? slot<Getter>(character, kDefaultSkeletonSlot)(character) : nullptr;
     if (!skeleton || !pose_object || !learn(skeleton)) {
+      return false;
+    }
+    const auto raw_buffer = read<std::uintptr_t>(pose_object, kPoseBuffer);
+    if (!raw_buffer) {
       return false;
     }
     std::vector<bone_stretch::Stretch> stretches;
@@ -75,7 +82,7 @@ class LengthModifier {
     if (stretches.empty()) {
       return false;
     }
-    const auto buffer = (read<std::uintptr_t>(pose_object, kPoseBuffer) + 3) & ~std::uintptr_t(3);
+    const auto buffer = (raw_buffer + 3) & ~std::uintptr_t(3);
     const auto offset = read<std::uintptr_t>(pose_object, kPoseAbsoluteOffset);
     hand_ik::Pose pose;
     pose.relative = reinterpret_cast<hand_ik::QuatT*>(buffer);
@@ -96,20 +103,45 @@ class LengthModifier {
   }
 
  private:
+  bool matches_skeleton(void* skeleton) const {
+    if (skeleton != skeleton_ || parents_.empty()) {
+      return false;
+    }
+    const auto joints = read<const char*>(skeleton, kSkeletonJoints);
+    if (!joints) {
+      return false;
+    }
+    const int count = *reinterpret_cast<const int*>(joints - sizeof(int));
+    if (count <= 0 || count > kMaxJoints || count != int(parents_.size())) {
+      return false;
+    }
+    for (int joint = 0; joint < count; ++joint) {
+      if (read<std::uint16_t>(joints, std::size_t(joint) * kJointSize + kJointParent) !=
+          parents_[joint]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // The joints' parents, once per skeleton. False for one whose joints are not in order.
   bool learn(void* skeleton) {
-    if (skeleton == skeleton_) {
-      return !parents_.empty();
+    if (matches_skeleton(skeleton)) {
+      return true;
     }
     skeleton_ = skeleton;
     parents_.clear();
     joint_ids_.clear();
     const auto joints = read<const char*>(skeleton, kSkeletonJoints);
-    const int count = joints ? *reinterpret_cast<const int*>(joints - sizeof(int)) : 0;
+    if (!joints) {
+      return false;
+    }
+    const int count = *reinterpret_cast<const int*>(joints - sizeof(int));
     if (count <= 0 || count > kMaxJoints) {
       return false;
     }
     std::vector<std::uint16_t> parents;
+    parents.reserve(std::size_t(count));
     for (int joint = 0; joint < count; ++joint) {
       const auto parent =
           read<std::uint16_t>(joints, std::size_t(joint) * kJointSize + kJointParent);
@@ -127,7 +159,7 @@ class LengthModifier {
     if (first) {
       using JointId = std::int16_t(__fastcall*)(void* skeleton, const char* name);
       const int id = slot<JointId>(skeleton, kJointIdByNameSlot)(skeleton, name.c_str());
-      found->second = id < int(parents_.size()) ? id : -1;
+      found->second = id >= 0 && id < int(parents_.size()) ? id : -1;
     }
     return found->second;
   }

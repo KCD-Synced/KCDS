@@ -78,6 +78,26 @@ void tick_inventory(void* local_actor) {
   namespace integration = kcd2s::integration;
   static ConnectionStart connection_start;
   static bool census_sent = false;
+  static std::uint64_t shown_revision = 0;
+  // The quickslots last reported, and last read; none until a stock is shown on this connection.
+  static std::optional<integration::InventoryQuickslots> reported_quickslots;
+  static std::optional<integration::InventoryQuickslots> seen_quickslots;
+  // Quickslots a resource restored and the frames since their stock was shown: the
+  // game's own slots take the stock's rows from the next frame on, once the game put on what the
+  // same stock dressed (a belt adds its weapon slots only after it is on, live). A slot the
+  // outfit cannot use yet is tried again each frame for at most kQuickslotRestoreFrames; then it is
+  // left as the game has it.
+  constexpr unsigned kQuickslotRestoreFrames = 60;
+  static std::optional<integration::InventoryQuickslots> quickslots_to_restore;
+  static unsigned quickslot_restore_frames = 0;
+  // A stock with quickslots is said shown only once its quickslots are on: the weapons they hold
+  // are put on by the quickslot assignment, frames after the stock. Said shown at once (and its
+  // half-dressed equipment reported meanwhile), Inventory.ready came before the weapon was in its
+  // slot, and a resource's check saw the row of the weapon not yet worn.
+  static std::optional<std::uint64_t> shown_after_quickslots;
+  static bool holding_for_quickslots = false;
+  // The world time the server set: kept until the game has its calendar.
+  static std::optional<kcd2s::integration::WorldTime> pending_world_time;
   bool new_connection = false;
   // Item types a resource registered come before the items and names that use them.
   std::vector<integration::ItemTypes> types;
@@ -102,6 +122,19 @@ void tick_inventory(void* local_actor) {
     kcds::runtime::stash::reset();
     kcds::runtime::riding::saddlebags::reset();
     census_sent = false;
+    shown_revision = 0;
+    reported_quickslots.reset();
+    seen_quickslots.reset();
+    // What the last connection did not deliver is gone with its epoch.
+    batches = ChangeBatches{};
+    quickslots_to_restore.reset();
+    quickslot_restore_frames = 0;
+    shown_after_quickslots.reset();
+    holding_for_quickslots = false;
+    holding_reports = false;
+    body_redress_pending = false;
+    body_redressing = false;
+    pending_world_time.reset();
   }
   // Shown as the game's own notification or its line in the middle of the screen, as a resource's
   // Hud.showNotification and Hud.showBanner are.
@@ -152,38 +185,6 @@ void tick_inventory(void* local_actor) {
     if (census_sent) {
       log("INVENTORY census sent: %zu items", census.rows.size());
     }
-  }
-  static std::uint64_t shown_revision = 0;
-  // The quickslots last reported, and last read; none until a stock is shown on this connection.
-  static std::optional<integration::InventoryQuickslots> reported_quickslots;
-  static std::optional<integration::InventoryQuickslots> seen_quickslots;
-  if (new_connection) {
-    shown_revision = 0;
-    reported_quickslots.reset();
-    seen_quickslots.reset();
-    // What the last connection did not deliver is gone with its epoch.
-    batches = ChangeBatches{};
-  }
-  // Quickslots a resource restored and the frames since their stock was shown: the
-  // game's own slots take the stock's rows from the next frame on, once the game put on what the
-  // same stock dressed (a belt adds its weapon slots only after it is on, live). A slot the
-  // outfit cannot use yet is tried again each frame for at most kQuickslotRestoreFrames; then it is
-  // left as the game has it.
-  constexpr unsigned kQuickslotRestoreFrames = 60;
-  static std::optional<integration::InventoryQuickslots> quickslots_to_restore;
-  static unsigned quickslot_restore_frames = 0;
-  // A stock with quickslots is said shown only once its quickslots are on: the weapons they hold
-  // are put on by the quickslot assignment, frames after the stock. Said shown at once (and its
-  // half-dressed equipment reported meanwhile), Inventory.ready came before the weapon was in its
-  // slot, and a resource's check saw the row of the weapon not yet worn.
-  static std::optional<std::uint64_t> shown_after_quickslots;
-  static bool holding_for_quickslots = false;
-  if (new_connection) {
-    quickslots_to_restore.reset();
-    shown_after_quickslots.reset();
-    holding_for_quickslots = false;
-    holding_reports = false;
-    body_redressing = false;
   }
   if (body_redress_pending) {
     body_redress_pending = false;
@@ -302,8 +303,6 @@ void tick_inventory(void* local_actor) {
   }
   kcds::runtime::riding::saddlebags::tick();
   kcds::runtime::riding::horse_tack::tick();
-  // The world time the server set: kept until the game has its calendar.
-  static std::optional<kcd2s::integration::WorldTime> pending_world_time;
   {
     std::lock_guard<std::mutex> lock(network_mutex);
     if (auto sent = client->peer().take_world_time()) {
