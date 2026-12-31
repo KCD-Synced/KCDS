@@ -1049,6 +1049,12 @@ void tick_replicas(const Frame& frame, bool& finished) {
         kcds::runtime::weapons::keep_replica(id, it->second.actor, rider_entity,
                                              std::get<std::string>(latest.fields[local::Hands]));
       }
+      // Before its clothes: a man's piece is fitted to a woman only as it is put on her.
+      if (latest.fields.size() > local::BodyParts) {
+        engine_stage = "remote mounted body parts";
+        kcds::runtime::appearance::components::show(
+            id, it->second.actor, std::get<std::string>(latest.fields[local::BodyParts]));
+      }
       // So does what it wears (a rider who changed weapons or clothes on the horse kept its
       // old sheathed sword and belt on the other screens until it got off).
       if (rider_entity && latest.fields.size() > local::Outfit) {
@@ -1061,11 +1067,6 @@ void tick_replicas(const Frame& frame, bool& finished) {
         engine_stage = "remote mounted grime";
         kcds::runtime::appearance::grime::apply(id, it->second.actor,
                                                 std::get<std::string>(e.fields[local::Grime]));
-      }
-      if (e.fields.size() > local::BodyParts) {
-        engine_stage = "remote mounted body parts";
-        kcds::runtime::appearance::components::show(
-            id, it->second.actor, std::get<std::string>(e.fields[local::BodyParts]));
       }
       if (rider_entity && e.fields.size() > local::Disguise) {
         engine_stage = "remote mounted disguise";
@@ -1482,6 +1483,12 @@ void tick_replicas(const Frame& frame, bool& finished) {
         kcds::runtime::crafting::alchemy::keep(id, entity, station_action, local::clock_seconds());
         kcds::runtime::crafting::grinding::keep(id, entity, station_action, local::clock_seconds());
       }
+      // Before its clothes: a man's piece is fitted to a woman only as it is put on her.
+      if (latest.fields.size() > local::BodyParts) {
+        engine_stage = "remote body parts";
+        kcds::runtime::appearance::components::show(
+            id, it->second.actor, std::get<std::string>(latest.fields[local::BodyParts]));
+      }
       if (latest.fields.size() > local::Outfit) {
         engine_stage = "remote outfit";
         kcds::runtime::appearance::outfit::apply(
@@ -1491,11 +1498,6 @@ void tick_replicas(const Frame& frame, bool& finished) {
         engine_stage = "remote grime";
         kcds::runtime::appearance::grime::apply(id, it->second.actor,
                                                 std::get<std::string>(e.fields[local::Grime]));
-      }
-      if (e.fields.size() > local::BodyParts) {
-        engine_stage = "remote body parts";
-        kcds::runtime::appearance::components::show(
-            id, it->second.actor, std::get<std::string>(e.fields[local::BodyParts]));
       }
       if (e.fields.size() > local::Disguise) {
         engine_stage = "remote disguise";
