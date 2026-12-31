@@ -8,7 +8,6 @@ namespace {
 constexpr std::uint32_t kVersion = 0x746;
 constexpr std::size_t kHeaderSize = 16;
 constexpr std::size_t kEntrySize = 16;
-constexpr std::uint32_t kMostChunks = 4096;
 
 constexpr std::uint16_t kCompiledBones = 0x2000;
 constexpr std::size_t kBonesHead = 32;
@@ -34,36 +33,6 @@ T value_at(const std::vector<std::uint8_t>& bytes, std::size_t offset) {
   return value;
 }
 
-struct Chunk {
-  std::uint16_t type = 0;
-  std::uint32_t size = 0;
-  std::uint32_t offset = 0;
-};
-
-bool read_chunks(const std::vector<std::uint8_t>& bytes, std::vector<Chunk>& chunks) {
-  if (bytes.size() < kHeaderSize || std::memcmp(bytes.data(), "CrCh", 4) != 0 ||
-      value_at<std::uint32_t>(bytes, 4) != kVersion) {
-    return false;
-  }
-  const auto count = value_at<std::uint32_t>(bytes, 8);
-  const auto table = value_at<std::uint32_t>(bytes, 12);
-  if (count > kMostChunks || std::size_t(table) + std::size_t(count) * kEntrySize > bytes.size()) {
-    return false;
-  }
-  for (std::uint32_t index = 0; index < count; ++index) {
-    const std::size_t entry = table + std::size_t(index) * kEntrySize;
-    Chunk chunk;
-    chunk.type = value_at<std::uint16_t>(bytes, entry);
-    chunk.size = value_at<std::uint32_t>(bytes, entry + 8);
-    chunk.offset = value_at<std::uint32_t>(bytes, entry + 12);
-    if (std::size_t(chunk.offset) + chunk.size > bytes.size()) {
-      return false;
-    }
-    chunks.push_back(chunk);
-  }
-  return true;
-}
-
 bool read_joints(const std::vector<std::uint8_t>& bytes, const Chunk& chunk,
                  std::vector<Joint>& joints) {
   if (chunk.size < kBonesHead || (chunk.size - kBonesHead) % kBoneSize != 0) {
@@ -87,6 +56,32 @@ bool read_joints(const std::vector<std::uint8_t>& bytes, const Chunk& chunk,
 }
 
 }  // namespace
+
+bool read_chunks(const std::vector<std::uint8_t>& bytes, std::vector<Chunk>& chunks) {
+  if (bytes.size() < kHeaderSize || std::memcmp(bytes.data(), "CrCh", 4) != 0 ||
+      value_at<std::uint32_t>(bytes, 4) != kVersion) {
+    return false;
+  }
+  const auto count = value_at<std::uint32_t>(bytes, 8);
+  const std::size_t table = value_at<std::uint32_t>(bytes, 12);
+  if (count > kMostChunks || table + std::size_t(count) * kEntrySize > bytes.size()) {
+    return false;
+  }
+  for (std::uint32_t index = 0; index < count; ++index) {
+    const std::size_t entry = table + std::size_t(index) * kEntrySize;
+    Chunk chunk;
+    chunk.type = value_at<std::uint16_t>(bytes, entry);
+    chunk.version = value_at<std::uint16_t>(bytes, entry + 2);
+    chunk.id = value_at<std::int32_t>(bytes, entry + 4);
+    chunk.size = value_at<std::uint32_t>(bytes, entry + 8);
+    chunk.offset = value_at<std::uint32_t>(bytes, entry + 12);
+    if (chunk.offset + chunk.size > bytes.size()) {
+      return false;
+    }
+    chunks.push_back(chunk);
+  }
+  return true;
+}
 
 bool read_skin(const std::vector<std::uint8_t>& bytes, SkinFile& skin) {
   std::vector<Chunk> chunks;

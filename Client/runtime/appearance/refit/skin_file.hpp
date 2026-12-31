@@ -27,6 +27,19 @@ namespace kcds::runtime::appearance::refit {
 // A 3x4 row-major transform: rotation in columns 0..2, translation in column 3.
 using Matrix34 = std::array<float, 12>;
 
+// Where a part of the file lies in it.
+struct Chunk {
+  std::uint16_t type = 0;
+  std::uint16_t version = 0;
+  std::int32_t id = 0;
+  std::size_t size = 0;
+  std::size_t offset = 0;
+};
+inline constexpr std::size_t kMostChunks = 4096;
+
+// Adds the file's chunks. False when it is no chunk file or a chunk goes beyond it.
+bool read_chunks(const std::vector<std::uint8_t>& bytes, std::vector<Chunk>& chunks);
+
 struct Joint {
   std::string name;
   // The parent's number in the same list; -1 for the root.

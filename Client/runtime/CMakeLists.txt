@@ -58,6 +58,18 @@ if(KCD2S_BUILD_TESTS)
   kcd2s_add_test(NAME runtime.refit TARGET test_runtime_refit
     SOURCES appearance/refit/tests/refit_test.cpp appearance/refit/skin_file.cpp
             appearance/refit/body_fit.cpp)
+  kcd2s_add_test(NAME runtime.cut TARGET test_runtime_cut
+    SOURCES appearance/cut/tests/cut_test.cpp appearance/cut/tests/cut_blades_test.cpp appearance/cut/cut_mesh.cpp
+            appearance/cut/cut_opening.cpp
+            appearance/cut/blade_path.cpp appearance/cut/tests/blade_path_test.cpp
+            appearance/cut/tests/cloth_mesh_test.cpp
+            appearance/cut/tests/cloth_rest_test.cpp
+            appearance/cut/tests/skin_rewrite_test.cpp
+            appearance/cut/cloth_mesh.cpp
+            appearance/cut/skin_rewrite.cpp appearance/cut/fallen_piece.cpp
+            appearance/cut/prepared_cut.cpp appearance/cut/uncovered.cpp
+            appearance/cut/tests/uncovered_test.cpp
+            appearance/refit/skin_file.cpp studio/cgf_mesh.cpp)
   kcd2s_add_test(NAME runtime.distance_lod TARGET test_runtime_distance_lod
     SOURCES replicas/distance_lod_policy_test.cpp)
   kcd2s_add_test(NAME runtime.lod_budget_queue TARGET test_runtime_lod_budget_queue
@@ -956,6 +968,14 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/skin_binding.cpp
                                            appearance/skin_binding_install.cpp
                                            appearance/head_pieces.cpp
+                                           appearance/cut/blade_path.cpp
+                                           appearance/cut/cloth_mesh.cpp
+                                           appearance/cut/cut_mesh.cpp
+                                           appearance/cut/cut_opening.cpp
+                                           appearance/cut/fallen_piece.cpp
+                                           appearance/cut/prepared_cut.cpp
+                                           appearance/cut/skin_rewrite.cpp
+                                           appearance/cut/uncovered.cpp
                                            appearance/refit/skin_file.cpp
                                            appearance/refit/body_fit.cpp
                                            appearance/refit/women_pieces.cpp)
