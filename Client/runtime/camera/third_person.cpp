@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +18,9 @@
 #include "../keybinds/keybinds.hpp"
 #include "MinHook.h"
 #include "camera_setting.hpp"
+#include "look_around.hpp"
 #include "view_steps.hpp"
+#include "walk_by_view.hpp"
 
 namespace kcds::runtime::camera::third_person {
 namespace {
@@ -27,6 +30,8 @@ namespace keybinds = kcds::runtime::keybinds;
 
 // The view key's action in the game's key bindings.
 constexpr const char* kViewAction = "kcds_third_person";
+// Turns the camera round the player, on and off.
+constexpr const char* kLookAroundAction = "kcds_look_around";
 
 // The services object's camera manager.
 constexpr std::size_t kServicesCameraManager = 56;
@@ -87,6 +92,29 @@ using CameraInput = std::intptr_t(__fastcall*)(void* camera, const void* event);
 CameraInput original_camera_input = nullptr;
 MouseBlocked mouse_blocked = nullptr;
 bool told_blocked = false;
+// Looking round the player (look_around.hpp): whether it is on, whether it began in the first
+// person, whether the mouse is the camera's now, the mouse's turn since the last view update, and
+// when that was.
+look_around::View around;
+bool looking_around = false;
+// Whether it turns now: a drawn weapon is aimed with the mouse, so the view stands behind the body
+// until it is put away.
+bool turning_around = false;
+bool around_from_first_person = false;
+bool around_key_was_down = false;
+bool mouse_turns_around = false;
+look_around::Angles mouse_turned;
+// Where the game's own view looks (degrees): the way the player walks and the body follows.
+float game_heading = 0.0f;
+// Degrees the view turns for a pixel of the mouse, by the player's own settings, and the
+// controller's stick (-1 to 1, to the left and up positive) with its speed (degrees a second).
+look_around::Angles mouse_scale{0.12f, 0.12f};
+look_around::Angles stick;
+constexpr float kStickSpeed = 150.0f;
+using Clock = std::chrono::steady_clock;
+Clock::time_point around_ticked;
+Clock::time_point walk_ticked;
+constexpr float kDegrees = 180.0f / 3.14159265f;
 
 const char* mode_name(Mode value) {
   switch (value) {
@@ -184,18 +212,14 @@ bool script_levels_pitch = false;
 // forward.
 constexpr float kScriptPitchRadians = -12.0f * 3.14159265f / 180.0f;
 
-void level_view(float* rotation, float forward[3]) {
-  const float flat = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1]);
-  if (!(flat > 1e-4f)) {
-    return;
-  }
+// Turns the view to a heading and a pitch (radians), level at the sides.
+void aim_view(float* rotation, float forward[3], float yaw, float pitch) {
   // The heading about z (forward (0, 1, 0) turned by yaw is (-sin, cos, 0)), then the pitch about
   // the view's own x.
-  const float yaw = std::atan2(-forward[0] / flat, forward[1] / flat);
   const float sy = std::sin(yaw * 0.5f);
   const float cy = std::cos(yaw * 0.5f);
-  const float sp = std::sin(kScriptPitchRadians * 0.5f);
-  const float cp = std::cos(kScriptPitchRadians * 0.5f);
+  const float sp = std::sin(pitch * 0.5f);
+  const float cp = std::cos(pitch * 0.5f);
   // (0, 0, sy, cy) · (sp, 0, 0, cp)
   rotation[0] = cy * sp;
   rotation[1] = sy * sp;
@@ -203,6 +227,38 @@ void level_view(float* rotation, float forward[3]) {
   rotation[3] = cy * cp;
   const float ahead[3] = {0.0f, 1.0f, 0.0f};
   turned(rotation, ahead, forward);
+}
+
+void level_view(float* rotation, float forward[3]) {
+  const float flat = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1]);
+  if (!(flat > 1e-4f)) {
+    return;
+  }
+  aim_view(rotation, forward, std::atan2(-forward[0] / flat, forward[1] / flat),
+           kScriptPitchRadians);
+}
+
+// Turns the view round the player while the look-around is on, and back after it.
+void turn_around(float* rotation, float forward[3]) {
+  const auto now = Clock::now();
+  const float seconds = (std::min)(std::chrono::duration<float>(now - around_ticked).count(), 0.1f);
+  around_ticked = now;
+  const float stick_turn = kStickSpeed * seconds;
+  const look_around::Angles turned_by{mouse_turned.yaw + stick.yaw * stick_turn,
+                                      mouse_turned.pitch + stick.pitch * stick_turn};
+  mouse_turned = {};
+  if (!turning_around && !around.active()) {
+    return;
+  }
+  const look_around::Angles game{
+      std::atan2(-forward[0], forward[1]) * kDegrees,
+      std::asin((std::clamp)(forward[2], -1.0f, 1.0f)) * kDegrees,
+  };
+  game_heading = game.yaw;
+  const look_around::Angles view = around.step(turning_around, game, turned_by, seconds);
+  if (around.active()) {
+    aim_view(rotation, forward, view.yaw / kDegrees, view.pitch / kDegrees);
+  }
 }
 
 // Places the camera over the shoulder and in front of the world, with the game's rotation.
@@ -215,7 +271,6 @@ void place_camera(float* params) {
   kcds::runtime::props::entity::world_position(body, feet);
   const ScriptView seat = script_view();
   const float pivot_height = seat.on ? seat.height : kPivotHeight;
-  const float shoulder = seat.on ? seat.shoulder : kShoulder;
   const float distance = seat.on ? seat.distance : player_distance();
   const float pivot[3] = {feet[0], feet[1], feet[2] + pivot_height};
   const float ahead[3] = {0.0f, 1.0f, 0.0f};
@@ -226,6 +281,9 @@ void place_camera(float* params) {
   if (script_animation && script_levels_pitch) {
     level_view(params + 3, forward);
   }
+  turn_around(params + 3, forward);
+  // Looked at from the front or the side, the player is in the middle of the picture.
+  const float shoulder = (seat.on ? seat.shoulder : kShoulder) * (1.0f - around.share());
   turned(params + 3, side, right);
   float way[3] = {};
   for (int axis = 0; axis < 3; ++axis) {
@@ -276,6 +334,7 @@ std::intptr_t __fastcall hooked_view_update(void* manager, float* params) {
     place_camera(params);
   } else {
     kept_distance = 0.0f;
+    around.reset();
     if (params && script_animation && bytes[kManagerThirdPerson] == 0 &&
         bytes[kManagerOtherView] == 0) {
       keep_ahead_of_body(params);
@@ -304,7 +363,7 @@ std::intptr_t __fastcall hooked_camera_input(void* camera, const void* event) {
     log_line("CAMERA third person mouse %s", blocked ? "held for the UI" : "free");
   }
   told_blocked = blocked;
-  if (blocked) {
+  if (blocked || turning_around) {
     return 0;
   }
   const std::intptr_t result = original_camera_input(camera, event);
@@ -351,6 +410,8 @@ bool install(ServicesGetter services, void* view_update, Logger logger) {
   // Its key in the KCDS group of the game's key bindings, F5 by default.
   keybinds::add_builtin_group(keybinds::kKcdsGroup, keybinds::kKcdsGroupLabel);
   keybinds::add_builtin_action(kViewAction, keybinds::kKcdsGroup, "Third person view", "f5");
+  keybinds::add_builtin_action(kLookAroundAction, keybinds::kKcdsGroup,
+                               "Look around yourself (third person)", "f7");
   const bool placed = view_update &&
                       MH_CreateHook(view_update, reinterpret_cast<void*>(hooked_view_update),
                                     reinterpret_cast<void**>(&original_view_update)) == MH_OK &&
@@ -465,6 +526,7 @@ void frame(bool game_window_foreground, bool text_input_open, bool game_screen_o
   }
   if (key_taken) {
     // The key's own steps again.
+    around_from_first_person = false;
     wheel_distance = 0.0f;
   }
   if (mode == Mode::Disabled) {
@@ -489,6 +551,80 @@ void frame(bool game_window_foreground, bool text_input_open, bool game_screen_o
     view_step = view_steps::next(step, true);
     select_view(manager, view_step.load() != 0, "key");
   }
+}
+
+void look_around(bool key_free, bool mouse_free, bool weapon_drawn) {
+  const bool key_down = keybinds::held(kLookAroundAction);
+  const bool pressed = key_down && !around_key_was_down && key_free;
+  around_key_was_down = key_down;
+  mouse_turns_around = mouse_free;
+  auto* manager = camera_manager();
+  const bool was = looking_around;
+  if (!manager || mode == Mode::Disabled) {
+    looking_around = false;
+  } else if (pressed && !looking_around) {
+    around_from_first_person = manager[kManagerThirdPerson] == 0;
+    if (around_from_first_person) {
+      view_step = 0;
+      wheel_distance = 0.0f;
+      select_view(manager, true, "look around");
+    }
+    looking_around = true;
+    mouse_turned = {};
+    stick = {};
+  } else if (pressed) {
+    looking_around = false;
+    if (around_from_first_person && mode == Mode::Allowed && !script_view().on) {
+      select_view(manager, false, "look around");
+    }
+  } else if (manager[kManagerThirdPerson] == 0) {
+    // The first person again (F5, the wheel, a game screen).
+    looking_around = false;
+  }
+  if (looking_around != was && log_line) {
+    log_line("CAMERA look around %s", looking_around ? "on" : "off");
+  }
+  turning_around = looking_around && !weapon_drawn;
+}
+
+void walk_by_camera(bool may_walk) {
+  const auto now = Clock::now();
+  const float seconds = (std::min)(std::chrono::duration<float>(now - walk_ticked).count(), 0.1f);
+  walk_ticked = now;
+  // A script's animation has the body.
+  const bool walks =
+      may_walk && turning_around && around.active() && !(script_animation && script_levels_pitch);
+  walk_by_view::frame(walks, around.now().yaw, game_heading, seconds, mouse_scale.yaw);
+}
+
+bool looking_round() {
+  return looking_around;
+}
+
+void set_turn_scale(float yaw, float pitch) {
+  mouse_scale = {yaw, pitch};
+}
+
+bool take_turn(const char* action, unsigned mode, float value) {
+  constexpr unsigned kReleased = 2;
+  const bool controller = std::strncmp(action, "xi_", 3) == 0;
+  const char* name = controller ? action + 3 : action;
+  const bool yaw = std::strcmp(name, "rotateyaw") == 0;
+  if (!turning_around || walk_by_view::sending() ||
+      (!yaw && std::strcmp(name, "rotatepitch") != 0)) {
+    return false;
+  }
+  if (controller) {
+    // The stick's place, until it says another.
+    const float place = mode == kReleased || !mouse_turns_around ? 0.0f : value;
+    (yaw ? stick.yaw : stick.pitch) = yaw ? -place : place;
+  } else if (mouse_turns_around) {
+    // The mouse's way in pixels, to the right and down positive.
+    (yaw ? mouse_turned.yaw : mouse_turned.pitch) -=
+        value * (yaw ? mouse_scale.yaw : mouse_scale.pitch);
+  }
+  // The release of an action is the game's in any case.
+  return mode != kReleased;
 }
 
 bool script_view_on() {
@@ -517,6 +653,12 @@ void reset() {
   script_view_shown = false;
   key_was_down = false;
   held_for_screen = false;
+  looking_around = false;
+  turning_around = false;
+  around_key_was_down = false;
+  walk_by_view::forget_keys();
+  walk_by_view::frame(false, 0.0f, 0.0f, 0.0f, mouse_scale.yaw);
+  around.reset();
   if (!changed_view) {
     return;
   }

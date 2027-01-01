@@ -4,6 +4,7 @@
 
 #include "../camera/photo_mode.hpp"
 #include "../camera/third_person.hpp"
+#include "../camera/walk_by_view.hpp"
 #include "../core/client_internal.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -89,6 +90,7 @@ kcds::runtime::knockout::Natives resolve_knockout_natives() {
       "48 8B C4 48 89 58 08 48 89 78 10 55 48 8B EC 48 83 EC 70 80 3A 01 48 8B FA 0F 29 70 E8 "
       "48 8B D9 0F 29 78 D8 0F 85 BD 01 00 00 83 7A 04 08");
   kcds::runtime::camera::third_person::install_mouse_gate(camera_input, camera_mouse_blocked);
+  kcds::runtime::camera::walk_by_view::install(press_player_action);
   return knockout_natives;
 }
 

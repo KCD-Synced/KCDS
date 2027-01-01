@@ -154,8 +154,11 @@ public static class LocalVoice
 /// shoulder, behind a point at head height, and stops in front of walls, trees and the ground
 /// rather than passing through. The mouse wheel moves it nearer and farther, 1 m to 4 m, and goes
 /// between the first and the third person; setLimits and player.setThirdPersonLimits change that,
-/// and each player can narrow it further, or switch the wheel off, in Settings &gt; KCDS. (Server
-/// only.)
+/// and each player can narrow it further, or switch the wheel off, in Settings &gt; KCDS. F7 turns
+/// the camera round the player with the mouse, all the way to the front, while the body keeps its
+/// heading; walking then goes by the camera, forward to where it looks, and the body turns that
+/// way. With a weapon drawn the camera stays behind the player. F7 again puts it back behind them.
+/// Both keys can be changed in the key bindings. (Server only.)
 /// </summary>
 public static class ThirdPerson
 {

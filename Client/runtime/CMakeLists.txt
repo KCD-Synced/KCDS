@@ -224,6 +224,10 @@ if(KCD2S_BUILD_TESTS)
     SOURCES replicas/motion_index_test.cpp)
   kcd2s_add_test(NAME runtime.view_steps TARGET test_runtime_view_steps
     SOURCES camera/tests/view_steps_test.cpp)
+  kcd2s_add_test(NAME runtime.look_around TARGET test_runtime_look_around
+    SOURCES camera/tests/look_around_test.cpp)
+  kcd2s_add_test(NAME runtime.walk_direction TARGET test_runtime_walk_direction
+    SOURCES camera/tests/walk_direction_test.cpp)
   kcd2s_add_test(NAME runtime.dice_pieces TARGET test_runtime_dice_pieces
     SOURCES dice/tests/dice_pieces_test.cpp)
   kcd2s_add_test(NAME runtime.script_pitch TARGET test_runtime_script_pitch
@@ -1149,7 +1153,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
   # NoClip's free camera (noclip).
   target_sources(kcd2s-game-client PRIVATE camera/anchor_view.cpp camera/photo_mode.cpp noclip/free_camera.cpp)
   # The game's third-person camera on F5, under the server's ThirdPerson mode (camera).
-  target_sources(kcd2s-game-client PRIVATE camera/third_person.cpp camera/camera_setting.cpp)
+  target_sources(kcd2s-game-client PRIVATE camera/third_person.cpp camera/walk_by_view.cpp
+    camera/camera_setting.cpp)
   # The server's scripted camera shots (camera).
   target_sources(kcd2s-game-client PRIVATE camera/camera_shot.cpp)
   target_sources(kcd2s-game-client PRIVATE camera/view_shake.cpp)

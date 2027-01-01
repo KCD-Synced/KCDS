@@ -4,6 +4,7 @@
 #include "../attach/player_attach.hpp"
 #include "../camera/free_look.hpp"
 #include "../camera/third_person.hpp"
+#include "../camera/walk_by_view.hpp"
 #include "../action_hints/resource_action_hints.hpp"
 #include "../carts/placed_carts.hpp"
 #include "../chat/chat_overlay.hpp"
@@ -421,10 +422,18 @@ void* __fastcall hooked_player_input_action(void* self, const char** action, uns
                                  local_combat_actor.load();
   if (!local || !action || !*action)
     return original_player_input_action(self, action, mode, value);
+  // The movement keys walk by the third person's camera while it turns round the player.
+  if (kcds::runtime::camera::walk_by_view::take(*action, mode, value)) {
+    return nullptr;
+  }
   // A game action a resource holds off does nothing (Controls.blockAction), and nor
   // does the release of a press held off; the release of a key held when it was disabled still
   // goes through, so it does not stay down (input/resource_input.hpp hold_off).
   if (kcds::runtime::input::hold_off(*action, mode)) {
+    return nullptr;
+  }
+  // The mouse turns the third person's camera round the player, not the body.
+  if (kcds::runtime::camera::third_person::take_turn(*action, mode, value)) {
     return nullptr;
   }
   // A tap of the game's draw key draws or holsters too (the game acts only on a hold).

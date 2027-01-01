@@ -3,7 +3,10 @@
 
 #include "third_person_tick.hpp"
 
+#include <cstdlib>
+
 #include "../architect/local_mode.hpp"
+#include "../branding/runtime_branding.hpp"
 #include "../chat/chat_overlay.hpp"
 #include "../core/log.hpp"
 #include "../crafting/alchemy.hpp"
@@ -15,9 +18,11 @@
 #include "../interactions/world_interactions.hpp"
 #include "../noclip/free_camera.hpp"
 #include "../props/placer.hpp"
+#include "../weapons/weapon_set.hpp"
 #include "camera_shot.hpp"
 #include "photo_mode.hpp"
 #include "third_person.hpp"
+#include "walk_by_view.hpp"
 
 namespace kcds::game_client {
 namespace {
@@ -64,6 +69,20 @@ int wheel_notches(bool camera_has_wheel) {
   return notches;
 }
 
+// The camera turns round the player as fast as the game's own view turns: a 300th of the player's
+// mouse sensitivity in degrees a pixel (0.12 at 36, measured), and upside down with their inverted
+// mouse.
+void set_turn_scale() {
+  const auto setting = [](const char* name) {
+    return std::strtof(kcds::runtime::branding::cvar_value(name).c_str(), nullptr);
+  };
+  constexpr float kUsualSensitivity = 36.0f;
+  const float sensitivity = setting("cl_sensitivity");
+  const float degrees = (sensitivity > 0.0f ? sensitivity : kUsualSensitivity) / 300.0f;
+  camera::third_person::set_turn_scale(degrees,
+                                       setting("cl_invertMouse") != 0.0f ? -degrees : degrees);
+}
+
 }  // namespace
 
 void tick_third_person() {
@@ -73,6 +92,18 @@ void tick_third_person() {
   const bool screen_open = game_screen_open();
   const bool has_wheel = foreground && !camera_mouse_blocked() && !page_over_world.load() &&
                          !screen_open && !other_camera() && !something_else_has_wheel();
+  const bool key_free =
+      foreground && !ui_owns_input() && !page_over_world.load() && !screen_open && !other_camera();
+  camera::third_person::look_around(key_free, key_free && !camera_mouse_blocked(),
+                                    kcds::runtime::weapons::set::drawn(local_combat_actor.load()));
+  if (!foreground) {
+    camera::walk_by_view::forget_keys();
+  }
+  camera::third_person::walk_by_camera(key_free && !local_rider_seated.load() &&
+                                       !kcds::runtime::dialogue::showing());
+  if (camera::third_person::looking_round()) {
+    set_turn_scale();
+  }
   camera::third_person::frame(foreground, ui_owns_input() || page_over_world.load(), screen_open,
                               wheel_notches(has_wheel));
 }

@@ -41,6 +41,12 @@
 // for a focused page did not stop it. The listener is hooked and those events are
 // dropped while the UI owns the mouse.
 //
+// Looking around (F7 by default, on and off): the mouse turns the camera round the player and the
+// body keeps its heading (look_around.hpp) until the player walks: where the camera looks
+// (walk_by_view.hpp). From the first person the key brings the third, and
+// goes back to the first. The turn is taken from the game's own look actions before the player's
+// input hears them (take_turn).
+//
 // Engine thread.
 #pragma once
 
@@ -101,6 +107,24 @@ void set_script_animation(bool running, bool levels_pitch);
 // place.
 void frame(bool game_window_foreground, bool text_input_open, bool game_screen_open,
            int wheel_notches);
+
+// Every frame before frame(). key_free: the key is the player's now (the focus, no text input, page
+// or game screen). mouse_free: and the mouse too, no other camera has it.
+// weapon_drawn: the view stands behind the body meanwhile, which the mouse turns.
+void look_around(bool key_free, bool mouse_free, bool weapon_drawn);
+
+// Every frame after look_around(): while the camera turns round the player, the movement keys walk
+// by it (walk_by_view.hpp). may_walk: the player is on foot and the keys are theirs.
+void walk_by_camera(bool may_walk);
+
+// Whether the camera turns round the player now, and how far it turns for a pixel of the mouse
+// (degrees; a negative pitch for an inverted mouse).
+bool looking_round();
+void set_turn_scale(float yaw, float pitch);
+
+// A look action of the local player's input (rotateyaw, rotatepitch and the controller's): true
+// when the camera took it, and the body must not turn by it.
+bool take_turn(const char* action, unsigned mode, float value);
 
 // Whether a client script holds the third person (Camera.setThirdPerson). Any thread.
 bool script_view_on();
