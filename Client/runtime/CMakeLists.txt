@@ -1018,6 +1018,7 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            appearance/skin_binding_install.cpp
                                            appearance/skin_buffers.cpp
                                            appearance/head_pieces.cpp
+                                           appearance/cut/bared_body.cpp
                                            appearance/cut/blade_path.cpp
                                            appearance/cut/cloth_mesh.cpp
                                            appearance/cut/cut_mesh.cpp

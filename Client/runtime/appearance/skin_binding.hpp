@@ -130,4 +130,9 @@ void replace_material(void* object, int lod, void* material);
 // the entity is not drawn as expected.
 bool dye_like(void* entity, void* attachment);
 
+// Dyes the skin on `attachment` as the one on `as` is: a body's complexion too is such an instance.
+// The game gives a piece a new one whenever it puts it on, so this is asked for again then. False
+// when the other has none or the game's setter is not as expected.
+bool dye_skin_like(void* attachment, void* as);
+
 }  // namespace kcds::runtime::appearance::skin_binding

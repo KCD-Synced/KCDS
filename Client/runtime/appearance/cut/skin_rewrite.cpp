@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <map>
+#include <numeric>
 #include <utility>
 
 namespace kcds::runtime::appearance::cut {
@@ -906,6 +907,22 @@ Bytes rewrite_skin(const Bytes& bytes, const CutMesh& mesh, const std::vector<Na
   return chunk_file(chunks);
 }
 
+CutMesh uncut_mesh(const SkinSurface& surface) {
+  CutMesh mesh;
+  const std::size_t vertices = surface.positions.size() / 3;
+  mesh.positions = surface.positions;
+  mesh.indices = surface.indices;
+  mesh.triangle_sources.resize(surface.indices.size() / 3);
+  std::iota(mesh.triangle_sources.begin(), mesh.triangle_sources.end(), 0u);
+  mesh.cut_off.assign(mesh.triangle_sources.size(), 0);
+  mesh.sides.assign(vertices, 0);
+  mesh.sources.resize(vertices);
+  for (std::size_t vertex = 0; vertex < vertices; ++vertex) {
+    mesh.sources[vertex].vertices = {std::uint32_t(vertex), 0, 0};
+  }
+  return mesh;
+}
+
 Bytes settled_skin(const Bytes& bytes, const CutMesh& mesh, const std::vector<float>& positions) {
   if (positions.size() != mesh.positions.size()) {
     return {};
@@ -1019,17 +1036,7 @@ Bytes skin_held_by(const Bytes& bytes, const std::array<Vector3, 3>& rotation, c
   if (!read_skin(joined, whole) || !read_surface(joined, surface)) {
     return {};
   }
-  CutMesh mesh;
-  mesh.positions = surface.positions;
-  mesh.indices = surface.indices;
-  mesh.sources.resize(whole.vertices);
-  for (std::uint32_t vertex = 0; vertex < whole.vertices; ++vertex) {
-    mesh.sources[vertex].vertices = {vertex, 0, 0};
-  }
-  for (std::uint32_t triangle = 0; triangle < surface.indices.size() / 3; ++triangle) {
-    mesh.triangle_sources.push_back(triangle);
-  }
-  return rewrite_skin(joined, mesh, {});
+  return rewrite_skin(joined, uncut_mesh(surface), {});
 }
 
 bool read_shapes(const Bytes& bytes, std::vector<ReadShape>& shapes) {

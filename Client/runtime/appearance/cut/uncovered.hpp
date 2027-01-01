@@ -61,8 +61,10 @@ Uncovered uncovered_by(const CutMesh& mesh, const std::vector<float>& opened);
 bool bares(const Uncovered& cut, const Vector3& place);
 
 // Whether `place`, where the skin faces along `normal`, shows with all that is worn: each cut piece
-// over it bares it there, and no other clothes cover it.
-bool is_bared(const WornOver& over, const Vector3& place, const Vector3& normal);
+// over it bares it there, and no other clothes cover it. Also what lies close under a piece nearer
+// than `under_cut` to where it is cut.
+bool is_bared(const WornOver& over, const Vector3& place, const Vector3& normal,
+              float under_cut = 0.0f);
 
 // How far a place that shows is moved in, so that it does not stick out through the cloth still
 // over it when the body moves. Nothing where the cloth fell.
@@ -76,5 +78,11 @@ ClothSurface surface_of(const std::vector<std::uint8_t>& bytes,
 // The skin with the vertices that are bared out of every group and tucked in under the cloth.
 // Empty when there are none or it is no skin.
 std::vector<std::uint8_t> bared_skin(const std::vector<std::uint8_t>& bytes, const WornOver& over);
+
+// What is bared of a part of the body that the clothes replaced, so that the body has none of it:
+// only those triangles of its skin, tucked in under the cloth, and some way on under it, so that
+// one does not see it end when one looks in at the cut. Empty when there are none or it is
+// no skin.
+std::vector<std::uint8_t> bared_part(const std::vector<std::uint8_t>& bytes, const WornOver& over);
 
 }  // namespace kcds::runtime::appearance::cut

@@ -17,6 +17,7 @@
 #include "../../animation/bone_lengths.hpp"
 #include "../../animation/joint_swings.hpp"
 #include "../../core/log.hpp"
+#include "../cut/bared_body.hpp"
 #include "../cut/worn_skin.hpp"
 #include "../background_jobs.hpp"
 #include "../game_skins.hpp"
@@ -804,7 +805,8 @@ std::optional<std::vector<BodySkin>> body_under(const std::vector<worn::Worn>& s
   std::set<std::string> paths;
   for (const worn::Worn& one : skins) {
     const std::string path = original_of(one.path);
-    if (is_body(path)) {
+    // What a cut bares of a part lies under clothes without that part.
+    if (is_body(path) && !is_below(path, cut::bared_body::kFolder)) {
       paths.insert(path);
     }
   }

@@ -1,5 +1,7 @@
 #include "skin_binding.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <vector>
@@ -52,6 +54,12 @@ constexpr std::size_t kReplaceMaterial = 15;
 // one).
 constexpr std::size_t kSkinLook = 48;
 constexpr std::size_t kLookAddRef = 1;
+// The interface's setter of it, which lets go of the reference it is given, and how that begins
+// (-1 for a byte that differs). Skins on simulated cloth have the same one.
+constexpr std::size_t kSetSkinLook = 12;
+constexpr std::array<int, 24> kSetSkinLookCode = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x83,
+                                                  0xC1, 0x30, 0x48, 0x8B, 0xDA, 0xE8, -1,   -1,
+                                                  -1,   -1,   0x48, 0x8B, 0x0B, 0x48, 0x85, 0xC9};
 // CEntity GetProxy(0), the render node of its render proxy; the node's setter of the look, which
 // lets go of the reference it is given.
 constexpr std::size_t kEntityProxy = 74;
@@ -150,6 +158,12 @@ bool set_cloth_rest(void* attachment, const ClothRest& rest) {
       void(__fastcall*)(void* attachment, const GameArray* points, const GameArray* normals);
   reinterpret_cast<SetRest>(natives.set_cloth_rest)(attachment, &points, &normals);
   return true;
+}
+
+// An attachment's skin interface, or null.
+void* skins_of(void* attachment) {
+  using Get = void*(__fastcall*)(void* object);
+  return attachment ? slot_of<Get>(attachment, kSkinInterface)(attachment) : nullptr;
 }
 
 }  // namespace
@@ -387,12 +401,11 @@ bool dye_like(void* entity, void* attachment) {
   if (!entity || !attachment || !natives.own_look) {
     return false;
   }
-  using Get = void*(__fastcall*)(void* object);
-  void* skins = slot_of<Get>(attachment, kSkinInterface)(attachment);
+  void* skins = skins_of(attachment);
   if (!skins) {
     return false;
   }
-  void* look = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(skins) + kSkinLook);
+  void* look = field_of<void*>(skins, kSkinLook);
   using GetProxy = void*(__fastcall*)(void* entity, int type);
   void* node = look ? slot_of<GetProxy>(entity, kEntityProxy)(entity, 0) : nullptr;
   using SetLook = void(__fastcall*)(void* node, void** look);
@@ -402,6 +415,28 @@ bool dye_like(void* entity, void* attachment) {
   using AddRef = void(__fastcall*)(void* look);
   slot_of<AddRef>(look, kLookAddRef)(look);
   slot_of<SetLook>(node, kNodeSetLook)(node, &look);
+  return true;
+}
+
+bool dye_skin_like(void* attachment, void* as) {
+  void* skins = skins_of(attachment);
+  void* others = skins_of(as);
+  void* look = others ? field_of<void*>(others, kSkinLook) : nullptr;
+  if (!skins || !look) {
+    return false;
+  }
+  if (field_of<void*>(skins, kSkinLook) == look) {
+    return true;
+  }
+  const auto* code = slot_of<const std::uint8_t*>(skins, kSetSkinLook);
+  if (!std::equal(kSetSkinLookCode.begin(), kSetSkinLookCode.end(), code,
+                  [](int known, std::uint8_t byte) { return known < 0 || known == int(byte); })) {
+    return false;
+  }
+  using AddRef = void(__fastcall*)(void* look);
+  slot_of<AddRef>(look, kLookAddRef)(look);
+  using SetLook = void(__fastcall*)(void* skins, void** look);
+  slot_of<SetLook>(skins, kSetSkinLook)(skins, &look);
   return true;
 }
 
