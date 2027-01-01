@@ -12,6 +12,7 @@
 #include "../../core/log.hpp"
 #include "../../core/natives.hpp"
 #include "../../level/model_parts.hpp"
+#include "../outfit.hpp"
 #include "../shape/shape_layers.hpp"
 #include "../skin_binding.hpp"
 #include "quiet_body.hpp"
@@ -151,8 +152,8 @@ void drop(const Next& next) {
   }
 }
 
-// Whether the game puts clothes on the body or takes some off.
-bool being_dressed(void* manager) {
+// Whether the game is still binding a piece to the body or taking one off.
+bool binds_pieces(void* manager) {
   using GetState = std::uint8_t(__fastcall*)(void* attachment);
   for (std::uint32_t index = 0; index < kMostAttachments; ++index) {
     void* attachment = binding::attachment_at(manager, index);
@@ -213,7 +214,7 @@ bool is_model(const std::string& path, const std::string& model) {
   return shape::model_name(path) == plain(model);
 }
 
-void heed_dressing(void* manager) {
+void heed_dressing(void* manager, void* actor) {
   if (!manager) {
     return;
   }
@@ -223,9 +224,11 @@ void heed_dressing(void* manager) {
   const bool beside = std::any_of(nexts.begin(), nexts.end(), [manager](const auto& entry) {
     return entry.second.manager == manager;
   });
-  const bool dressed = (asked || beside) && being_dressed(manager);
-  body.quiet.frame(asked, dressed);
-  if (!dressed) {
+  if (!asked && !beside) {
+    body.quiet = {};
+    return;
+  }
+  if (!body.quiet.frame(asked, binds_pieces(manager), outfit::clothing(actor))) {
     return;
   }
   // The game makes one skeleton for every skin on the body, those beside its pieces too. The new

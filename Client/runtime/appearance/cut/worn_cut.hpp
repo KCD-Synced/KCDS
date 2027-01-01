@@ -37,9 +37,11 @@ struct Fields {
   std::string_view steps;
 };
 
-// Shows the cuts of the player `player`; `entity` is the player's body here, or null. In the
-// clothes as the layers on that body reshape them (shape::layers_on).
-void show(std::uint32_t player, void* entity, void* local, const Fields& fields, double now);
+// Shows the cuts of the player `player`; `entity` is the player's body here, or null, and `actor`
+// the actor whose clothes it wears. In the clothes as the layers on that body reshape them
+// (shape::layers_on).
+void show(std::uint32_t player, void* entity, void* actor, void* local, const Fields& fields,
+          double now);
 
 // The cuts a player's body shows now, for shape::show.
 shape::Cuts shown_cuts(std::uint32_t player);

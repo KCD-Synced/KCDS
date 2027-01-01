@@ -56,9 +56,9 @@ bool is_model(const std::string& path, const std::string& model);
 // the piece would be gone for some frames. Also true when the game takes too long.
 bool ready(const Worn& worn, void* skin);
 
-// Every frame for a body, before ready(): while the game dresses it nothing of ours is beside its
-// pieces, and ready() stays false until that is over.
-void heed_dressing(void* manager);
+// Every frame for a body and its actor, before ready(): while the game dresses it nothing of ours
+// is beside its pieces, and ready() stays false until that is over.
+void heed_dressing(void* manager, void* actor);
 
 // Once a second for a body: takes away what ready() put on it and nobody asked for since.
 void drop_unasked(void* manager);

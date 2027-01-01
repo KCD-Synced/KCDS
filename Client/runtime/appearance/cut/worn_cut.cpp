@@ -1029,7 +1029,8 @@ bool suits(const Piece& piece, const std::vector<shape::Layer>& layers) {
 
 }  // namespace
 
-void show(std::uint32_t player, void* entity, void* local, const Fields& fields, double now) {
+void show(std::uint32_t player, void* entity, void* actor, void* local, const Fields& fields,
+          double now) {
   if (!binding::installed()) {
     return;
   }
@@ -1046,7 +1047,7 @@ void show(std::uint32_t player, void* entity, void* local, const Fields& fields,
   if (!entity) {
     return;
   }
-  worn::heed_dressing(binding::attachment_manager(entity));
+  worn::heed_dressing(binding::attachment_manager(entity), actor);
   if (!(body.fields == fields) && !(body.unread && *body.unread == fields)) {
     std::vector<integration::ModelCut> orders;
     if (!integration::parse_model_cuts(fields.cuts, fields.steps, orders)) {
