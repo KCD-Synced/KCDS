@@ -164,8 +164,9 @@ function project(camera, size, point) {
 // which looks at the HUD movie every frame and tells each change ({ op: 'hudShown', part, shown },
 // every part to a new session): reading it never waits for the game, unlike rect.
 
-// The HUD parts isShown tells of: the whole HUD, the health and stamina frame, the compass.
-const SHOWN_PARTS = Object.freeze(['hud', 'vitals', 'compass']);
+// The HUD parts isShown tells of: the whole HUD, the health and stamina frame, the compass
+// and the game's photo mode, which is open while 'photoMode' is shown.
+const SHOWN_PARTS = Object.freeze(['hud', 'vitals', 'compass', 'photoMode']);
 
 // The HUD movie's clips a resource may hide, by the game's own names.
 const ELEMENTS = new Set([
@@ -604,7 +605,8 @@ class ResourceHud {
       rect(part) {
         return hudRect(part, hud.ask);
       },
-      // Whether the game draws a part of its HUD now: 'hud', 'vitals' or 'compass'.
+      // Whether the game draws a part of its HUD now: 'hud', 'vitals', 'compass' or
+      // 'photoMode'.
       isShown(part) {
         return hud.isShown(part);
       },

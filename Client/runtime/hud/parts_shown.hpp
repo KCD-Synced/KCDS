@@ -8,6 +8,9 @@
 // shows and every clip from the movie's _root down to the part is visible and not faded out, as
 // the player sees it. The engine thread looks every frame, straight at the movie; the network
 // thread tells the runtime what changed.
+//
+// The photo mode (F1) is told the same way, as the part "photoMode": the HUD element itself stays
+// shown under it, so a resource could not tell it from an interaction that hides the same clips.
 #pragma once
 
 #include <array>
@@ -17,9 +20,12 @@
 namespace kcds::runtime::hud::parts_shown {
 
 // The parts a resource can ask about: the whole HUD, the health and stamina frame at the bottom
-// (Hud.rect's 'vitals') and the compass at the top.
-constexpr std::size_t kPartCount = 3;
-constexpr const char* kPartNames[kPartCount] = {"hud", "vitals", "compass"};
+// (Hud.rect's 'vitals') and the compass at the top, looked at in the HUD's movie, and the photo
+// mode, which its manager tells.
+constexpr std::size_t kMoviePartCount = 3;
+constexpr std::size_t kPhotoMode = kMoviePartCount;
+constexpr std::size_t kPartCount = kMoviePartCount + 1;
+constexpr const char* kPartNames[kPartCount] = {"hud", "vitals", "compass", "photoMode"};
 
 // One clip on the way down to a part: its own visibility and alpha (0 to 1).
 struct ClipSeen {

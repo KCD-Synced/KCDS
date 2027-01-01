@@ -6,8 +6,9 @@
 // changes.
 //
 // The server may turn it off (Voice.setIndicator) for a resource's own view, which reads the same
-// state through LocalVoice. Set from the engine thread, painted on the render thread (the
-// overlay's Present hook), right after the watermark.
+// state through LocalVoice. It is away while the photo mode is open, unless
+// a script holds the microphone open. Set from the engine thread,
+// painted on the render thread (the overlay's Present hook), right after the watermark.
 #pragma once
 
 #include <string>

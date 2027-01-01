@@ -1,6 +1,7 @@
 #include "../parts_shown.hpp"
 
 #include <initializer_list>
+#include <string>
 #include <vector>
 
 #include "kcd2s/testkit.hpp"
@@ -57,6 +58,19 @@ KCD2S_TEST(hud_parts_shown, a_new_runtime_hears_of_every_part) {
   KCD2S_CHECK(report.take().empty());
   report.forget();
   KCD2S_CHECK_EQ(report.take().size(), kPartCount);
+}
+
+KCD2S_TEST(hud_parts_shown, the_photo_mode_is_told_beside_the_parts) {
+  Report report;
+  report.see(Shown{true, true, true, false});
+  report.take();
+  // The photo mode hides the frame and the compass; the HUD itself stays shown.
+  report.see(Shown{true, false, false, true});
+  const std::vector<Change> opened = report.take();
+  KCD2S_CHECK_EQ(opened.size(), std::size_t(3));
+  KCD2S_CHECK_EQ(opened[2].part, kPhotoMode);
+  KCD2S_CHECK(opened[2].shown);
+  KCD2S_CHECK_EQ(std::string(kPartNames[kPhotoMode]), std::string("photoMode"));
 }
 
 KCD2S_TEST(hud_parts_shown, only_the_parts_that_changed_are_told) {

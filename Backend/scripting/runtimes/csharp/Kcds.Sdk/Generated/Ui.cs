@@ -380,9 +380,11 @@ public static class Hud
     /// interaction's camera (picking a herb), and the adaptive HUD fades them out; a part hidden by a
     /// resource (setHudPart) or the knocked-out view counts as hidden too. The game client looks every
     /// frame and tells the changes, so this never waits for the game, unlike rect, and can be read as
-    /// often as you like; nativeHudShown tells each change. false outside a world. (Client only.)
+    /// often as you like; nativeHudShown tells each change. 'photoMode' is the game's photo mode (F1):
+    /// shown while it is open, so your own views can stay out of the pictures players take ('hud' stays
+    /// shown under it). false outside a world. (Client only.)
     /// </summary>
-    /// <param name="part">'hud', 'vitals' or 'compass'.</param>
+    /// <param name="part">'hud', 'vitals', 'compass' or 'photoMode'.</param>
     /// <returns>boolean</returns>
     public static bool IsShown(object? part) => Sdk.Call<bool>("ui", "Hud", "isShown", part);
 

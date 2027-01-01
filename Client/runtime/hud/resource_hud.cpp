@@ -17,6 +17,7 @@
 #include "held_settings.hpp"
 #include "knockout_clips.hpp"
 #include "kcd2s/integration/script_channel.hpp"
+#include "../camera/photo_mode.hpp"
 #include "parts_shown.hpp"
 
 namespace kcds::runtime::hud {
@@ -381,7 +382,7 @@ void set_screen(const std::map<std::string, double>& values) {
 
 // The HUD parts Hud.isShown tells of (parts_shown.hpp), by their clips' member names below the
 // HUD movie's _root (HUD.xml: Stats is bc.mc_StatsContainer.mc_StatsEle, Compass tc.compass).
-const std::vector<std::string> kPartPaths[parts_shown::kPartCount] = {
+const std::vector<std::string> kPartPaths[parts_shown::kMoviePartCount] = {
     {},
     {"bc", "mc_StatsContainer", "mc_StatsEle"},
     {"tc", "compass"},
@@ -396,7 +397,7 @@ void look_parts(bool in_world) {
   if (in_world) {
     std::vector<native_ui::ClipLook> looks;
     std::vector<parts_shown::ClipSeen> clips;
-    for (std::size_t part = 0; part < parts_shown::kPartCount; ++part) {
+    for (std::size_t part = 0; part < parts_shown::kMoviePartCount; ++part) {
       const bool element_shown = native_ui::look_down("hud", kPartPaths[part], looks);
       clips.clear();
       for (const native_ui::ClipLook& look : looks) {
@@ -404,6 +405,7 @@ void look_parts(bool in_world) {
       }
       now[part] = parts_shown::drawn(element_shown, clips, kPartPaths[part].size() + 1);
     }
+    now[parts_shown::kPhotoMode] = kcds::runtime::camera::photo_mode_open();
   }
   std::lock_guard<std::mutex> lock(parts_mutex);
   parts_report.see(now);

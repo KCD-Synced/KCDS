@@ -1331,7 +1331,8 @@ public static class EventNames
     /// health and stamina frame) or 'compass', as Hud.isShown reads it. The game hides its parts
     /// itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them
     /// out (told once faded out); a resource's setHudPart counts too. It is checked every frame and
-    /// comes only on a change; on joining, each part already shown comes once. Arguments: (part,
+    /// comes only on a change; on joining, each part already shown comes once. 'photoMode' comes with
+    /// true when the game's photo mode (F1) opens and with false when it closes. Arguments: (part,
     /// shown). (Client only.)
     /// </summary>
     public const string NativeHudShown = "nativeHudShown";

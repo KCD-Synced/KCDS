@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "../appearance/outfit.hpp"
+#include "../camera/photo_mode.hpp"
 #include "../carts/cart_parts.hpp"
 #include "../core/log.hpp"
 #include "../loader_link/payload_link.hpp"
@@ -921,7 +922,9 @@ void show_on_hud() {
   // player always sees the mic can open without holding the talk key.
   const bool forced = script_forced_non_ptt();
   indicator::State shown;
-  shown.shown = current_have_state && current_state.enabled && (current_state.indicator || forced);
+  // Not in the pictures the player takes in the photo mode (F1), but a forced one stays there too.
+  const bool wanted = current_state.indicator && !kcds::runtime::camera::photo_mode_open();
+  shown.shown = current_have_state && current_state.enabled && (wanted || forced);
   shown.forced = forced;
   shown.tier = current_state.tier;
   shown.muted = current_state.muted;

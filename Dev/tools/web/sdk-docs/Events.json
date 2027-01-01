@@ -1023,9 +1023,9 @@
       "exampleCs": "// client\nEvents.On(\"nativeScreenClosed\", (string name) =>\n{\n    if (name == \"ApseMap\")\n    {\n        Log.Info(\"the map closed\");\n    }\n});"
     },
     "nativeHudShown": {
-      "summary": "The game showed or hid a part of its own HUD in this game: 'hud' (the whole HUD), 'vitals' (the health and stamina frame) or 'compass', as Hud.isShown reads it. The game hides its parts itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them out (told once faded out); a resource's setHudPart counts too. It is checked every frame and comes only on a change; on joining, each part already shown comes once.",
+      "summary": "The game showed or hid a part of its own HUD in this game: 'hud' (the whole HUD), 'vitals' (the health and stamina frame) or 'compass', as Hud.isShown reads it. The game hides its parts itself, such as for an interaction's camera (picking a herb), and the adaptive HUD fades them out (told once faded out); a resource's setHudPart counts too. It is checked every frame and comes only on a change; on joining, each part already shown comes once. 'photoMode' comes with true when the game's photo mode (F1) opens and with false when it closes.",
       "args": [
-        ["part", "'hud', 'vitals' or 'compass'."],
+        ["part", "'hud', 'vitals', 'compass' or 'photoMode'."],
         ["shown", "true when the game draws it now."]
       ],
       "since": "1.3.3",

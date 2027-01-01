@@ -44,6 +44,18 @@ test('a change is raised once and read back without asking the game', () => {
   assert.deepEqual(sent, []);
 });
 
+test('the photo mode is told like a part', () => {
+  const { hud, facade, emitted } = setup();
+  assert.equal(facade.isShown('photoMode'), false);
+  hud.receiveShown({ part: 'photoMode', shown: true });
+  assert.equal(facade.isShown('photoMode'), true);
+  hud.receiveShown({ part: 'photoMode', shown: false });
+  assert.deepEqual(emitted, [
+    ['nativeHudShown', 'photoMode', true],
+    ['nativeHudShown', 'photoMode', false],
+  ]);
+});
+
 test('a part reported hidden that was never shown raises nothing', () => {
   const { hud, emitted } = setup();
   hud.receiveShown({ part: 'compass', shown: false });
