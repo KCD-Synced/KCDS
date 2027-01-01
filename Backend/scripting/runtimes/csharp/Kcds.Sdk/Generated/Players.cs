@@ -417,20 +417,20 @@ public partial class Player : Kcds.Players.Entity
     }
 
     /// <summary>
-    /// Sets how far behind them this player alone may put the third-person camera and what the mouse
-    /// wheel does with it, over ThirdPerson.setLimits, until null gives them the server's limits again.
-    /// Change it whenever your rules say so: by job or permission, while they play an instrument, or
-    /// when a fight starts. The player's own settings can only narrow it. Throws a TypeError for
-    /// anything else than such an object or null, and a RangeError for a distance out of range. (Server
-    /// only.)
+    /// Sets how far behind them this player alone may put the third-person camera, what the mouse wheel
+    /// does with it and when they may move freely under it, over ThirdPerson.setLimits, until null
+    /// gives them the server's limits again. Change it whenever your rules say so: by job or
+    /// permission, while they play an instrument, or when a fight starts. The player's own settings can
+    /// only narrow it. Throws a TypeError for anything else than such an object or null, and a
+    /// RangeError for a distance out of range. (Server only.)
     /// </summary>
-    /// <param name="limits">{ maxDistance?, wheel? } as in ThirdPerson.setLimits, where one left out stays the server's, or null.</param>
+    /// <param name="limits">{ maxDistance?, wheel?, freeMovement? } as in ThirdPerson.setLimits, where one left out stays the server's, or null.</param>
     /// <returns>void</returns>
     public void SetThirdPersonLimits(object? limits) => CallMember("setThirdPersonLimits", limits);
 
     /// <summary>
-    /// The third-person limits they have now, as { maxDistance, wheel }: their own, or else the
-    /// server's. The player's own settings may be narrower and are not in it. (Server only.)
+    /// The third-person limits they have now, as { maxDistance, wheel, freeMovement }: their own, or
+    /// else the server's. The player's own settings may be narrower and are not in it. (Server only.)
     /// </summary>
     public JsValue ThirdPersonLimits
     {

@@ -5565,7 +5565,7 @@ class Host {
               !shown || shown->tag() != sdk::Tag::Bool || shown->as_bool());
         } else if (op == "thirdPerson") {
           // Which third-person mode and limits one player's camera follows: { id, mode, wheel,
-          // farthest }, mode and wheel being the wire's values and farthest metres.
+          // farthest, freeMovement }, farthest being metres and the others the wire's values.
           const auto within = [&e](const char* name, double most) {
             const double value = number(e, name);
             return std::isfinite(value) ? std::clamp(value, 0.0, most) : 0.0;
@@ -5574,6 +5574,7 @@ class Host {
           rules.mode = std::uint8_t(within("mode", 255));
           rules.wheel = std::uint8_t(within("wheel", 255));
           rules.farthest_cm = std::uint16_t(std::lround(within("farthest", 600) * 100));
+          rules.free_movement = std::uint8_t(within("freeMovement", 255));
           server_.send_third_person(core::EntityId(number(e, "id")), rules);
         } else if (op == "worldRaycast") {
           // A ray for one ready player's game to trace: { id, request, query: 0 the

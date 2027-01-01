@@ -24,10 +24,10 @@
 // no collision, turning about a point ahead of the body, so it went into walls, trees and under the
 // ground. The manager's view update has it fill the view's parameters (SViewParams:
 // position floats 0-2, rotation quaternion x, y, z, w floats 3-6); after it the camera is placed
-// again with the game's rotation: over the right shoulder, behind a point at head height above the
-// body, and in front of the first solid thing between that point and there (the line-of-sight
-// ray, physics/line_of_sight.hpp: terrain, static geometry, vegetation, props). It comes forward
-// at once and goes back out gently.
+// again with the game's rotation: over the shoulder the player chose (camera_setting.hpp), behind a
+// point at head height above the body, and in front of the first solid thing between that point and
+// there (the line-of-sight ray, physics/line_of_sight.hpp: terrain, static geometry, vegetation,
+// props). It comes forward at once and goes back out gently.
 //
 // The first-person camera under a script animation: looking down, the game keeps its camera ahead
 // of the body (0.14 m ahead of the head, 0.2 m of the spine, measured at 65 degrees down), so the
@@ -40,6 +40,8 @@
 // 267 orbits it, 268 changes its distance), not to the action maps, so turning the action maps off
 // for a focused page did not stop it. The listener is hooked and those events are
 // dropped while the UI owns the mouse.
+//
+// The view's heading is the body's, unless free movement keeps one of its own (free_move.hpp).
 //
 // Engine thread.
 #pragma once

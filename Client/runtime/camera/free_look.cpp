@@ -117,12 +117,6 @@ void set_controls_held(bool hold) {
   }
 }
 
-// Where the body faces (degrees from +Y, rising to the left).
-double heading_of(void* entity) {
-  const float* matrix = slot<GetWorldTM>(entity, kGetWorldTM)(entity);
-  return std::atan2(-double(matrix[1]), double(matrix[5])) * 180 / kPi;
-}
-
 // One frame of the mouse: the pointer's move from the window's centre turns the view.
 void turn_by_mouse() {
   double yaw_turn = 0;
@@ -146,6 +140,11 @@ void stop(const char* why) {
 }
 
 }  // namespace
+
+double heading_of(void* entity) {
+  const float* matrix = slot<GetWorldTM>(entity, kGetWorldTM)(entity);
+  return std::atan2(-double(matrix[1]), double(matrix[5])) * 180 / kPi;
+}
 
 void install(const FreeLookNatives& given, Logger logger) {
   natives = given;

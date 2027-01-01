@@ -52,9 +52,11 @@ constexpr const char* kEcho = "KcdsVoiceEcho";
 constexpr const char* kNoise = "KcdsVoiceNoise";
 constexpr const char* kTalkingIcons = "KcdsVoiceTalkingIcons";
 constexpr const char* kOwnMic = "KcdsVoiceOwnMic";
-// The third-person camera's limits (camera/camera_setting.hpp), on the same page.
+// The third-person camera's rows (camera/camera_setting.hpp), on the same page.
 constexpr const char* kCameraWheel = "KcdsCameraWheel";
 constexpr const char* kCameraDistance = "KcdsCameraDistance";
+constexpr const char* kCameraShoulder = "KcdsCameraShoulder";
+constexpr const char* kCameraMovement = "KcdsCameraMovement";
 // The web views' sound (web/web_audio.hpp), on the same page.
 constexpr const char* kBrowserVolume = "KcdsBrowserVolume";
 constexpr const char* kModelCuts = "KcdsModelCuts";
@@ -160,14 +162,18 @@ void add_rows() {
              "A microphone beside the names of the players talking.");
   add_switch(kOwnMic, "Own microphone icon", values.show_own_mic,
              "Your voice indicator lights up while you are heard.");
-  const camera::view_steps::Limits limits = camera::setting::limits();
+  const camera::setting::Choices view = camera::setting::choices();
   add_heading("kcds_camera", "Third-person camera");
   add_choice(kCameraWheel, "Mouse wheel", {"Off", "Distance", "Distance and first person"},
-             int(limits.wheel),
+             int(view.limits.wheel),
              "What the mouse wheel does with the camera. A server can allow less.");
-  add_slider(kCameraDistance, "Farthest distance", limits.farthest,
+  add_slider(kCameraDistance, "Farthest distance", view.limits.farthest,
              camera::view_steps::kPlayerLeastFarthest, camera::view_steps::kMostFarthest,
              "How far behind you the camera goes, in metres. A server can allow less.");
+  add_choice(kCameraShoulder, "Camera position", {"Right shoulder", "Left shoulder", "Middle"},
+             int(view.side), "Where the camera looks past you.");
+  add_choice(kCameraMovement, "Movement", {"The game's own", "Free"}, view.free_movement ? 1 : 0,
+             "Free: you turn to the way you walk and the camera stays. A server can forbid it.");
   add_heading("kcds_browser", "Browser");
   add_slider(kBrowserVolume, "Browser volume", kcds::runtime::web::audio::setting(), 0.0f, 1.0f,
              "How loud web pages play: screens in the world and the servers' pages.");
@@ -213,7 +219,9 @@ std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value
     kcds::runtime::web::audio::set_setting(value);
     ours = false;
   } else if (name == kCameraDistance) {
-    camera::setting::set_limits({camera::setting::limits().wheel, value});
+    camera::setting::Choices view = camera::setting::choices();
+    view.limits.farthest = value;
+    camera::setting::set(view);
     ours = false;
   } else if (name == kVolume) {
     if (!std::isfinite(value)) {
@@ -243,6 +251,21 @@ std::int64_t __fastcall hooked_value_event(void* settings, void* id, float value
   return original_value_event(settings, id, value);
 }
 
+// Saves a choice of the camera's rows; any other row is left alone.
+void apply_camera_choice(const std::string& name, unsigned choice) {
+  camera::setting::Choices view = camera::setting::choices();
+  if (name == kCameraWheel) {
+    view.limits.wheel = camera::view_steps::Wheel(choice);
+  } else if (name == kCameraShoulder) {
+    view.side = camera::view_steps::Side(choice);
+  } else if (name == kCameraMovement) {
+    view.free_movement = choice == 1;
+  } else {
+    return;
+  }
+  camera::setting::set(view);
+}
+
 std::int64_t __fastcall hooked_choice_event(void* settings, void* id, unsigned choice) {
   const std::string name = id_text(id);
   Settings values = kcds::runtime::voice::saved_settings();
@@ -266,12 +289,9 @@ std::int64_t __fastcall hooked_choice_event(void* settings, void* id, unsigned c
     values.show_talking_icons = choice == 1;
   } else if (name == kOwnMic) {
     values.show_own_mic = choice == 1;
-  } else if (name == kCameraWheel) {
-    camera::setting::set_limits(
-        {camera::view_steps::Wheel(choice), camera::setting::limits().farthest});
-    ours = false;
   } else {
     ours = false;
+    apply_camera_choice(name, choice);
   }
   if (ours) {
     kcds::runtime::voice::set_settings(values);

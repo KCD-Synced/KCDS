@@ -5,6 +5,7 @@
 
 #include "../camera/camera_shot.hpp"
 #include "../camera/free_look.hpp"
+#include "../camera/free_move.hpp"
 #include "../render/render_view.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -61,6 +62,8 @@ void install_noclip() {
   };
   free_look.press = &press_player_action;
   kcds::runtime::camera::free_look::install(free_look, log);
+  // Free movement in the third person.
+  kcds::runtime::camera::free_move::install(&press_player_action, log);
   // Render.view's camera is a view of the same view system (render).
   kcds::runtime::render::install(shots.view, log);
   log("CAMERA SHOTS %s", shots.view.spawn_params_init ? "installed" : "unavailable");

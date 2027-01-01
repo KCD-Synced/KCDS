@@ -154,8 +154,9 @@ public static class LocalVoice
 /// shoulder, behind a point at head height, and stops in front of walls, trees and the ground
 /// rather than passing through. The mouse wheel moves it nearer and farther, 1 m to 4 m, and goes
 /// between the first and the third person; setLimits and player.setThirdPersonLimits change that,
-/// and each player can narrow it further, or switch the wheel off, in Settings &gt; KCDS. (Server
-/// only.)
+/// and each player can narrow it further, or switch the wheel off, in Settings &gt; KCDS. There
+/// they also choose the shoulder the camera looks past, and free movement: the body turns to the
+/// way the movement keys ask for and the camera stays, in the third person only. (Server only.)
 /// </summary>
 public static class ThirdPerson
 {
@@ -176,8 +177,8 @@ public static class ThirdPerson
     public static void SetMode(object? mode) => Sdk.Call("ui", "ThirdPerson", "setMode", mode);
 
     /// <summary>
-    /// The limits players without their own have, as { maxDistance, wheel }: { maxDistance: 4, wheel:
-    /// 'full' } until setLimits changes them. (Server only.)
+    /// The limits players without their own have, as { maxDistance, wheel, freeMovement }: 4, 'full'
+    /// and 'peace' until setLimits changes them. (Server only.)
     /// </summary>
     public static JsValue Limits
     {
@@ -185,13 +186,14 @@ public static class ThirdPerson
     }
 
     /// <summary>
-    /// Sets for all players how far behind them they may put the camera and what the mouse wheel does
-    /// with it. Both hold for F5 and the wheel, at once for players already in; a client script's
-    /// Camera.setThirdPerson keeps the place it asked for. A player's own settings can only narrow
-    /// them. player.setThirdPersonLimits gives one player other limits. Throws a TypeError for anything
-    /// else than such an object, and a RangeError for a distance out of range. (Server only.)
+    /// Sets for all players how far behind them they may put the camera, what the mouse wheel does with
+    /// it, and when they may move freely under it. They hold at once for players already in, the
+    /// distance for F5 too; a client script's Camera.setThirdPerson keeps the place it asked for. A
+    /// player's own settings can only narrow them. player.setThirdPersonLimits gives one player other
+    /// limits. Throws a TypeError for anything else than such an object, and a RangeError for a
+    /// distance out of range. (Server only.)
     /// </summary>
-    /// <param name="limits">{ maxDistance, wheel }: `maxDistance`, the farthest place in metres, 1 to 12, 4 unless you say; `wheel`, 'off' for a wheel that leaves the camera alone, 'distance' for one that moves the third person nearer and farther, or 'full' for one that also goes between the first and the third person, as it does unless you say. One left out goes back to these.</param>
+    /// <param name="limits">{ maxDistance, wheel, freeMovement }: `maxDistance`, the farthest place in metres, 1 to 12, 4 unless you say; `wheel`, 'off' for a wheel that leaves the camera alone, 'distance' for one that moves the third person nearer and farther, or 'full' for one that also goes between the first and the third person, as it does unless you say. `freeMovement`, 'off' for never, 'peace' for out of combat, as it is unless you say, or 'always' for in combat too, except while they are locked on an opponent. One left out goes back to these.</param>
     /// <returns>void</returns>
     public static void SetLimits(object? limits) => Sdk.Call("ui", "ThirdPerson", "setLimits", limits);
 }

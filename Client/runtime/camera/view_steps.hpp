@@ -83,4 +83,12 @@ inline float after_wheel(float distance_now, int notches, const Limits& limits) 
   return leaves ? 0.0f : kWheelNearest;
 }
 
+// Which side of the player the camera looks past. The values are kept in the player's settings.
+enum class Side { Right = 0, Left = 1, Middle = 2 };
+
+// How far right of the player, of the usual distance to that side.
+inline float side_share(Side side) {
+  return side == Side::Right ? 1.0f : side == Side::Left ? -1.0f : 0.0f;
+}
+
 }  // namespace kcds::runtime::camera::view_steps
