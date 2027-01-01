@@ -54,6 +54,17 @@
       "exampleLua": "-- client: a bare yard around a new house\nlocal Vector3 = kcds.math.Vector3\nlocal Terrain = kcds.world.Terrain\n\nlocal yard = Terrain.hideGrass(Vector3.new(2675, 1562, 0), 12)\n-- later, the grass back: yard:undo()",
       "exampleCs": "// client: a bare yard around a new house\n\nvar yard = Terrain.HideGrass(new Vector3(2675, 1562, 0), 12);\n// later, the grass back: yard.Undo();"
     },
+    "hole": {
+      "summary": "Makes a hole in the ground, in this game only: the terrain is neither drawn nor solid inside an outline of 3 to 64 points, or in a circle when the first argument is one position. It is the way down to a cellar or a cave built from props under the ground. The terrain's samples lie 1 m apart (2 m on some maps), so the hole's edge follows them; a building, a frame or stairs cover it. The ground comes back when the edit is undone or the resource stops. Throws a TypeError for bad points or fewer than 3, a RangeError for a radius of 0, an outline reaching more than 90 m from its middle or a place out of the world.",
+      "params": {
+        "outline": "The hole's outline, points { x, y } or [x, y] (z is not used); or the middle of a round hole.",
+        "radius": "Optional: with a middle, the metres from it that are hole."
+      },
+      "returns": "TerrainEdit",
+      "example": "// client: the way down to a cellar under a house\nconst { Terrain } = kcds.world;\n\nconst stairs = Terrain.hole([\n  { x: 2675, y: 1562 },\n  { x: 2679, y: 1562 },\n  { x: 2679, y: 1565 },\n  { x: 2675, y: 1565 },\n]);\n// later, the ground back: stairs.undo();",
+      "exampleLua": "-- client: the way down to a cellar under a house\nlocal Terrain = kcds.world.Terrain\n\nlocal stairs = Terrain.hole({ { x = 2675, y = 1562 }, { x = 2679, y = 1562 }, { x = 2679, y = 1565 }, { x = 2675, y = 1565 } })\n-- later, the ground back: stairs:undo()",
+      "exampleCs": "// client: the way down to a cellar under a house\n\nvar stairs = Terrain.Hole(new object[] { new { x = 2675, y = 1562 }, new { x = 2679, y = 1562 }, new { x = 2679, y = 1565 }, new { x = 2675, y = 1565 } });\n// later, the ground back: stairs.Undo();"
+    },
     "blockNavmesh": {
       "summary": "Closes the game's navmesh in a box, in this game only: the NPCs this game moves plan their paths around it, as around a wall (a house placed on a game map, a fenced yard). The level's own navigation is opened again when the edit is undone or the resource stops. A box is laid on the navmesh tiles there now and again every few seconds, as tiles load. Throws a TypeError for a bad place, a RangeError for a box wider than 180 m or out of the world.",
       "params": {

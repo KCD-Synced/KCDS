@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "hole_shape.hpp"
 #include "kcd2s/integration/script_channel.hpp"
 #include "merged_grass.hpp"
 #include "terrain_edits.hpp"
@@ -20,6 +21,8 @@ namespace integration = kcd2s::integration;
 // Architect work, which shows its grass circles again and hides them again (thousands) and undoes
 // and replays its ground edits, all between two frames.
 constexpr std::size_t kMaxQueued = 16384;
+// The most points a hole's outline has.
+constexpr std::size_t kMaxOutline = 64;
 
 enum class Kind : std::uint8_t { Edit, Revert, HideGrass, ShowGrass };
 
@@ -49,6 +52,36 @@ double number(const sdk::Value& value, const char* name, double fallback) {
 std::string text(const sdk::Value& value, const char* name) {
   const sdk::Value* field = integration::script_field(value, name);
   return field && field->tag() == sdk::Tag::Str ? field->as_str() : std::string();
+}
+
+double number_of(const sdk::Value& value) {
+  if (value.tag() == sdk::Tag::Double) {
+    return value.as_double();
+  }
+  if (value.tag() == sdk::Tag::Int) {
+    return double(value.as_int());
+  }
+  return 0.0;
+}
+
+// A hole's outline, "points": [[x, y], ...], at most kMaxOutline of them; empty when missing.
+Outline outline_of(const sdk::Value& message) {
+  Outline outline;
+  const sdk::Value* list = integration::script_field(message, "points");
+  if (!list || list->tag() != sdk::Tag::Array) {
+    return outline;
+  }
+  for (const sdk::Value& point : list->as_array()) {
+    if (outline.size() >= kMaxOutline) {
+      break;
+    }
+    if (point.tag() != sdk::Tag::Array || point.as_array().size() < 2) {
+      continue;
+    }
+    outline.push_back(
+        {float(number_of(point.as_array()[0])), float(number_of(point.as_array()[1]))});
+  }
+  return outline;
 }
 
 }  // namespace
@@ -85,6 +118,8 @@ bool handle_runtime_message(const sdk::Value& message) {
       order.edit.shape = Shape::Raise;
     } else if (shape == "paint") {
       order.edit.shape = Shape::Paint;
+    } else if (shape == "hole") {
+      order.edit.shape = Shape::Hole;
     } else {
       return true;
     }
@@ -94,6 +129,19 @@ bool handle_runtime_message(const sdk::Value& message) {
     order.edit.falloff = float(number(message, "falloff", 0));
     order.edit.value = float(number(message, "value", 0));
     order.edit.material = text(message, "material").substr(0, 64);
+    if (order.edit.shape == Shape::Hole) {
+      // An outline: the samples looked at are those of the circle around it.
+      order.edit.polygon = outline_of(message);
+      order.edit.falloff = 0.0f;
+      if (order.edit.polygon.size() >= 3) {
+        const Circle circle = circle_around(order.edit.polygon);
+        order.edit.x = circle.x;
+        order.edit.y = circle.y;
+        order.edit.radius = circle.radius;
+      } else {
+        order.edit.polygon.clear();
+      }
+    }
   } else {
     return true;
   }

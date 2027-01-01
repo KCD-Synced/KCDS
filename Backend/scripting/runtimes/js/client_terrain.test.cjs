@@ -106,6 +106,67 @@ test('paint sends the material as the surface type index; bad materials throw', 
   assert.deepEqual(sent.at(-1), { op: 'localTerrain', kind: 'revert', id: 1 });
 });
 
+test('hole makes the ground a hole inside an outline or a circle; undo puts it back', () => {
+  const { terrain, sent, Terrain } = setup();
+  // A cellar's way down: an outline of points, { x, y } or [x, y].
+  const stairs = Terrain.hole([{ x: 100, y: 200 }, [104, 200], { x: 104, y: 203 }, [100, 203]]);
+  assert.equal(stairs.shape, 'hole');
+  assert.deepEqual(sent.at(-1), {
+    op: 'localTerrain',
+    kind: 'edit',
+    id: stairs.id,
+    shape: 'hole',
+    x: 102,
+    y: 201.5,
+    radius: 2.5,
+    falloff: 0,
+    value: 0,
+    points: [
+      [100, 200],
+      [104, 200],
+      [104, 203],
+      [100, 203],
+    ],
+  });
+  // A round one: a position and a radius.
+  const well = Terrain.hole({ x: 50, y: 60, z: 10 }, 1.5);
+  assert.deepEqual(
+    [sent.at(-1).shape, sent.at(-1).x, sent.at(-1).y, sent.at(-1).radius, sent.at(-1).points],
+    ['hole', 50, 60, 1.5, undefined],
+  );
+  assert.equal(stairs.undo(), true);
+  assert.deepEqual(sent.at(-1), { op: 'localTerrain', kind: 'revert', id: stairs.id });
+  terrain.removeOwner('editor');
+  assert.deepEqual(sent.at(-1), { op: 'localTerrain', kind: 'revert', id: well.id });
+  assert.throws(
+    () =>
+      Terrain.hole([
+        { x: 0, y: 0 },
+        { x: 1, y: 1 },
+      ]),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      Terrain.hole([
+        [0, 0],
+        [400, 0],
+        [400, 1],
+      ]),
+    RangeError,
+  );
+  assert.throws(() => Terrain.hole({ x: 0, y: 0 }, 0), RangeError);
+  assert.throws(
+    () =>
+      Terrain.hole([
+        [0, 0],
+        ['a', 1],
+        [1, 1],
+      ]),
+    TypeError,
+  );
+});
+
 test("hideGrass takes the level's grass away in a circle; undo and the resource's stop bring it back", () => {
   const { terrain, sent, Terrain } = setup();
   const yard = Terrain.hideGrass({ x: 2675, y: 1562, z: 40 }, 12);

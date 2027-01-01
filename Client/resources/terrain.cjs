@@ -5,8 +5,11 @@
 // nothing goes to the server. The game client writes the terrain's own heights and has the game
 // rebuild them, solid at once (Client/runtime/terrain/terrain_edits.hpp):
 //
-//   { op: 'localTerrain', kind: 'edit', id, shape: 'flatten' | 'raise' | 'paint', x, y, radius,
-//     falloff, value, material? }
+//   { op: 'localTerrain', kind: 'edit', id, shape: 'flatten' | 'raise' | 'paint' | 'hole', x, y,
+//     radius, falloff, value, material?, points? }
+//
+// hole makes the ground a hole inside `points` ([[x, y], ...]) or the circle: neither drawn nor
+// solid.
 //
 // paint covers the ground with a material (value: the level's surface type index; material: its
 // name, which a game level finds among its own surface types): the ground's look, footsteps and
@@ -25,6 +28,8 @@ const isNumber = (value) => typeof value === 'number' && Number.isFinite(value);
 
 // The widest edit, metres from its middle to the end of its falloff.
 const REACH_MAX = 90;
+// The most points a hole's outline has.
+const OUTLINE_MAX = 64;
 const GRASS_ID_BASE = 0x40000000;
 const WORLD_LIMIT = 1e6;
 const HEIGHT_LIMIT = 10000;
@@ -105,6 +110,30 @@ function sizeOf(radius, falloff, what) {
   return { radius, falloff: fade };
 }
 
+// A hole's outline: 3 to OUTLINE_MAX points ({ x, y } or [x, y]), as [[x, y], ...], reaching at
+// most REACH_MAX from the middle of its box.
+function outlineOf(points, what) {
+  if (!Array.isArray(points) || points.length < 3 || points.length > OUTLINE_MAX) {
+    throw new TypeError(`${what} takes 3 to ${OUTLINE_MAX} points`);
+  }
+  const outline = points.map((point) => {
+    const given = Array.isArray(point) ? { x: point[0], y: point[1] } : point;
+    const { x, y } = centerOf(given, what);
+    return [x, y];
+  });
+  const xs = outline.map(([x]) => x);
+  const ys = outline.map(([, y]) => y);
+  const middle = {
+    x: (Math.min(...xs) + Math.max(...xs)) / 2,
+    y: (Math.min(...ys) + Math.max(...ys)) / 2,
+  };
+  const reach = Math.max(...outline.map(([x, y]) => Math.hypot(x - middle.x, y - middle.y)));
+  if (reach > REACH_MAX) {
+    throw new RangeError(`${what} reaches at most ${REACH_MAX} m from its middle`);
+  }
+  return { outline, middle, reach };
+}
+
 function heightOf(value, what) {
   if (!isNumber(value) || Math.abs(value) > HEIGHT_LIMIT) {
     throw new TypeError(`${what} takes a number of metres`);
@@ -140,7 +169,8 @@ class ResourceTerrain {
   }
 
   // `material`: a paint's material name, which a game level finds among its own surface types.
-  edit(owner, TerrainEdit, shape, center, value, size, material = null) {
+  // `points`: a hole's outline, [[x, y], ...].
+  edit(owner, TerrainEdit, shape, center, value, size, material = null, points = null) {
     const id = this.nextId;
     this.nextId += 1;
     const handle = new TerrainEdit(handleState);
@@ -174,6 +204,7 @@ class ResourceTerrain {
       falloff: size.falloff,
       value,
       ...(material ? { material } : {}),
+      ...(points ? { points } : {}),
     });
     return handle;
   }
@@ -246,6 +277,33 @@ class ResourceTerrain {
         const name =
           typeof material === 'string' ? [material, ...GROUND_NAMES[material]].join('|') : null;
         return registry.edit(owner, TerrainEdit, 'paint', at, value, size, name);
+      },
+      // A hole in the ground, neither drawn nor solid (a cellar's or a cave's way down), inside
+      // `outline` (3 to 64 points), or in the circle of `radius` metres when `outline` is one
+      // position. The terrain's samples lie 1 m apart (2 m on some maps), so an edge follows
+      // them; a building or a prop covers it. Until undone or the resource stops.
+      hole(outline, radius) {
+        const what = 'Terrain.hole';
+        if (Array.isArray(outline)) {
+          const shape = outlineOf(outline, what);
+          const size = { radius: shape.reach, falloff: 0 };
+          return registry.edit(
+            owner,
+            TerrainEdit,
+            'hole',
+            shape.middle,
+            0,
+            size,
+            null,
+            shape.outline,
+          );
+        }
+        const at = centerOf(outline, what);
+        const size = sizeOf(radius, 0, what);
+        if (size.radius === 0) {
+          throw new RangeError('Terrain.hole radius is more than 0 m');
+        }
+        return registry.edit(owner, TerrainEdit, 'hole', at, 0, size);
       },
       // The level's grass carpet taken away in the circle (a yard, a floor), until the edit is
       // undone or the resource stops. Trees, bushes and the ground stay.
