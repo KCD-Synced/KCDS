@@ -125,6 +125,9 @@ std::uint32_t trigger_id(const char* name) {
 
 void play(void*, std::uint32_t, bool) {
 }
+
+void set_local_body(void*) {
+}
 }  // namespace kcds::runtime::crafting::sounds
 
 MH_STATUS WINAPI MH_CreateHook(void* target, void* detour, void** original) {

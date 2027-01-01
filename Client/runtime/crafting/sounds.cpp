@@ -1,8 +1,11 @@
 #include "sounds.hpp"
 
+#include "own_sounds.hpp"
+
 #include <windows.h>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 
 #include "MinHook.h"
@@ -75,6 +78,9 @@ std::size_t next_slot = 0;
 std::array<Recent, kRecentMax> recent{};
 std::size_t next_recent = 0;
 SRWLOCK lock = SRWLOCK_INIT;
+// Written by set_local_body before the component is published, read by the hooks on any thread.
+std::array<OwnSoundIds, kOwnSounds.size()> own_sound_ids{};
+std::atomic<void*> local_body{nullptr};
 
 template <class Fn>
 Fn slot_of(void* object, std::size_t index) {
@@ -94,6 +100,12 @@ void release(const SharedComponent& pointer) {
       reinterpret_cast<void(__fastcall*)(void*)>(vtable[1])(pointer.control);
     }
   }
+}
+
+// The trigger this component plays for the one the game asks for (own_sounds.hpp).
+std::uint32_t for_body(void* component, std::uint32_t trigger) {
+  void* local = local_body.load(std::memory_order_acquire);
+  return local ? trigger_for_body(own_sound_ids, trigger, component == local) : trigger;
 }
 
 void note(void* component, std::uint32_t trigger, bool start) {
@@ -120,6 +132,7 @@ void note(void* component, std::uint32_t trigger, bool start) {
 
 bool __fastcall hooked_execute(void* component, std::uint32_t trigger, std::uint32_t zero,
                                std::uint32_t aux_object, const AudioUserData* data) {
+  trigger = for_body(component, trigger);
   const bool started = original_execute(component, trigger, zero, aux_object, data);
   note(component, trigger, true);
   return started;
@@ -127,6 +140,7 @@ bool __fastcall hooked_execute(void* component, std::uint32_t trigger, std::uint
 
 std::uint64_t __fastcall hooked_stop(void* component, std::uint32_t trigger,
                                      std::uint32_t aux_object) {
+  trigger = for_body(component, trigger);
   const std::uint64_t result = original_stop(component, trigger, aux_object);
   note(component, trigger, false);
   return result;
@@ -159,6 +173,35 @@ std::uint64_t __fastcall hooked_parameter(void* component, std::uint32_t paramet
   return result;
 }
 
+// Hooks the audio components' shared functions, once.
+void hook(void* component) {
+  if (hooked) {
+    return;
+  }
+  hooked = true;
+  void** table = *static_cast<void***>(component);
+  void* execute = table[kExecuteTrigger];
+  void* stop = table[kStopTrigger];
+  void* parameter = table[kSetParameter];
+  const bool done = MH_CreateHook(execute, reinterpret_cast<void*>(&hooked_execute),
+                                  reinterpret_cast<void**>(&original_execute)) == MH_OK &&
+                    MH_EnableHook(execute) == MH_OK &&
+                    MH_CreateHook(stop, reinterpret_cast<void*>(&hooked_stop),
+                                  reinterpret_cast<void**>(&original_stop)) == MH_OK &&
+                    MH_EnableHook(stop) == MH_OK;
+  const bool parameters_done =
+      MH_CreateHook(parameter, reinterpret_cast<void*>(&hooked_parameter),
+                    reinterpret_cast<void**>(&original_parameter)) == MH_OK &&
+      MH_EnableHook(parameter) == MH_OK;
+  if (!parameters_done) {
+    original_parameter = nullptr;
+  }
+  if (natives.log) {
+    natives.log("SOUNDS %s (%p %p), parameters %s (%p)", done ? "watched" : "not watched", execute,
+                stop, parameters_done ? "watched" : "not watched", parameter);
+  }
+}
+
 }  // namespace
 
 void install(const Natives& given) {
@@ -179,30 +222,7 @@ void watch(void* component) {
   if (!component) {
     return;
   }
-  if (!hooked) {
-    hooked = true;
-    void** table = *static_cast<void***>(component);
-    void* execute = table[kExecuteTrigger];
-    void* stop = table[kStopTrigger];
-    void* parameter = table[kSetParameter];
-    const bool done = MH_CreateHook(execute, reinterpret_cast<void*>(&hooked_execute),
-                                    reinterpret_cast<void**>(&original_execute)) == MH_OK &&
-                      MH_EnableHook(execute) == MH_OK &&
-                      MH_CreateHook(stop, reinterpret_cast<void*>(&hooked_stop),
-                                    reinterpret_cast<void**>(&original_stop)) == MH_OK &&
-                      MH_EnableHook(stop) == MH_OK;
-    const bool parameters_done =
-        MH_CreateHook(parameter, reinterpret_cast<void*>(&hooked_parameter),
-                      reinterpret_cast<void**>(&original_parameter)) == MH_OK &&
-        MH_EnableHook(parameter) == MH_OK;
-    if (!parameters_done) {
-      original_parameter = nullptr;
-    }
-    if (natives.log) {
-      natives.log("SOUNDS %s (%p %p), parameters %s (%p)", done ? "watched" : "not watched",
-                  execute, stop, parameters_done ? "watched" : "not watched", parameter);
-    }
-  }
+  hook(component);
   AcquireSRWLockExclusive(&lock);
   bool present = false;
   for (const Watched& one : watched) {
@@ -226,6 +246,20 @@ void watch(void* component) {
     }
   }
   ReleaseSRWLockExclusive(&lock);
+}
+
+void set_local_body(void* component) {
+  if (!component || local_body.load(std::memory_order_relaxed) == component) {
+    return;
+  }
+  // The ids never change: read once, before any hook may use them.
+  if (own_sound_ids[0].own == 0) {
+    for (std::size_t i = 0; i < kOwnSounds.size(); ++i) {
+      own_sound_ids[i] = {trigger_id(kOwnSounds[i].own), trigger_id(kOwnSounds[i].ordinary)};
+    }
+  }
+  hook(component);
+  local_body.store(component, std::memory_order_release);
 }
 
 void take(void* component, std::vector<Heard>& out) {

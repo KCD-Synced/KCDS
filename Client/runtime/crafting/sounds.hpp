@@ -37,6 +37,10 @@ void* audio_of(void* thing);
 // Keeps the starts and stops the game makes on this component from now on (hooks once).
 void watch(void* component);
 
+// The local player's component (hooks once): from now on every other body plays the sounds of
+// own_sounds.hpp with a range. Every frame is fine, a known component costs a comparison.
+void set_local_body(void* component);
+
 // One start or stop of a trigger.
 struct Heard {
   std::uint32_t trigger = 0;

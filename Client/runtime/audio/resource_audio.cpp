@@ -338,6 +338,7 @@ void watch_files(void* local_entity) {
   void* component = sounds::audio_of(local_entity);
   if (component) {
     watched_entity = local_entity;
+    sounds::set_local_body(component);
     voices::watch(component, component, natives.log);
   }
 }
