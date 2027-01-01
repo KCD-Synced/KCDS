@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 #include <utility>
 
 #include "../cut/skin_rewrite.hpp"
@@ -18,23 +17,6 @@ constexpr float kSmallest = 0.0003f;
 // The clothes of the game's people; what else a body wears is the body itself.
 constexpr const char* kClothing = "/clothing/";
 constexpr const char* kBody = "/body/";
-
-// The mesh as it is, in the form the writer takes.
-cut::CutMesh whole(const cut::SkinSurface& surface) {
-  cut::CutMesh mesh;
-  const std::size_t vertices = surface.positions.size() / 3;
-  mesh.positions = surface.positions;
-  mesh.indices = surface.indices;
-  mesh.triangle_sources.resize(surface.indices.size() / 3);
-  std::iota(mesh.triangle_sources.begin(), mesh.triangle_sources.end(), 0u);
-  mesh.cut_off.assign(mesh.triangle_sources.size(), 0);
-  mesh.sides.assign(vertices, 0);
-  mesh.sources.resize(vertices);
-  for (std::size_t vertex = 0; vertex < vertices; ++vertex) {
-    mesh.sources[vertex].vertices = {std::uint32_t(vertex), 0, 0};
-  }
-  return mesh;
-}
 
 }  // namespace
 
@@ -173,7 +155,7 @@ ShapedSkin shaped_skin(const std::vector<std::uint8_t>& original, const std::vec
   for (std::size_t index = 0; index < shapes.size(); ++index) {
     named.push_back({shaped.shapes[index], &shapes[index]});
   }
-  shaped.bytes = cut::rewrite_skin(bytes, whole(surface), named);
+  shaped.bytes = cut::rewrite_skin(bytes, cut::uncut_mesh(surface), named);
   if (shaped.bytes.empty()) {
     shaped.shapes.clear();
     shaped.fitted = false;

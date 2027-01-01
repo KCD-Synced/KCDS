@@ -616,9 +616,10 @@ KCD2S_TEST(placed_skin, normals_and_tangents_turn_with_the_surface) {
   KCD2S_CHECK(placed_skin(bytes, positions).empty());
 }
 
-KCD2S_TEST(bared_skin, bared_vertices_leave_every_group) {
-  const Bytes bytes = cloth_skin();
-  // The lower half of a cloth just before this one fell.
+namespace {
+
+// The lower half of a cloth just before the one of cloth_skin() fell.
+std::shared_ptr<const Uncovered> lower_half_fell() {
   const auto cut = std::make_shared<Uncovered>();
   std::vector<Vector3> fallen;
   std::vector<Vector3> kept;
@@ -628,6 +629,14 @@ KCD2S_TEST(bared_skin, bared_vertices_leave_every_group) {
   }
   cut->fallen = fallen;
   cut->kept = kept;
+  return cut;
+}
+
+}  // namespace
+
+KCD2S_TEST(bared_skin, bared_vertices_leave_every_group) {
+  const Bytes bytes = cloth_skin();
+  const auto cut = lower_half_fell();
   const Bytes bared = bared_skin(bytes, {{cut}, {}});
   Bytes groups;
   KCD2S_CHECK(bared.size() == bytes.size());
@@ -644,4 +653,44 @@ KCD2S_TEST(bared_skin, bared_vertices_leave_every_group) {
   }
   const auto same = std::make_shared<const Cloth>(Cloth{"same.skin", "", surface_of(bytes)});
   KCD2S_CHECK(bared_skin(bytes, {{cut}, {same}}).empty());
+}
+
+KCD2S_TEST(bared_skin, only_what_a_cut_bares_is_left_of_a_replaced_part) {
+  const Bytes bytes = cloth_skin();
+  const auto cut = lower_half_fell();
+  const Bytes part = bared_part(bytes, {{cut}, {}});
+  SkinSurface whole;
+  SkinSurface left;
+  Bytes groups;
+  KCD2S_CHECK(read_surface(bytes, whole));
+  KCD2S_CHECK(read_surface(part, left));
+  KCD2S_CHECK(read_hiding_groups(part, groups));
+  KCD2S_CHECK(!left.indices.empty() && left.indices.size() < whole.indices.size());
+  const float border = 1.0f / float(kCells) + 0.001f;
+  float lowest = 1.0f;
+  for (const std::uint32_t vertex : left.indices) {
+    // Also what was in no group shows, and the game hides none of it any more.
+    KCD2S_CHECK((groups[vertex] & 0xFE) == 0xFE);
+    KCD2S_CHECK(left.positions[vertex * 3 + 2] < border);
+    lowest = std::min(lowest, left.positions[vertex * 3 + 2]);
+  }
+  KCD2S_CHECK(std::fabs(lowest + 0.5f) < 1e-4f);
+  // It goes on under the cloth that is left, to where nobody sees it end, moved in a little.
+  const auto with_edge = std::make_shared<Uncovered>(*cut);
+  for (int column = 0; column <= kCells; ++column) {
+    with_edge->edge.push_back({place(std::uint32_t(column), 0), -0.01f, 0.03f});
+    with_edge->opened.push_back(0.0f);
+  }
+  SkinSurface farther;
+  KCD2S_CHECK(read_surface(bared_part(bytes, {{with_edge}, {}}), farther));
+  KCD2S_CHECK(farther.indices.size() > left.indices.size());
+  KCD2S_CHECK(bared_skin(bytes, {{with_edge}, {}}).size() == bytes.size());
+  for (std::size_t vertex = 0; vertex < kVertices; ++vertex) {
+    KCD2S_CHECK(std::fabs(farther.positions[vertex * 3 + 1]) < 0.0121f);
+  }
+  // Nothing of it under clothes that cover it, without a cut, or of what is no skin.
+  const auto same = std::make_shared<const Cloth>(Cloth{"same.skin", "", surface_of(bytes)});
+  KCD2S_CHECK(bared_part(bytes, {{cut}, {same}}).empty());
+  KCD2S_CHECK(bared_part(bytes, {}).empty());
+  KCD2S_CHECK(bared_part({1, 2, 3}, {{cut}, {}}).empty());
 }

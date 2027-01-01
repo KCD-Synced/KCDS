@@ -9,6 +9,7 @@
 #include "../animation/no_gravity.hpp"
 #include "../animation/player_animation.hpp"
 #include "../animation/hand_targets.hpp"
+#include "../appearance/cut/bared_body.hpp"
 #include "../appearance/cut/worn_cut.hpp"
 #include "../appearance/first_person_head.hpp"
 #include "../appearance/inventory_figure.hpp"
@@ -141,6 +142,7 @@ void reset_world_replicas(void* entity_system) {
   kcds::runtime::animation::hand_targets::reset();
   kcds::runtime::appearance::first_person_head::reset();
   kcds::runtime::appearance::inventory_figure::reset();
+  kcds::runtime::appearance::cut::bared_body::reset();
   kcds::runtime::appearance::cut::reset();
   kcds::runtime::appearance::shape::reset();
   kcds::runtime::appearance::things::reset();

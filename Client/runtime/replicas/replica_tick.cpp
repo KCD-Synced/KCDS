@@ -31,6 +31,7 @@
 #include "../body_state/body_readings.hpp"
 #include "../appearance/disguise.hpp"
 #include "../appearance/grime.hpp"
+#include "../appearance/cut/bared_body.hpp"
 #include "../appearance/cut/worn_cut.hpp"
 #include "../appearance/inventory_figure.hpp"
 #include "../appearance/shape/worn_shape.hpp"
@@ -173,12 +174,12 @@ bool actor_entity_visible(void* actor) {
 }
 
 // Whether the owner's body parts are a woman's (local.hpp BodyParts, its last name the gender).
-bool body_is_female(const RemoteState& state) {
-  if (state.fields.size() <= local::BodyParts) {
+bool body_is_female(const std::vector<kcd2s::replication::FieldValue>& fields) {
+  if (fields.size() <= local::BodyParts) {
     return false;
   }
   integration::BodyParts parts;
-  const auto& field = std::get<std::string>(state.fields[local::BodyParts]);
+  const auto& field = std::get<std::string>(fields[local::BodyParts]);
   return integration::parse_body_parts_field(field, parts) && !parts.empty() &&
          parts.back() == "female";
 }
@@ -372,7 +373,8 @@ constexpr float kThingsSwingWithinSq = 30.0f * 30.0f;
 // The cuts in the clothes the players wear (Player.cutModel, appearance/cut/worn_cut.hpp) and
 // the shapes of the models on them (Player.setModelShape, appearance/shape/worn_shape.hpp): every
 // frame, on the local body and its figure in the inventory, and on every replica.
-// Then the things on their clothes (appearance/things/worn_things.hpp).
+// With them what a cut bares of a man's body (appearance/cut/bared_body.hpp), then the things on
+// their clothes (appearance/things/worn_things.hpp).
 void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId own,
                                 void* local_actor, void* local_entity, void* entity_system) {
   const double now = local::clock_seconds();
@@ -406,6 +408,7 @@ void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId o
   // A few models are made at a time: in a crowd the nearest players look right first.
   std::sort(wearers.begin(), wearers.end(),
             [](const Wearer& a, const Wearer& b) { return a.distance < b.distance; });
+  void* figure = kcds::runtime::character_creator::player_figure();
   std::vector<std::uint32_t> shown;
   for (const Wearer& wearer : wearers) {
     const auto player = std::uint32_t(wearer.id);
@@ -413,12 +416,20 @@ void keep_model_cuts_and_shapes(const MirrorEntities& entities, core::EntityId o
     const auto& shape = std::get<std::string>((*wearer.fields)[local::ModelShapes]);
     const auto& steps = std::get<std::string>((*wearer.fields)[local::ModelCutSteps]);
     kcds::runtime::appearance::cut::show(player, wearer.body, local_entity, {cuts, steps}, now);
-    kcds::runtime::appearance::shape::show(player, wearer.body, shape,
-                                           kcds::runtime::appearance::cut::shown_cuts(player), now);
+    const auto shown_cuts = kcds::runtime::appearance::cut::shown_cuts(player);
+    if (!body_is_female(*wearer.fields)) {
+      kcds::runtime::appearance::cut::bared_body::show(player, wearer.body, wearer.body, shown_cuts,
+                                                       now);
+      if (wearer.id == own) {
+        kcds::runtime::appearance::cut::bared_body::show(player, figure, wearer.body, shown_cuts,
+                                                         now);
+      }
+    }
+    kcds::runtime::appearance::shape::show(player, wearer.body, shape, shown_cuts, now);
     shown.push_back(player);
   }
+  kcds::runtime::appearance::cut::bared_body::keep_shown(now);
   std::sort(shown.begin(), shown.end());
-  void* figure = kcds::runtime::character_creator::player_figure();
   kcds::runtime::appearance::inventory_figure::show(figure, local_entity, std::uint32_t(own));
   for (const Wearer& wearer : wearers) {
     const auto player = std::uint32_t(wearer.id);
@@ -649,7 +660,7 @@ void retire_remote_players(const Frame& frame) {
     // A body of the other gender's skeleton goes, and the next frame makes it anew.
     const auto found = entities.find(it->first);
     if (!it->second.retirement_pending && found != entities.end() &&
-        body_is_female(found->second) == it->second.female) {
+        body_is_female(found->second.fields) == it->second.female) {
       ++it;
       continue;
     }
@@ -861,7 +872,7 @@ void tick_replicas(const Frame& frame, bool& finished) {
       }
       // A woman's body is built on the female skeleton (replica_spawn.cpp): the female body parts
       // on the male skeleton stretched her fingers.
-      const bool female = body_is_female(latest);
+      const bool female = body_is_female(latest.fields);
       const char* spawn_class = class_name;
       char name[64];
       sprintf_s(name, "kcd2s_remote_%u", id);

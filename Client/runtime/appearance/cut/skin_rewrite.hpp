@@ -92,6 +92,9 @@ bool read_hiding_groups(const std::vector<std::uint8_t>& bytes, std::vector<std:
 std::vector<std::uint8_t> with_hiding_groups(const std::vector<std::uint8_t>& bytes,
                                              const std::vector<std::uint8_t>& groups);
 
+// The mesh of a skin as it is, for rewrite_skin and settled_skin.
+CutMesh uncut_mesh(const SkinSurface& surface);
+
 // The skin with `mesh`, which was cut from its surface, and `shapes` before those it has: the game
 // keeps the weights of some shapes of its own elsewhere, and then sets the weight of a shape after
 // them for a later one. Empty when the file holds something this does not know, or more than the
