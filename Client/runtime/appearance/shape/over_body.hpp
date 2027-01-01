@@ -25,6 +25,7 @@ struct PartMoves {
   std::vector<float> gives;
   // What hangs on the skin and goes in one piece (hung_things.hpp), null for nothing.
   std::shared_ptr<const HungThings> hung = nullptr;
+  bool whole_body = false;
 };
 
 // Moves the vertices of `cloth` further where a part that moves both would bring `body` through it.

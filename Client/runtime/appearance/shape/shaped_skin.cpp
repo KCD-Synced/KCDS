@@ -8,6 +8,7 @@
 #include "../cut/skin_rewrite.hpp"
 #include "over_body.hpp"
 #include "step_room.hpp"
+#include "weapon_fit.hpp"
 
 namespace kcds::runtime::appearance::shape {
 namespace {
@@ -66,8 +67,8 @@ std::vector<PartMoves> parts_of(const refit::SkinFile& skin, const cut::SkinSurf
     const std::vector<float> gives = apart_from_folds(*layer.file, skin);
     const std::shared_ptr<const HungThings> hung = things_hung(*layer.file, skin, surface);
     for (std::size_t part = 0; part < parts.size(); ++part) {
-      all.push_back(
-          {shape_name(layer, layer.file->parts[part].name), std::move(parts[part]), gives, hung});
+      all.push_back({shape_name(layer, layer.file->parts[part].name), std::move(parts[part]), gives,
+                     hung, layer.models.empty()});
     }
   }
   return all;
@@ -126,6 +127,9 @@ ShapedSkin shaped_skin(const std::vector<std::uint8_t>& original, const std::vec
     if (part.hung) {
       keep_whole(*part.hung, part.moves);
     }
+  }
+  leave_weapons_to_joints(skin, parts);
+  for (const PartMoves& part : parts) {
     cut::Shape shape;
     for (std::size_t vertex = 0; vertex < part.moves.size(); ++vertex) {
       const Vector3& move = part.moves[vertex];

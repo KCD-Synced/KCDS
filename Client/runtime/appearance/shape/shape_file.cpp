@@ -281,6 +281,16 @@ void add_move(const std::optional<Grid>& grid, const Vector3& place, float share
   move = moved(move, move_in(*grid, place), share);
 }
 
+void add_trunk_move(const FilePart& part, const Vector3& place, const Vector3& off_middle,
+                    bool hangs, float weight, Vector3& move) {
+  if (part.growth) {
+    const Line& line = *part.growth;
+    move =
+        moved(move, off_middle, weight * value_at(line.values, (place[2] - line.from) / line.step));
+  }
+  add_move(hangs && part.hanging ? part.hanging : part.moves, place, weight, move);
+}
+
 // Where each joint of a skin belongs: a limb's number or kTrunk.
 std::vector<int> places_of(const ShapeFile& file, const std::vector<refit::Joint>& joints) {
   std::vector<int> places(joints.size(), ShapeFile::kTrunk);
@@ -447,6 +457,11 @@ bool parse_shape_file(const std::vector<std::uint8_t>& bytes, ShapeFile& file, s
   return true;
 }
 
+Vector3 off_trunk(const std::array<float, 4>& middle, const Vector3& place) {
+  const float up = std::clamp((place[2] - middle[0]) / (middle[2] - middle[0]), 0.0f, 1.0f);
+  return {place[0], place[1] - (middle[1] + (middle[3] - middle[1]) * up), 0.0f};
+}
+
 std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::SkinFile& skin,
                                            Wear wear, bool whole_body) {
   const std::size_t count = skin.positions.size() / 3;
@@ -503,20 +518,10 @@ std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::S
                                     weight * value_at(values, along * float(values.size() - 1)));
       }
     }
-    const float up =
-        std::clamp((place[2] - file.middle[0]) / (file.middle[2] - file.middle[0]), 0.0f, 1.0f);
-    const float middle = file.middle[1] + (file.middle[3] - file.middle[1]) * up;
-    const Vector3 off_middle = {place[0], place[1] - middle, 0.0f};
+    const Vector3 off_middle = off_trunk(file.middle, place);
     add_direction(off_middle, on_trunk, outward);
     for (std::size_t part = 0; part < file.parts.size() && on_trunk > 0.0f; ++part) {
-      const FilePart& one = file.parts[part];
-      if (one.growth) {
-        const float share = on_trunk * value_at(one.growth->values,
-                                                (place[2] - one.growth->from) / one.growth->step);
-        moves[part][vertex] = moved(moves[part][vertex], off_middle, share);
-      }
-      add_move(hangs && one.hanging ? one.hanging : one.moves, place, on_trunk,
-               moves[part][vertex]);
+      add_trunk_move(file.parts[part], place, off_middle, hangs, on_trunk, moves[part][vertex]);
     }
     for (std::size_t part = 0; part < file.parts.size() && spare_share > 0.0f; ++part) {
       Vector3& move = moves[part][vertex];
@@ -527,6 +532,74 @@ std::vector<std::vector<Vector3>> moves_of(const ShapeFile& file, const refit::S
     }
   }
   return moves;
+}
+
+namespace {
+
+// The cloth of a skirt lies this far outside a weapon that hangs beside the leg, metres: as much as
+// its folds and the room in it for a step come to.
+constexpr float kSkirtOverLeg = 0.10f;
+// A weapon goes at most this much farther out than the trunk beside it, metres.
+constexpr float kMostWithLeg = 0.10f;
+
+// How far along `out` a skirt goes over the leg that lies under a place, 0 for none.
+float leg_under(const ShapeFile& file, const FilePart& part, const Vector3& place,
+                const Vector3& out) {
+  float nearest = INFINITY;
+  float along_leg = 0.0f;
+  std::size_t leg = 0;
+  Vector3 off{};
+  for (std::size_t number = 0; number < file.limbs.size(); ++number) {
+    float along = 0.0f;
+    const Vector3 way = off_limb(file.limbs[number], place, along);
+    const float distance = length_of(way);
+    if (file.limbs[number].leg && along >= 0.0f && along <= 1.0f && distance < nearest) {
+      nearest = distance;
+      along_leg = along;
+      leg = number;
+      off = way;
+    }
+  }
+  if (nearest <= kShortestWay || nearest == INFINITY) {
+    return 0.0f;
+  }
+  const Vector3 middle = minus(place, off);
+  off = moved({}, off, (nearest + kSkirtOverLeg) / nearest);
+  Vector3 move{};
+  if (leg < part.limb_moves.size()) {
+    add_move(part.limb_moves[leg], moved(middle, off, 1.0f), 1.0f, move);
+  }
+  if (leg < part.limbs.size() && !part.limbs[leg].empty()) {
+    const std::vector<float>& values = part.limbs[leg];
+    move = moved(move, off, value_at(values, along_leg * float(values.size() - 1)));
+  }
+  return dot(move, out);
+}
+
+}  // namespace
+
+Vector3 weapon_move(const ShapeFile& file, const FilePart& part, const Vector3& place) {
+  const Vector3 off = off_trunk(file.middle, place);
+  Vector3 out{};
+  add_direction(off, 1.0f, out);
+  // Cloth can hang past the belly or follow the body closely. Leave room for both.
+  const auto reach = [&](bool hangs) {
+    Vector3 move{};
+    add_trunk_move(part, place, off, hangs, 1.0f, move);
+    return dot(move, out) + std::min(file.spare_most, file.spare_share * length_of(move));
+  };
+  float distance = reach(false);
+  if (part.hanging) {
+    distance = std::max(distance, reach(true));
+  }
+  // A skirt is kept over legs that grow more than it does (keep_over_body).
+  if (distance > 0.0f) {
+    distance = std::clamp(leg_under(file, part, place, out), distance, distance + kMostWithLeg);
+  }
+  // Loose cloth follows a slimmer body less than what lies close to it, so a weapon that came in
+  // all the way would sink into the folds under it.
+  constexpr float kInwards = 0.75f;
+  return moved({}, out, distance < 0.0f ? kInwards * distance : distance);
 }
 
 std::vector<float> apart_from_folds(const ShapeFile& file, const refit::SkinFile& skin) {

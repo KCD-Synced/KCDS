@@ -68,11 +68,13 @@ std::optional<cut::WornOver> worn_over(
 void show(std::uint32_t player, void* entity, const std::string& field, const Cuts& cuts,
           double now);
 
-// The shapes that body has a weight for now, and the shares its bones are longer by.
+// The shapes that body has a weight for now.
 std::vector<std::pair<std::string, float>> shown_weights(std::uint32_t player);
 // The same once all of them are where they go.
 std::vector<std::pair<std::string, float>> coming_weights(std::uint32_t player);
-animation::bone_lengths::Lengths shown_lengths(std::uint32_t player);
+
+// Its changes of bone lengths and worn weapon positions, also for the inventory figure.
+std::shared_ptr<const animation::bone_lengths::Changes> shown_pose(std::uint32_t player);
 
 // How the layers have its joints swing.
 animation::joint_swings::Swings shown_swings(std::uint32_t player);

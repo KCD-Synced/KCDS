@@ -7,6 +7,7 @@
 #include <new>
 #include <unordered_map>
 
+#include "../appearance/shape/weapon_fit.hpp"
 #include "../core/natives.hpp"
 #include "bone_stretch.hpp"
 #include "upper_body.hpp"
@@ -15,14 +16,20 @@ namespace kcds::runtime::animation::bone_lengths {
 namespace {
 
 using game_client::slot;
+namespace shape = appearance::shape;
 
 // The same slots and places as hand_targets.cpp uses.
 constexpr std::size_t kGetCharacterSlot = 101;
 constexpr std::size_t kDefaultSkeletonSlot = 11;
 constexpr std::size_t kJointIdByNameSlot = 7;
+constexpr std::size_t kDefaultAbsoluteSlot = 8;
 constexpr std::size_t kPushStageModifierSlot = 37;
 constexpr int kDrawnPoseStage = 2;
 constexpr char kModifierName[] = "KCDS bone lengths";
+// Each arm's forearm, hand and the root of its middle finger, which stays in the palm. The hand's
+// slot is elsewhere while no clip holds an item in it.
+constexpr const char* kArms[2][3] = {{"RightForeArm", "RightHand", "RightHandMiddle1"},
+                                     {"LeftForeArm", "LeftHand", "LeftHandMiddle1"}};
 constexpr std::size_t kSkeletonJoints = 8;
 constexpr std::size_t kJointSize = 48;
 constexpr std::size_t kJointParent = 22;
@@ -69,19 +76,6 @@ class LengthModifier {
     if (!raw_buffer) {
       return false;
     }
-    std::vector<bone_stretch::Stretch> stretches;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      for (const auto& [name, share] : lengths_) {
-        const int joint = joint_id(skeleton, name);
-        if (joint >= 0) {
-          stretches.push_back({joint, share});
-        }
-      }
-    }
-    if (stretches.empty()) {
-      return false;
-    }
     const auto buffer = (raw_buffer + 3) & ~std::uintptr_t(3);
     const auto offset = read<std::uintptr_t>(pose_object, kPoseAbsoluteOffset);
     hand_ik::Pose pose;
@@ -89,20 +83,73 @@ class LengthModifier {
     pose.absolute = reinterpret_cast<hand_ik::QuatT*>(offset + buffer);
     pose.parents = parents_.data();
     pose.count = int(parents_.size());
-    bone_stretch::apply(pose, stretches);
-    return true;
+    update(skeleton, pose);
+    if (!stretches_.empty()) {
+      bone_stretch::apply(pose, stretches_);
+    }
+    for (const auto& mount : mounts_) {
+      const auto by = mount.apply(pose);
+      for (const auto& arm : arms_) {
+        shape::bring_hand(pose, arm, mount, by);
+      }
+    }
+    return !stretches_.empty() || !mounts_.empty();
   }
   virtual void synchronize() {
   }
   virtual void memory_usage(void* /*sizer*/) const {
   }
 
-  void set(const Lengths& lengths) {
+  void set(const std::shared_ptr<const Changes>& changes) {
     std::lock_guard<std::mutex> lock(mutex_);
-    lengths_ = lengths;
+    changes_ = changes;
   }
 
  private:
+  void update(void* skeleton, const hand_ik::Pose& pose) {
+    std::shared_ptr<const Changes> next;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (changes_ == applied_) {
+        return;
+      }
+      next = changes_;
+    }
+    stretches_.clear();
+    for (const auto& [name, share] : next->lengths) {
+      const int joint = joint_id(skeleton, name);
+      if (joint >= 0) {
+        stretches_.push_back({joint, share});
+      }
+    }
+    if (!next->weapons) {
+      mounts_.clear();
+      arms_.clear();
+    } else if (!applied_ || next->weapons != applied_->weapons) {
+      using DefaultJoint = const hand_ik::QuatT*(__fastcall*)(void*, std::int16_t);
+      const auto rest = slot<DefaultJoint>(skeleton, kDefaultAbsoluteSlot);
+      mounts_ = shape::weapon_mounts(
+          pose, *next->weapons, [&](const char* name) { return joint_id(skeleton, name); },
+          [&](int joint) { return rest(skeleton, std::int16_t(joint)); });
+      learn_arms(skeleton);
+    }
+    for (auto& mount : mounts_) {
+      mount.blend(next->weights);
+    }
+    applied_ = std::move(next);
+  }
+
+  void learn_arms(void* skeleton) {
+    arms_.clear();
+    for (const auto& [fore, hand, grip] : kArms) {
+      hand_ik::Chain arm;
+      if (hand_ik::find_chain(parents_.data(), int(parents_.size()), joint_id(skeleton, fore),
+                              joint_id(skeleton, hand), joint_id(skeleton, grip), arm)) {
+        arms_.push_back(std::move(arm));
+      }
+    }
+  }
+
   bool matches_skeleton(void* skeleton) const {
     if (skeleton != skeleton_ || parents_.empty()) {
       return false;
@@ -132,6 +179,7 @@ class LengthModifier {
     skeleton_ = skeleton;
     parents_.clear();
     joint_ids_.clear();
+    applied_.reset();
     const auto joints = read<const char*>(skeleton, kSkeletonJoints);
     if (!joints) {
       return false;
@@ -165,7 +213,12 @@ class LengthModifier {
   }
 
   std::mutex mutex_;
-  Lengths lengths_;
+  std::shared_ptr<const Changes> changes_;
+  // Only the animation job touches the learned joints and the moves on their axes.
+  std::shared_ptr<const Changes> applied_;
+  std::vector<bone_stretch::Stretch> stretches_;
+  std::vector<shape::WeaponMount> mounts_;
+  std::vector<hand_ik::Chain> arms_;
   const void* skeleton_ = nullptr;
   std::vector<std::uint16_t> parents_;
   std::unordered_map<std::string, int> joint_ids_;
@@ -174,6 +227,7 @@ class LengthModifier {
 struct Body {
   void* character = nullptr;
   std::shared_ptr<LengthModifier> modifier;
+  std::shared_ptr<const Changes> changes;
 };
 
 // By entity (engine thread).
@@ -206,17 +260,21 @@ void install() {
   upper_body::add_pass_listener(&on_pass);
 }
 
-void keep(void* entity, const Lengths& lengths) {
+void keep(void* entity, const std::shared_ptr<const Changes>& changes) {
   using GetCharacter = void*(__fastcall*)(void* entity, int slot);
   void* character = entity ? slot<GetCharacter>(entity, kGetCharacterSlot)(entity, 0) : nullptr;
   Body& body = bodies[entity];
   if (body.modifier && character == body.character) {
-    body.modifier->set(lengths);
+    if (body.changes != changes) {
+      body.modifier->set(changes);
+      body.changes = changes;
+    }
     return;
   }
   // A job can still be at work on the character before with the old one.
   body.modifier = std::make_shared<LengthModifier>();
-  body.modifier->set(lengths);
+  body.modifier->set(changes);
+  body.changes = changes;
   std::lock_guard<std::mutex> lock(pushed_mutex);
   pushed.erase(body.character);
   body.character = character;

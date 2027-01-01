@@ -23,8 +23,8 @@ namespace binding = skin_binding;
 namespace bone_lengths = animation::bone_lengths;
 namespace worn = cut::worn;
 
-// The figure whose bones have other lengths now.
-void* stretched = nullptr;
+// The figure whose drawn pose follows the body's shapes.
+void* posed = nullptr;
 // The game's own path of each skin put on the figure, by the path it has. The body may no longer
 // wear it.
 std::map<std::string, std::string> given;
@@ -120,9 +120,9 @@ void put_weights(const std::vector<worn::Worn>& skins, std::uint32_t player, boo
 }
 
 void leave() {
-  if (stretched) {
-    bone_lengths::forget(stretched);
-    stretched = nullptr;
+  if (posed) {
+    bone_lengths::forget(posed);
+    posed = nullptr;
   }
   refused.clear();
 }
@@ -136,7 +136,7 @@ void show(void* figure, void* body, std::uint32_t player) {
     leave();
     return;
   }
-  if (stretched != figure) {
+  if (posed != figure) {
     leave();
   }
   std::vector<worn::Worn> skins = worn::skins(manager);
@@ -148,20 +148,18 @@ void show(void* figure, void* body, std::uint32_t player) {
   });
   put_weights(skins, player, same);
   animation::joint_swings::keep(figure, shape::shown_swings(player));
-  const bone_lengths::Lengths lengths = shape::shown_lengths(player);
-  if (!lengths.empty()) {
-    stretched = figure;
-    bone_lengths::keep(figure, lengths);
-  } else if (stretched) {
-    bone_lengths::forget(stretched);
-    stretched = nullptr;
+  if (const auto pose = shape::shown_pose(player)) {
+    posed = figure;
+    bone_lengths::keep(figure, pose);
+  } else if (posed) {
+    bone_lengths::forget(posed);
+    posed = nullptr;
   }
 }
 
 void reset() {
-  stretched = nullptr;
+  leave();
   given.clear();
-  refused.clear();
   weights.clear();
 }
 

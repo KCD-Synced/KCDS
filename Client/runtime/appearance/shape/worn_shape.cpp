@@ -24,6 +24,7 @@
 #include "kcd2s/integration/model_shapes.hpp"
 #include "shape_files.hpp"
 #include "shaped_skin.hpp"
+#include "weapon_fit.hpp"
 
 namespace kcds::runtime::appearance::shape {
 namespace {
@@ -137,9 +138,10 @@ struct Body {
   // What the cuts in its clothes bare.
   Cuts cuts;
   Weights weights;
-  // The bones the layers change, and whether some have other lengths now.
+  // The parts that change the drawn pose and what shows of them now.
   std::vector<LongerBone> bones;
-  bool stretched = false;
+  std::shared_ptr<const WeaponParts> weapons;
+  std::shared_ptr<const bone_lengths::Changes> pose;
   // How much longer or shorter they may get, as a share of their length.
   float longest = 0.0f;
   std::vector<SwingingJoint> swinging;
@@ -579,17 +581,33 @@ bone_lengths::Lengths lengths_of(const Body& body) {
   return {shares.begin(), shares.end()};
 }
 
-// The body's joints go apart as far as the shapes of its skins show.
-void stretch(Body& body) {
-  if (body.bones.empty() && !body.stretched) {
+// Publish the same weights the skins got. At rest the jobs keep the same moves.
+void update_pose(Body& body) {
+  if (body.bones.empty() && !body.weapons && !body.pose) {
     return;
   }
-  const bone_lengths::Lengths lengths = lengths_of(body);
-  body.stretched = !lengths.empty();
-  if (body.stretched) {
-    bone_lengths::keep(body.entity, lengths);
-  } else {
+  bone_lengths::Changes changes;
+  changes.lengths = lengths_of(body);
+  if (body.weapons) {
+    changes.weights.reserve(body.weapons->size());
+    for (const WeaponPart& part : *body.weapons) {
+      const auto weight = body.weights.find(part.shape);
+      const float shown = weight == body.weights.end() ? 0.0f : weight->second.shown();
+      changes.weights.push_back(shown);
+      if (shown > 0.0f) {
+        changes.weapons = body.weapons;
+      }
+    }
+  }
+  if (body.pose && *body.pose == changes) {
+    return;
+  }
+  if (!changes.lengths.empty() || changes.weapons) {
+    body.pose = std::make_shared<const bone_lengths::Changes>(std::move(changes));
+    bone_lengths::keep(body.entity, body.pose);
+  } else if (body.pose) {
     bone_lengths::forget(body.entity);
+    body.pose.reset();
   }
 }
 
@@ -630,6 +648,8 @@ void take_field(Body& body, std::vector<integration::ShapeLayer> order, bool see
   // Often only the amounts change, and what was made for the layers stays right.
   if (!same_layers(layers, body.layers)) {
     body.layered = ++layered_count;
+    WeaponParts parts = weapon_parts(layers);
+    body.weapons = parts.empty() ? nullptr : std::make_shared<const WeaponParts>(std::move(parts));
   }
   body.layers = std::move(layers);
   body.fits = body.fits || places_vertices(body.layers);
@@ -849,9 +869,9 @@ std::vector<std::pair<std::string, float>> coming_weights(std::uint32_t player) 
   return weights_of(body);
 }
 
-bone_lengths::Lengths shown_lengths(std::uint32_t player) {
+std::shared_ptr<const bone_lengths::Changes> shown_pose(std::uint32_t player) {
   const auto body = bodies.find(player);
-  return body == bodies.end() ? bone_lengths::Lengths() : lengths_of(body->second);
+  return body == bodies.end() ? nullptr : body->second.pose;
 }
 
 joint_swings::Swings shown_swings(std::uint32_t player) {
@@ -874,7 +894,7 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
   Body& body = found->second;
   const bool changed_body = first || body.entity != entity;
   if (changed_body) {
-    if (body.stretched) {
+    if (body.pose) {
       bone_lengths::forget(body.entity);
     }
     joint_swings::forget(body.entity);
@@ -907,7 +927,9 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
   // had when it was last here. The last change to nothing is written the frame it ends.
   const bool due = shows && now - body.checked_at >= kCheckSeconds;
   // Also in a frame nothing else is done in: the body can have been given another character.
-  stretch(body);
+  if (body.pose) {
+    bone_lengths::keep(body.entity, body.pose);
+  }
   swing(body);
   const bool at_rest = body.looked && !(shows && !body.ready) && !body.changing;
   if (at_rest && !shows) {
@@ -934,10 +956,12 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
       body.fits && (!body.ready || !body.cuts.uncovered.empty() || places_vertices(body.layers));
   body.checked_at = now;
   body.looked_at = now;
-  change(body, now);
-  hold_lengths(body);
+  if (body.changing) {
+    change(body, now);
+    hold_lengths(body);
+    update_pose(body);
+  }
   put_weights(body, skins);
-  stretch(body);
   const bool there = body.field && !body.changing && (body.ready || !body.fits);
   body.arrives = body.arrives && !there;
   swing(body);
@@ -948,7 +972,7 @@ void show(std::uint32_t player, void* entity, const std::string& field, const Cu
 void keep_only(const std::vector<std::uint32_t>& shown, double now) {
   std::erase_if(bodies, [&](const auto& body) {
     const bool gone = !std::binary_search(shown.begin(), shown.end(), body.first);
-    if (gone && body.second.stretched) {
+    if (gone && body.second.pose) {
       bone_lengths::forget(body.second.entity);
     }
     if (gone) {
