@@ -9,6 +9,7 @@
 #include <optional>
 #include <vector>
 
+#include "../attach/player_attach.hpp"
 #include "../chat/chat_overlay.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -781,9 +782,14 @@ void tick_combat_relay(const Frame& frame) {
       auto target_move = *reinterpret_cast<void**>(static_cast<std::uint8_t*>(target_actor) + 632);
       if (!source_move || !target_move)
         continue;
+      const bool trampled = *reinterpret_cast<const unsigned*>(data.data() + 24) == kCollisionHit;
+      // No horse runs down someone who sits on one.
+      if (trampled && kcds::runtime::attach::local_passenger()) {
+        continue;
+      }
       engine_stage = "native hit reaction replay";
       replaying_melee = true;
-      if (*reinterpret_cast<const unsigned*>(data.data() + 24) == kCollisionHit) {
+      if (trampled) {
         // A horse trample: the collision HitInfo goes through GameRules only; it has
         // no melee outcome for the combat reaction dispatch. Its source is the horse the rider
         // sits on (the native collision damage depends on the source; live: with the rider as

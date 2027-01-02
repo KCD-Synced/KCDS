@@ -48,7 +48,9 @@
     "takeOffGear": "boolean",
     "gearSets": "string[]",
     "gearList": "string[]",
-    "breeds": "string[]"
+    "breeds": "string[]",
+    "seatPassenger": "boolean",
+    "unseatPassenger": "Player | null"
   },
   "propertyTypes": {
     "map": "string",
@@ -62,7 +64,8 @@
     "knockedOut": "boolean",
     "travelStatus": "string",
     "gear": "{ saddle: string | null, head: string | null, torso: string | null, shoe: string | null }",
-    "gearFixed": "boolean"
+    "gearFixed": "boolean",
+    "passenger": "Player | null"
   },
   "members": {
     "all": {
@@ -153,6 +156,43 @@
       "example": "const rider = horse.unseatRider();\nif (rider) {\n  console.info(`${rider.nickname} is off`);\n}",
       "exampleLua": "local rider = horse:unseatRider()\nif rider then\n  print(tostring(rider.nickname) .. \" is off\")\nend",
       "exampleCs": "var rider = horse.UnseatRider();\nif (rider != null)\n{\n    Log.Info($\"{rider.Nickname} is off\");\n}",
+      "exampleCsGiven": {
+        "horse": "Horse"
+      }
+    },
+    "seatPassenger": {
+      "summary": "Seats a second player on the horse, behind its saddle, for everyone to see. They look around and talk, and their use key gets them down. The seat does not depend on the rider: it stays when the rider gets off, faints or leaves. It ends when the passenger gets down, is knocked out, teleported or leaves, when buckRider rears the horse, and when the horse is knocked out, dies or goes. Fires horsePassengerEntering, which a handler may refuse, then horsePassengerEnter. Works whatever server.json's `horsePassengers` says; with that on, KCDS itself offers the seat of every ridden horse to the players near it. Returns false when the seat is taken, the horse is down or pulls a cart, or the player is more than 6 m away, knocked out, in another dimension, or already on a horse, on a cart or attached to a player. Throws a TypeError for anything but a connected Player.",
+      "params": {
+        "player": "The player to sit behind the saddle."
+      },
+      "returns": "boolean",
+      "since": "1.4.2",
+      "example": "// The rider's friend sits up behind them.\nif (!horse.seatPassenger(friend)) {\n  kcds.core.Chat.sendToPlayer(friend, 'There is no room on that horse.');\n}",
+      "exampleLua": "-- The rider's friend sits up behind them.\nif not horse:seatPassenger(friend) then\n  kcds.core.Chat.sendToPlayer(friend, \"There is no room on that horse.\")\nend",
+      "exampleCs": "// The rider's friend sits up behind them.\nif (!horse.SeatPassenger(friend))\n{\n    Chat.SendToPlayer(friend, \"There is no room on that horse.\");\n}",
+      "exampleCsGiven": {
+        "horse": "Horse",
+        "friend": "Player"
+      }
+    },
+    "unseatPassenger": {
+      "summary": "Gets the player behind the saddle down beside the horse, then fires horsePassengerExit. Returns that player, or null with no passenger.",
+      "returns": "Player | null",
+      "since": "1.4.2",
+      "example": "const passenger = horse.unseatPassenger();\nif (passenger) {\n  console.info(`${passenger.nickname} is down`);\n}",
+      "exampleLua": "local passenger = horse:unseatPassenger()\nif passenger then\n  print(tostring(passenger.nickname) .. \" is down\")\nend",
+      "exampleCs": "var passenger = horse.UnseatPassenger();\nif (passenger != null)\n{\n    Log.Info($\"{passenger.Nickname} is down\");\n}",
+      "exampleCsGiven": {
+        "horse": "Horse"
+      }
+    },
+    "passenger": {
+      "summary": "The player behind the saddle (seatPassenger), or null.",
+      "type": "Player | null",
+      "since": "1.4.2",
+      "example": "// A horse with two on its back is slower.\nhorse.speedScale = horse.passenger ? 0.85 : 1;",
+      "exampleLua": "-- A horse with two on its back is slower.\nhorse.speedScale = horse.passenger and 0.85 or 1",
+      "exampleCs": "// A horse with two on its back is slower.\nhorse.SpeedScale = new JsValue(horse.Passenger != null ? 0.85 : 1);",
       "exampleCsGiven": {
         "horse": "Horse"
       }

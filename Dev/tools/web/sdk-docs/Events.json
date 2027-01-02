@@ -1528,6 +1528,40 @@
       "exampleLua": "kcds.core.Events.on(\"horseDismount\", function(horse, player)\n  if player then\n    print(player.nickname .. \" got off \" .. horse.name)\n  end\nend)",
       "exampleCs": "Events.On(\"horseDismount\", (Horse horse, Player player) =>\n{\n    if (player != null)\n    {\n        Log.Info($\"{player.Nickname} got off {horse.Name}\");\n    }\n});"
     },
+    "horsePassengerEntering": {
+      "summary": "A player is about to sit behind a horse's saddle, by themselves or through horse.seatPassenger. Handlers run synchronously, and returning false keeps them on the ground.",
+      "args": [
+        ["horse", "The horse."],
+        ["player", "The player sitting up."]
+      ],
+      "since": "1.4.2",
+      "example": "kcds.core.Events.on('horsePassengerEntering', (horse, player) => {\n  if (!horse.rider) {\n    return false;\n  }\n});",
+      "exampleLua": "kcds.core.Events.on(\"horsePassengerEntering\", function(horse, player)\n  if not horse.rider then\n    return false\n  end\nend)",
+      "exampleCs": "Events.On(\"horsePassengerEntering\", object? (Horse horse, Player player) =>\n{\n    if (horse.Rider == null)\n    {\n        return false;\n    }\n    return null;\n});"
+    },
+    "horsePassengerEnter": {
+      "summary": "A player sat behind a horse's saddle.",
+      "args": [
+        ["horse", "The horse."],
+        ["player", "The player behind the saddle."]
+      ],
+      "since": "1.4.2",
+      "example": "kcds.core.Events.on('horsePassengerEnter', (horse) => {\n  horse.speedScale = 0.85;\n});",
+      "exampleLua": "kcds.core.Events.on(\"horsePassengerEnter\", function(horse)\n  horse.speedScale = 0.85\nend)",
+      "exampleCs": "Events.On(\"horsePassengerEnter\", (Horse horse) =>\n{\n    horse.SpeedScale = new JsValue(0.85);\n});"
+    },
+    "horsePassengerExit": {
+      "summary": "A player left the seat behind a horse's saddle, for any reason.",
+      "args": [
+        ["horse", "The horse."],
+        ["player", "The player behind the saddle."],
+        ["reason", "'gotDown' by their own key, 'script' by unseatPassenger, 'thrown' by a rearing horse, 'knockedOut', 'moved' when a script took them elsewhere, 'horseDown' when the horse was knocked out or died, 'horseGone' when it was removed, or 'left' when they left the server."]
+      ],
+      "since": "1.4.2",
+      "example": "kcds.core.Events.on('horsePassengerExit', (horse, player, reason) => {\n  horse.speedScale = 1;\n  console.info(`${player.nickname} is off ${horse.name}: ${reason}`);\n});",
+      "exampleLua": "kcds.core.Events.on(\"horsePassengerExit\", function(horse, player, reason)\n  horse.speedScale = 1\n  print(player.nickname .. \" is off \" .. horse.name .. \": \" .. reason)\nend)",
+      "exampleCs": "Events.On(\"horsePassengerExit\", (Horse horse, Player player, string reason) =>\n{\n    horse.SpeedScale = new JsValue(1);\n    Log.Info($\"{player.Nickname} is off {horse.Name}: {reason}\");\n});"
+    },
     "horseGearChanging": {
       "summary": "A horse's owner changed its tack on the inventory screen's Horse tab, before the server takes it. Return false to refuse, so the horse keeps its gear on all clients and no item moves. It does not fire while the horse's gearFixed is set, which refuses first, or for a script's setTack, equip, fitGear or takeOffGear.",
       "args": [

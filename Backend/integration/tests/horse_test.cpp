@@ -176,6 +176,31 @@ KCD2S_TEST(horse, mounted_rider_reloading_yields_until_its_new_gameplay_revision
   KCD2S_CHECK_EQ(p.value(HorseRider), std::int64_t{0});
   KCD2S_CHECK_EQ(p.value(HorseSimulator), std::int64_t(p.peers[0].player));
 }
+KCD2S_TEST(horse, a_passenger_asking_to_get_down_leaves_the_rider_mounted) {
+  HorsePair p(0, false);
+  KCD2S_CHECK(p.peers[0].client->send_horse_mount(p.peers[0].player, p.horse, true));
+  p.pump(30);
+  KCD2S_CHECK_EQ(p.value(HorseRider), std::int64_t(p.peers[0].player));
+  PlayerAttach seat;
+  seat.flags = kAttachToHorse;
+  seat.player = std::uint32_t(p.peers[1].player);
+  seat.target = std::uint32_t(p.horse);
+  p.server.send_player_attach(seat);
+  KCD2S_CHECK(p.server.take_horse_passenger_leaves().empty());
+  KCD2S_CHECK(p.peers[1].client->send_horse_mount(p.peers[1].player, p.horse, false));
+  p.pump(30);
+  const auto leaves = p.server.take_horse_passenger_leaves();
+  KCD2S_CHECK_EQ(leaves.size(), std::size_t{1});
+  KCD2S_CHECK(!leaves.empty() && leaves.front() == p.peers[1].player);
+  KCD2S_CHECK_EQ(p.value(HorseRider), std::int64_t(p.peers[0].player));
+  // Let off, they are nobody's passenger: the same message asks for nothing.
+  seat.target = 0;
+  p.server.send_player_attach(seat);
+  KCD2S_CHECK(p.peers[1].client->send_horse_mount(p.peers[1].player, p.horse, false));
+  p.pump(30);
+  KCD2S_CHECK(p.server.take_horse_passenger_leaves().empty());
+  KCD2S_CHECK_EQ(p.value(HorseRider), std::int64_t(p.peers[0].player));
+}
 KCD2S_TEST(horse, idle_publication_does_not_weaken_sequence_or_epoch_fences) {
   HorsePair p(0, false);
   auto state = p.state();

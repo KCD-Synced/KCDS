@@ -3,7 +3,8 @@
 #include <cstring>
 #include <vector>
 
-// One player attached to another (KCDS addition Player.attachTo).
+// One player attached to another (KCDS addition Player.attachTo), or seated behind a horse's rider
+// (Horse.seatPassenger).
 //
 //   PLAYER_ATTACH : server -> every client, on the control channel (0):
 //                   [tag][u8 flags][u32 player][u32 target, 0 detached][f32 right][f32 forward]
@@ -22,6 +23,9 @@ inline constexpr std::uint8_t kAttachIsLocalPlayer = 1;
 inline constexpr std::uint8_t kAttachToLocalPlayer = 2;
 // The body faces the way the target faces and its player cannot look around (look: 'follow').
 inline constexpr std::uint8_t kAttachFollowLook = 4;
+// The target is a horse: the player sits behind its saddle, and the offset is from where its rider
+// sits. Their use key asks to get down: the client sends the horse mount message with mount off.
+inline constexpr std::uint8_t kAttachToHorse = 8;
 
 struct PlayerAttach {
   std::uint8_t flags = 0;

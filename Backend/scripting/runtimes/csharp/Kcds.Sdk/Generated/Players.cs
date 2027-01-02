@@ -177,6 +177,15 @@ public partial class Player : Kcds.Players.Entity
     }
 
     /// <summary>
+    /// The horse this player sits on behind its saddle (Horse.seatPassenger), or null. A passenger does
+    /// not count as `mounted`, and `horse` is null for them. (Server only.)
+    /// </summary>
+    public Kcds.Characters.Horse? PassengerOf
+    {
+        get => GetMember<Kcds.Characters.Horse?>("passengerOf");
+    }
+
+    /// <summary>
     /// Whether they sit in the saddle of a server horse. (Server only.)
     /// </summary>
     public bool Mounted

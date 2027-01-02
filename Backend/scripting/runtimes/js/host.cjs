@@ -129,6 +129,7 @@ const { Presence } = require('./markers/presence.cjs');
 const { Quests } = require('./quests/quests.cjs');
 const { Cuffs } = require('./cuffs/cuffs.cjs');
 const { FrozenPlayers } = require('./frozen/frozen_players.cjs');
+const { HorsePassengers } = require('./horses/passengers.cjs');
 const { PlayerAttachments } = require('./player_attach/player_attach.cjs');
 const { NoClipRules } = require('./noclip/noclip_rules.cjs');
 const { InteractionRules } = require('./interaction_rules/interaction_rules.cjs');
@@ -1079,6 +1080,11 @@ class ResourceHost {
     this.frozenPlayers = new FrozenPlayers(this);
     // The players attached to others (Player.attachTo).
     this.playerAttachments = new PlayerAttachments(this);
+    // Players behind a horse's saddle (Horse.seatPassenger), and whether the server offers the
+    // seat itself (server.json horsePassengers, off by default).
+    this.horsePassengers = new HorsePassengers(this, {
+      offered: process.env.KCDS_SERVER_HORSE_PASSENGERS === 'on',
+    });
     // The players who may not fly with NoClip (Player.noclipAllowed).
     this.noclipRules = new NoClipRules(this);
     // The game's own interactions the server allows (Interactions.set, Player.setInteraction).
@@ -1320,6 +1326,10 @@ class ResourceHost {
         }
         return null;
       }
+      // The horse the player sits on behind its saddle (Horse.seatPassenger), or null.
+      get passengerOf() {
+        return host.horsePassengers.horseOf(this);
+      }
       // Whether the player sits in the saddle of one of the server's horses.
       get mounted() {
         return this.horse !== null;
@@ -1519,6 +1529,7 @@ class ResourceHost {
         if (this[playerClientNatives]?.riding === false) {
           return false;
         }
+        host.horsePassengers.unseat(this, 'moved');
         host.bridge.send({ op: 'playerMount', id: this.id, horse: horse.id, instant });
         return true;
       }
@@ -2862,7 +2873,22 @@ class ResourceHost {
           return false;
         }
         host.bridge.send({ op: 'horseRear', id: rider.id });
+        host.horsePassengers.rears(this);
         return true;
+      }
+      // Seats a player behind the saddle, whoever rides it or nobody. False when the seat is taken,
+      // the horse is down or pulls a cart, or the player is not near, rides or sits elsewhere.
+      seatPassenger(player) {
+        return host.horsePassengers.seat(this, player);
+      }
+      // Gets the passenger down: that player, or null with none.
+      unseatPassenger() {
+        const player = this.passenger;
+        return player && host.horsePassengers.unseat(player, 'script') ? player : null;
+      }
+      // The player behind the saddle, or null.
+      get passenger() {
+        return host.horsePassengers.passengerOf(this);
       }
       // Has a player pull this horse's rider down, the game's own, on both their games. True when the
       // request went out; false when nobody rides it or the attacker is the rider or not near.
@@ -3309,6 +3335,7 @@ class ResourceHost {
         host.horseOrders.follows.delete(this);
         host.emit('horseDestroy', this);
         // Out of a cart's shafts first: the cart is left without horses.
+        host.horsePassengers.horseGone(this);
         host.carts.harness.horseGone(this);
         host.horseOwners.destroyed(this);
         host.stashes.destroy(this[horseSaddlebags]);
@@ -4038,6 +4065,7 @@ class ResourceHost {
       // And a player held out of the world stays so in the new one.
       this.lobby.arrived(p);
       this.playerAttachments.arrived();
+      this.horsePassengers.arrived();
       // And a NoClip a resource forbade them.
       this.noclipRules.arrived(p);
       // And the game's own interactions the server allows them.
@@ -4536,6 +4564,7 @@ class ResourceHost {
         }
         this.emit('horseMount', h, rider);
       }
+      this.horsePassengers.riderChanged(h);
       // A lantern changes hands when the reins take or free its hand.
       this.lanterns.ridingChanged(leftRider);
       if (!refused) this.lanterns.ridingChanged(rider);
@@ -4704,6 +4733,7 @@ class ResourceHost {
       if (place) this.placePlayer(player, place, facing);
       return true;
     }
+    this.horsePassengers.unseat(player, 'moved');
     const from = this.mapOfPlayer(player);
     player[playerMap] = index;
     player[mapTrip] = { from, to: map };
@@ -4721,6 +4751,7 @@ class ResourceHost {
     if (!validWorld(world) || !serverMaps.worldFitsMaps(world, this.maps.length)) {
       throw new TypeError('Invalid dimension');
     }
+    this.horsePassengers.unseat(player, 'moved');
     this.nextWorldRequest += 1;
     const request = this.nextWorldRequest;
     const dimension = serverMaps.onMap(player[playerMap] ?? 0, world);
@@ -5006,6 +5037,7 @@ class ResourceHost {
     this.horseOwners.ownerLeft(id);
     this.players.delete(id);
     this.playerAttachments.left(p);
+    this.horsePassengers.unseat(p, 'left');
     this.areas.forget(id);
     // The NPCs pinned to them go back to the election.
     this.npcs.playerLeft(id);
@@ -5063,6 +5095,7 @@ class ResourceHost {
     }
     const at = this.worldPosition(position);
     if (!this.connectedPlayer(player) || !at) return false;
+    this.horsePassengers.unseat(player, 'moved');
     // A frozen player is held where a script puts them.
     this.frozenPlayers.teleported(player, at);
     this.forcePlayerPosition(player, at);
@@ -5090,6 +5123,7 @@ class ResourceHost {
     this.dialogues.knockedOut(p);
     this.vendors.knockedOut(p);
     this.endFightsOf(p, 'knockedOut');
+    this.horsePassengers.unseat(p, 'knockedOut');
     this.emit('playerDied', p, killer, reason, p[playerKnockoutEpisode]);
     // The NPCs fighting the player stop, or turn to whoever still fights them.
     if (p[playerDown]) this.npcs.targetDown(p);

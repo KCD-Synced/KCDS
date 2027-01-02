@@ -199,6 +199,10 @@ KCD2S_TEST(player_attach, encodes_and_decodes) {
   KCD2S_CHECK(read.flags == kAttachIsLocalPlayer && read.player == 3);
   KCD2S_CHECK(read.target == 7 && read.right == 0.5f && read.forward == -0.25f);
   KCD2S_CHECK(read.up == 0.1f && read.yaw == 90.0f);
+  // A passenger behind a horse's saddle.
+  attach.flags = kAttachToHorse | kAttachIsLocalPlayer;
+  KCD2S_CHECK(decode_player_attach(encode_player_attach(attach), read));
+  KCD2S_CHECK((read.flags & kAttachToHorse) != 0);
   KCD2S_CHECK(!decode_player_attach({kPlayerAttachTag, 1}, read));
   KCD2S_CHECK(!decode_player_attach(encode_frozen(true), read));
 }

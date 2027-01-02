@@ -2,6 +2,7 @@
 
 #include "../action_hints/resource_action_hints.hpp"
 #include "../appearance/components.hpp"
+#include "../attach/player_attach.hpp"
 #include "../core/client_internal.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -214,8 +215,9 @@ void tick_body_carry(void* entity_system, void* local_actor, void* local_entity)
   for (const auto& [id, remote] : remotes) {
     note_player_body(remote.engine_id, std::uint32_t(id), remote.female);
   }
-  if (local_actor && kcds::runtime::carry::carried_entity(local_actor) == 0 &&
-      body_of(local_entity, local_body)) {
+  // A passenger behind a horse's saddle has to get down first.
+  if (local_actor && !kcds::runtime::attach::local_passenger() &&
+      kcds::runtime::carry::carried_entity(local_actor) == 0 && body_of(local_entity, local_body)) {
     float best = kGrabReach;
     for (const auto& [id, remote] : remotes) {
       kcds::runtime::pickpocket::Body body;

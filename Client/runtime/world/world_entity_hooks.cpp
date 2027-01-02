@@ -1,6 +1,9 @@
 #include "world_entity_hooks.hpp"
 
+#include "../attach/horse_passenger.hpp"
 #include "../attach/player_attach.hpp"
+#include "../props/prop_entity.hpp"
+#include "../riding/native_horses.hpp"
 #include "../core/client_internal.hpp"
 #include "../core/log.hpp"
 #include "../core/natives.hpp"
@@ -158,6 +161,24 @@ void install_world_entity_hooks() {
   };
   attach_natives.replica_entity = whistle_natives.replica_entity;
   kcds::runtime::attach::install(attach_natives, log);
+  kcds::runtime::attach::horse_passenger::Natives passenger_natives;
+  passenger_natives.attach_child = resolve_unique(
+      "EntityAttachChildPassenger",
+      "48 89 5C 24 20 55 56 57 48 8D 6C 24 B9 48 81 EC F0 00 00 00 48 8B 05 ?? ?? ?? ?? 48 33 "
+      "C4 48 89 45 37 49 8B");
+  passenger_natives.horse_entity = [](std::uint32_t horse) -> void* {
+    const auto found = native_horses.find(core::EntityId(horse));
+    return found == native_horses.end()
+               ? nullptr
+               : kcds::runtime::props::entity::by_id(found->second.engine_id);
+  };
+  passenger_natives.ask_to_leave = [](std::uint32_t horse) {
+    std::lock_guard<std::mutex> lock(network_mutex);
+    if (client) {
+      client->peer().send_horse_mount(local_network_id.load(), core::EntityId(horse), false);
+    }
+  };
+  kcds::runtime::attach::horse_passenger::install(passenger_natives);
   // The server's siege engines, drawn as props.
   kcds::runtime::siege::install(log);
   // The server's siege ladders (the game's Ladder class) and stone piles.

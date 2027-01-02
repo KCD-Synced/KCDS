@@ -80,6 +80,9 @@ class PlayerAttachments {
       return false;
     }
     this.host.requireLivePlayerCall(player);
+    if (this.host.horsePassengers.horseOf(player)) {
+      return false;
+    }
     for (let next = other; next; next = this.targetOf(next)) {
       if (next === player) {
         return false;

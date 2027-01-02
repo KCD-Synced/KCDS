@@ -159,6 +159,7 @@ class HorseHealth {
     ledger.health = 0;
     this.send(horse);
     this.stopOrder(horse);
+    this.host.horsePassengers.horseDown(horse, 'horseDown');
     this.host.emit(state === DEAD ? 'horseDeath' : 'horseKnockedOut', horse, killer, reason);
   }
 
@@ -203,6 +204,7 @@ class HorseHealth {
       return;
     }
     this.stopOrder(horse);
+    this.host.horsePassengers.horseDown(horse, 'horseDown');
     this.host.emit(
       report.state === DEAD ? 'horseDeath' : 'horseKnockedOut',
       horse,

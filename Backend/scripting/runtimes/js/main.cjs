@@ -482,6 +482,9 @@ readline
               host.doors.use(host.players.get(e.id), e.guid, e.action, e.keySide);
             }
             break;
+          case 'horsePassengerLeave':
+            host.horsePassengers.unseat(host.players.get(e.id), 'gotDown');
+            break;
           case 'cartEnter':
             host.carts.enter(host.players.get(e.id), e.cart, e.seat);
             break;

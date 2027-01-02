@@ -1,4 +1,5 @@
-// Players attached to others (Player.attachTo), WHGame 1.5.5.
+// Players attached to others (Player.attachTo) or seated behind a horse's saddle
+// (Horse.seatPassenger, horse_passenger.hpp), WHGame 1.5.5.
 //
 // The attached player's own game puts their body at its offset from the target's every frame and
 // lets only looking around and the menus through. The body always turns with the target. Look
@@ -14,6 +15,7 @@
 
 #include <cstdint>
 
+#include "horse_seat.hpp"
 #include "kcd2s/integration/player_attach.hpp"
 
 namespace kcds::runtime::attach {
@@ -47,7 +49,7 @@ void clear();
 // replicas without physics.
 void frame(bool in_world);
 
-// The order about another player's body, null when it is not attached.
+// The order about another player's body, null when it is not attached to a player.
 const kcd2s::integration::PlayerAttach* order_of(std::uint32_t player);
 
 // Where the local player's body is now. False when there is none.
@@ -56,7 +58,21 @@ bool local_pose(BodyPose& pose);
 // The place of a body with this order beside a target at `target`.
 BodyPose beside(const kcd2s::integration::PlayerAttach& order, const BodyPose& target);
 
-// Whether the local player is attached with look 'free': the view is free look's camera
+// Whether another player sits behind a horse's saddle.
+bool is_horse_passenger(std::uint32_t player);
+
+// Where another player's body sits behind a saddle now; false when it does not, or the horse is not
+// here. keep_on_horse then hangs the body from the horse.
+bool passenger_seat(std::uint32_t player, horse_seat::Place& seat);
+void keep_on_horse(std::uint32_t player, void* body);
+
+// The local player sits behind a saddle.
+bool local_passenger();
+
+// The horse's body is about to go: whoever hangs from it lets go first.
+void horse_leaving(void* horse_entity);
+
+// Whether the local player is attached to a player with look 'free': the view is free look's camera
 // (camera/free_look.hpp), since the body turns with the target.
 bool free_look_wanted();
 

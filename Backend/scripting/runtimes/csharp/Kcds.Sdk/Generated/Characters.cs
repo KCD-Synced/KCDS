@@ -1135,6 +1135,37 @@ public partial class Horse : Kcds.Players.Entity
     public bool BuckRider() => CallMember<bool>("buckRider");
 
     /// <summary>
+    /// Seats a second player on the horse, behind its saddle, for everyone to see. They look around and
+    /// talk, and their use key gets them down. The seat does not depend on the rider: it stays when the
+    /// rider gets off, faints or leaves. It ends when the passenger gets down, is knocked out,
+    /// teleported or leaves, when buckRider rears the horse, and when the horse is knocked out, dies or
+    /// goes. Fires horsePassengerEntering, which a handler may refuse, then horsePassengerEnter. Works
+    /// whatever server.json's `horsePassengers` says; with that on, KCDS itself offers the seat of
+    /// every ridden horse to the players near it. Returns false when the seat is taken, the horse is
+    /// down or pulls a cart, or the player is more than 6 m away, knocked out, in another dimension, or
+    /// already on a horse, on a cart or attached to a player. Throws a TypeError for anything but a
+    /// connected Player. (Server only.)
+    /// </summary>
+    /// <param name="player">The player to sit behind the saddle.</param>
+    /// <returns>boolean</returns>
+    public bool SeatPassenger(object? player) => CallMember<bool>("seatPassenger", player);
+
+    /// <summary>
+    /// Gets the player behind the saddle down beside the horse, then fires horsePassengerExit. Returns
+    /// that player, or null with no passenger. (Server only.)
+    /// </summary>
+    /// <returns>Player | null</returns>
+    public Kcds.Players.Player? UnseatPassenger() => CallMember<Kcds.Players.Player?>("unseatPassenger");
+
+    /// <summary>
+    /// The player behind the saddle (seatPassenger), or null. (Server only.)
+    /// </summary>
+    public Kcds.Players.Player? Passenger
+    {
+        get => GetMember<Kcds.Players.Player?>("passenger");
+    }
+
+    /// <summary>
     /// Has a player pull down this horse's rider. The attacker lunges with the game's move, and the
     /// rider leaves the saddle in all games. Returns true once sent, and false with no rider, if the
     /// attacker is the rider, or if they are over 5 m from the horse. Throws a TypeError for anything

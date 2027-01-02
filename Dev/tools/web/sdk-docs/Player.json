@@ -123,7 +123,8 @@
     "ping": "number",
     "renderPosition": "Vector3 | null",
     "modelCuts": "{ id: number; model: string; origin: { x: number; y: number; z: number }; right: { x: number; y: number; z: number }; up: { x: number; y: number; z: number }; points: { x: number; y: number }[]; closed: boolean; falls: 'right' | 'left' | 'smaller'; depth: number; duration: number; upTo?: number; look: Record<string, number>; piece: Record<string, number> }[]",
-    "modelShapes": "{ layer: string; file: string; parts: Record<string, number>; models?: string[]; duration: number }[]"
+    "modelShapes": "{ layer: string; file: string; parts: Record<string, number>; models?: string[]; duration: number }[]",
+    "passengerOf": "Horse | null"
   },
   "members": {
     "renderPosition": {
@@ -2707,6 +2708,17 @@
       "example": "if (player.mounted) {\n  kcds.core.Chat.sendToPlayer(player, 'Get off your horse first.');\n}",
       "exampleLua": "if player.mounted then\n  kcds.core.Chat.sendToPlayer(player, \"Get off your horse first.\")\nend",
       "exampleCs": "if (player.Mounted)\n{\n    Chat.SendToPlayer(player, \"Get off your horse first.\");\n}",
+      "exampleCsGiven": {
+        "player": "Player"
+      }
+    },
+    "passengerOf": {
+      "summary": "The horse this player sits on behind its saddle (Horse.seatPassenger), or null. A passenger does not count as `mounted`, and `horse` is null for them.",
+      "type": "Horse | null",
+      "since": "1.4.2",
+      "example": "const ride = player.passengerOf;\nif (ride?.rider) {\n  kcds.core.Chat.sendToPlayer(player, `${ride.rider.nickname} holds the reins.`);\n}",
+      "exampleLua": "local ride = player.passengerOf\nif ride and ride.rider then\n  kcds.core.Chat.sendToPlayer(player, tostring(ride.rider.nickname) .. \" holds the reins.\")\nend",
+      "exampleCs": "var ride = player.PassengerOf;\nif (ride?.Rider != null)\n{\n    Chat.SendToPlayer(player, $\"{ride.Rider.Nickname} holds the reins.\");\n}",
       "exampleCsGiven": {
         "player": "Player"
       }

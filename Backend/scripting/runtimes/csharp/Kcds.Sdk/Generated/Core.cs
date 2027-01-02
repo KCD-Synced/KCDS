@@ -1175,6 +1175,24 @@ public static class EventNames
     public const string HorseOwnerChanged = "horseOwnerChanged";
 
     /// <summary>
+    /// A player sat behind a horse's saddle. Arguments: (horse, player). (Server only.)
+    /// </summary>
+    public const string HorsePassengerEnter = "horsePassengerEnter";
+
+    /// <summary>
+    /// A player is about to sit behind a horse's saddle, by themselves or through horse.seatPassenger.
+    /// Handlers run synchronously, and returning false keeps them on the ground. Arguments: (horse,
+    /// player). (Server only.)
+    /// </summary>
+    public const string HorsePassengerEntering = "horsePassengerEntering";
+
+    /// <summary>
+    /// A player left the seat behind a horse's saddle, for any reason. Arguments: (horse, player,
+    /// reason). (Server only.)
+    /// </summary>
+    public const string HorsePassengerExit = "horsePassengerExit";
+
+    /// <summary>
     /// A dead horse was revived. Arguments: (horse). (Server only.)
     /// </summary>
     public const string HorseRevive = "horseRevive";

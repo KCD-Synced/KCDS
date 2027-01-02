@@ -3802,6 +3802,12 @@ class Host {
                                       {"resting", Value(report.resting)},
                                       {"hitSpeed", Value(double(report.hit_speed))}}));
     }
+    for (const auto player : server_.take_horse_passenger_leaves()) {
+      if (server_.world().slot(player)) {
+        scripts_->send(Value(
+            Value::Map{{"op", Value("horsePassengerLeave")}, {"id", Value(std::int64_t(player))}}));
+      }
+    }
     // What players' games did with carts: the resource host rules on it.
     for (const auto& [player, report] : server_.take_cart_reports()) {
       if (!server_.world().slot(player)) {
@@ -4781,7 +4787,7 @@ class Host {
         }
         if (op == "playerAttach") {
           // Attaches one player to another or detaches them: { id, target, right,
-          // forward, up, yaw }, target 0 detached.
+          // forward, up, yaw }, target 0 detached; with horse the target is a horse they sit on.
           integration::PlayerAttach attach;
           attach.player = std::uint32_t(number(e, "id"));
           attach.target = std::uint32_t(number(e, "target"));
@@ -4792,6 +4798,9 @@ class Host {
           const auto* follow = field(e, "follow");
           if (follow && follow->tag() == sdk::Tag::Bool && follow->as_bool()) {
             attach.flags = integration::kAttachFollowLook;
+          }
+          if (flag_of(e, "horse")) {
+            attach.flags |= integration::kAttachToHorse;
           }
           server_.send_player_attach(attach);
           continue;

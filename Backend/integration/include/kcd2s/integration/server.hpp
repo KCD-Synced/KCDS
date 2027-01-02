@@ -567,6 +567,10 @@ class Server {
   // PLAYER_ATTACH to every client (Player.attachTo), each told whether it is about its
   // own player.
   void send_player_attach(const PlayerAttach& attach);
+  // The players behind a saddle who asked to get down since the last call.
+  std::vector<EntityId> take_horse_passenger_leaves() {
+    return std::exchange(horse_passenger_leaves_, {});
+  }
   // NOCLIP_ALLOWED to the player's own client (Player.noclipAllowed); false when no
   // client views it.
   bool send_noclip_allowed(EntityId player, bool allowed);
@@ -1113,6 +1117,9 @@ class Server {
   std::vector<std::pair<EntityId, CarryPutDown>> carry_put_down_inbox_;
   std::vector<std::pair<EntityId, std::string>> world_pickup_inbox_;
   std::vector<std::pair<EntityId, CartReport>> cart_report_inbox_;
+  // Who sits behind the saddle of which horse (send_player_attach), and who asked to get down.
+  std::unordered_map<EntityId, EntityId> horse_passengers_;
+  std::vector<EntityId> horse_passenger_leaves_;
   std::vector<std::pair<EntityId, PropReport>> prop_report_inbox_;
   std::vector<std::pair<EntityId, ShotLanded>> shot_landed_inbox_;
   std::vector<std::pair<EntityId, PickpocketReport>> pickpocket_inbox_;

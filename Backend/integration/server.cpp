@@ -117,7 +117,8 @@ void apply_upstream(replication::World& world, PeerId sender,
                     std::unordered_map<core::EntityId, PlayerInputPublication>& publications,
                     MovementCheckMode movement_mode,
                     std::unordered_map<core::EntityId, MovementCheck>& movement,
-                    std::vector<MovementRefusal>& refused) {
+                    std::vector<MovementRefusal>& refused,
+                    const std::unordered_map<core::EntityId, core::EntityId>& horse_passengers) {
   core::BitReader r(payload);
   const auto wire_entity = r.read_varuint();
   const core::EntityId e = static_cast<core::EntityId>(wire_entity);
@@ -198,7 +199,8 @@ void apply_upstream(replication::World& world, PeerId sender,
         const auto* current = world.read(e, local::NativeRiderState);
         rider = current ? std::get_if<std::string>(current) : nullptr;
       }
-      const bool mounted = rider && !rider->empty();
+      // Behind the saddle a player goes as fast as the horse.
+      const bool mounted = (rider && !rider->empty()) || horse_passengers.count(e) != 0;
       auto verdict = check_movement(movement[e], *position, clock_ms, epoch, mounted);
       if (!verdict.ok) {
         if (!posture_field) {
@@ -491,12 +493,24 @@ bool Server::send_cuffs(EntityId player, bool cuffed) {
 }
 
 void Server::send_player_attach(const PlayerAttach& attach) {
+  const bool was_passenger = horse_passengers_.count(EntityId(attach.player)) != 0;
+  if (attach.target != 0 && (attach.flags & kAttachToHorse) != 0) {
+    horse_passengers_[EntityId(attach.player)] = EntityId(attach.target);
+  } else {
+    horse_passengers_.erase(EntityId(attach.player));
+  }
   for (auto& [pid, c] : clients_) {
     (void)pid;
     PlayerAttach order = attach;
-    order.flags = attach.flags & kAttachFollowLook;
+    order.flags = attach.flags & (kAttachFollowLook | kAttachToHorse);
     if (c.viewer == EntityId(attach.player)) {
       order.flags |= kAttachIsLocalPlayer;
+      // The jump up to the seat or down from it is no strike (on_boarding).
+      const auto* stood = world_.read(c.viewer, local::Position);
+      const auto* position = stood ? std::get_if<core::Vec3>(stood) : nullptr;
+      if (position && ((attach.flags & kAttachToHorse) != 0 || was_passenger)) {
+        c.boarding = {true, npc_clock_, *position};
+      }
     }
     if (attach.target != 0 && c.viewer == EntityId(attach.target)) {
       order.flags |= kAttachToLocalPlayer;
@@ -2453,6 +2467,16 @@ std::vector<EntityId> Server::character_interest(PeerId pid, const Client& c,
     if (slot->owner == pid) {
       candidate.priority = 2;
     }
+    // A player behind the saddle is seen together with the horse and its rider.
+    if (const auto seat = horse_passengers_.find(entity); seat != horse_passengers_.end()) {
+      const auto* rider = world_.read(seat->second, HorseRider);
+      const EntityId rider_id = rider ? EntityId(std::get<std::int64_t>(*rider)) : 0;
+      if (rider_id && eligible.contains(rider_id)) {
+        candidate.group = rider_id;
+      } else if (eligible.contains(seat->second)) {
+        candidate.group = seat->second;
+      }
+    }
     if (slot->type == kHorseType) {
       const auto* rider = world_.read(entity, HorseRider);
       const EntityId rider_id = rider ? EntityId(std::get<std::int64_t>(*rider)) : 0;
@@ -3400,6 +3424,12 @@ void Server::handle_horse(PeerId sender, Client& c, const std::vector<std::uint8
       }
       world_.write(id, HorseRider, std::int64_t(source));
     } else {
+      // The player behind the saddle asks to get down: the resource host lets them off.
+      const auto passenger = horse_passengers_.find(source);
+      if (passenger != horse_passengers_.end() && passenger->second == id) {
+        horse_passenger_leaves_.push_back(source);
+        return;
+      }
       if (rider != source)
         return;
       if (!initialize_horse(id, source)) {
@@ -5418,7 +5448,7 @@ void Server::tick(double now) {
       apply_upstream(world_, ids[i], *bytes, now,
                      client.world_config ? client.world_config->revision : 0,
                      client.player_input_publications, movement_mode_, client.movement_checks,
-                     client.movement_refused);
+                     client.movement_refused, horse_passengers_);
     }
   });
 

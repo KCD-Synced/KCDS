@@ -72,6 +72,7 @@
 #include "../ranged/aim.hpp"
 #include "../ranged/shots.hpp"
 #include "../riding/lead_rope.hpp"
+#include "../attach/player_attach.hpp"
 #include "../riding/native_horses.hpp"
 #include "../appearance/brand.hpp"
 #include "../character_creator/creator_stage.hpp"
@@ -934,12 +935,16 @@ void tick_replicas(const Frame& frame, bool& finished) {
           engine_id, class_name, character, movement, movement_core);
     }
     const float body_at[3] = {rp.x, rp.y, rp.z};
-    const bool rests = replica_can_rest(id, it->second, latest, &e == &latest, body_at);
+    // A passenger sits still on a horse that moves: put on their seat every frame, or the game
+    // takes the body off it in between.
+    const bool horse_passenger = kcds::runtime::attach::is_horse_passenger(id);
+    const bool rests =
+        !horse_passenger && replica_can_rest(id, it->second, latest, &e == &latest, body_at);
     if (it->second.actor) {
       keep_combat_movement(id, it->second.actor);
       void* body_entity =
           *reinterpret_cast<void**>(static_cast<std::uint8_t*>(it->second.actor) + kActorEntity);
-      if (it->second.rest_calm && !replica_turn(id, kCombatUpdateEvery)) {
+      if (!horse_passenger && it->second.rest_calm && !replica_turn(id, kCombatUpdateEvery)) {
         mark_calm(body_entity);
       }
       if (rests && replica_off_screen(body_at)) {
@@ -951,7 +956,8 @@ void tick_replicas(const Frame& frame, bool& finished) {
       note_crowd_trace_path(id, 'r', rp.x, rp.y, rp.z);
       continue;
     }
-    if (it->second.actor && replica_light_frame(id, it->second, latest, body_at)) {
+    if (!horse_passenger && it->second.actor &&
+        replica_light_frame(id, it->second, latest, body_at)) {
       note_crowd_trace_path(id, 'l', rp.x, rp.y, rp.z);
       if (void* light_entity = get_entity(entity_system, it->second.engine_id)) {
         const float* current =
@@ -1320,12 +1326,20 @@ void tick_replicas(const Frame& frame, bool& finished) {
         rq = {seat_rotation[0], seat_rotation[1], seat_rotation[2], seat_rotation[3]};
         on_seat = true;
       }
+      // So does a passenger behind a horse's saddle.
+      kcds::runtime::attach::horse_seat::Place saddle;
+      if (kcds::runtime::attach::passenger_seat(id, saddle)) {
+        rp = {saddle.t[0], saddle.t[1], saddle.t[2]};
+        rq = {saddle.q[0], saddle.q[1], saddle.q[2], saddle.q[3]};
+        on_seat = true;
+      }
     }
     engine_stage = "remote SetWorldTM";
     if (auto entity = get_entity(entity_system, it->second.engine_id)) {
       trace_lying_body("replica", id, entity);
       // A seated rider's body hangs from their cart, as the game's own wagon riders do.
       kcds::runtime::carts::placed::keep_rider_link(id, entity);
+      kcds::runtime::attach::keep_on_horse(id, entity);
       core::Quat replica_turn{};
       auto replica_movement =
           *reinterpret_cast<void**>(static_cast<std::uint8_t*>(it->second.actor) + 632);

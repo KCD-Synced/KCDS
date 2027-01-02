@@ -109,14 +109,16 @@ void tick_animation_orders(const Frame& frame) {
   // attached with look 'free'.
   const bool held_look = kcds::runtime::player_animation::lock_rotation_running() ||
                          kcds::runtime::attach::free_look_wanted();
-  // So does a player on a cart's seat, who keeps the controls: a driver drives and anyone gets down
-  // with them. In the third person their view goes round the body from behind.
-  // Not while the game's photo mode (F1) is open: its camera flies, ours held it at the eyes.
+  // So does a player behind a horse's saddle, and one on a cart's seat, who keeps the controls: a
+  // driver drives and anyone gets down with them. In the third person their view goes round the
+  // body from behind. Not while the game's photo mode (F1) is open: its camera flies, ours held it
+  // at the eyes.
   const bool photo_mode = kcds::runtime::camera::photo_mode_open();
   // The look stays through the climb down: the game's own view of a driver climbing off looked
   // straight up until the clip ended.
   const bool seat_look = (kcds::runtime::carts::placed::local_held() ||
-                          kcds::runtime::carts::placed::local_climbing_off()) &&
+                          kcds::runtime::carts::placed::local_climbing_off() ||
+                          kcds::runtime::attach::local_passenger()) &&
                          !photo_mode;
   // A scripted shot and NoClip have the camera to themselves meanwhile.
   const bool camera_taken = kcds::runtime::camera::shot_active() || kcds::runtime::noclip::active();

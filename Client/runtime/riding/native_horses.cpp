@@ -14,6 +14,7 @@
 #include <mutex>
 
 #include "../../../Backend/integration/local/rider_state.hpp"
+#include "../attach/player_attach.hpp"
 #include "../carts/cart_horses.hpp"
 #include "../core/game_layouts.hpp"
 #include "../core/client_internal.hpp"
@@ -885,6 +886,7 @@ void clear_native_horses(void* entity_system) {
   for (auto& [id, horse] : native_horses) {
     (void)id;
     if (entity_system && get_entity(entity_system, horse.engine_id)) {
+      kcds::runtime::attach::horse_leaving(get_entity(entity_system, horse.engine_id));
       detach_replica_rider(id, horse);
       record_character_retirement(entity_system, horse.engine_id);
       slot<void(__fastcall*)(void*, std::uint32_t, bool)>(entity_system, 19)(
@@ -1249,6 +1251,7 @@ void retire_native_horses(const Entities& entities, void* entity_system) {
       // planner thread wrote into the removed body (a game crashed when the server took away
       // horses it had just sent walking).
       kcds::runtime::npcs::walk::stop_agent(horse_agent(it->second, entity));
+      kcds::runtime::attach::horse_leaving(entity);
       detach_replica_rider(it->first, it->second);
       release_owned_horse(it->first, it->second);
       record_character_retirement(entity_system, it->second.engine_id);

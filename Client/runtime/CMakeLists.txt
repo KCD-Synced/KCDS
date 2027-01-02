@@ -330,6 +330,9 @@ if(WIN32 AND KCD2S_BUILD_TESTS)
     SOURCES animation/human_overlay_test.cpp animation/human_overlay.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.paired_start TARGET test_runtime_paired_start
     SOURCES animation/paired_start_test.cpp animation/paired_start.cpp LIBS kcd2s::integration)
+  kcd2s_add_test(NAME runtime.horse_seat TARGET test_runtime_horse_seat
+    SOURCES attach/horse_seat_test.cpp attach/horse_seat.cpp animation/paired_start.cpp
+    LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.tag_groups TARGET test_runtime_tag_groups
     SOURCES animation/tag_groups_test.cpp LIBS kcd2s::integration)
   kcd2s_add_test(NAME runtime.quiver_place TARGET test_runtime_quiver_place
@@ -1239,7 +1242,8 @@ if(WIN32 AND KCD2S_BUILD_GAME_CLIENT)
                                            world/navmesh_holes.cpp world/navmesh_paths.cpp
                                            world/random_events.cpp)
   # The local player attached to another (attach).
-  target_sources(kcd2s-game-client PRIVATE attach/player_attach.cpp)
+  target_sources(kcd2s-game-client PRIVATE attach/player_attach.cpp
+                                           attach/horse_passenger.cpp attach/horse_seat.cpp)
   # The markers and blips the server shows (markers).
   target_sources(kcd2s-game-client PRIVATE markers/world_markers.cpp markers/marker_shapes.cpp
                                            markers/blips.cpp markers/map_quest_marks.cpp

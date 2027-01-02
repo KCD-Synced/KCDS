@@ -301,6 +301,7 @@ test('a server with the KCD1 map among others admits anyone; only owners may be 
     requireLivePlayerCall: () => {},
     identityOf: (id) => identities.get(id),
     mapOfPlayer: () => 'trosecko',
+    horsePassengers: { unseat: () => null },
   };
   const setMap = (id) =>
     ResourceHost.prototype.setPlayerMap.call(server, { id }, 'kcd1_rataje', undefined);
@@ -335,6 +336,7 @@ test('a pass with KCD1 and the klaster DLC: Player.setMap sends its owner to eac
     identityOf: (id) => identities.get(id),
     entitlementsOf: (id) => identities.get(id).entitlements,
     mapOfPlayer: () => 'trosecko',
+    horsePassengers: { unseat: () => null },
   };
   const setMap = (id, map) =>
     ResourceHost.prototype.setPlayerMap.call(server, { id }, map, undefined);
